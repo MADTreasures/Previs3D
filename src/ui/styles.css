@@ -913,8 +913,21 @@ kbd {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  flex: 0 0 46%;
+  flex: 0 0 var(--library-split, 46%);
   border-bottom: 1px solid var(--line);
+}
+.resizer-split {
+  flex: none;
+  height: 7px;
+  margin: -4px 0 -3px;
+  position: relative;
+  z-index: 5;
+  cursor: row-resize;
+}
+.resizer-split:hover,
+.resizer-split.is-active {
+  background: var(--accent);
+  opacity: 0.55;
 }
 .library-grid {
   display: grid;
@@ -1006,7 +1019,7 @@ kbd {
 }
 .dropzone {
   margin: 9px;
-  padding: 14px 10px;
+  padding: 10px 10px 9px;
   border: 1.5px dashed var(--line-strong);
   border-radius: 9px;
   color: var(--text-dim);

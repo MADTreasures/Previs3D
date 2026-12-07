@@ -27,6 +27,7 @@ import {
   endTransaction,
   moveNode,
   renameNode,
+  requestRename,
   requestFocus,
   select,
   setActiveCamera,
@@ -87,6 +88,14 @@ export function SceneTree() {
   const [drop, setDrop] = useState<{ id: string; zone: DropZone } | null>(null);
   const anchor = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Umbenennen per Tastatur (F2): der Auftrag kommt über den Zustand und wird hier eingelöst.
+  const renameRequest = useStore((s) => s.renameRequest);
+  useEffect(() => {
+    if (!renameRequest) return;
+    setRenaming(renameRequest);
+    requestRename(null);
+  }, [renameRequest]);
 
   const rows = useMemo(() => flatten(doc, collapsed), [doc, collapsed]);
   const selected = useMemo(() => new Set(selection), [selection]);

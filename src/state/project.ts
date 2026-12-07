@@ -11,6 +11,7 @@ import type { ImportOutcome, ImportProgress } from '../engine/assets/manager';
 import {
   addNode,
   commit,
+  findFreeSpot,
   isDirty,
   markSaved,
   replaceDocument,
@@ -283,8 +284,7 @@ export async function importAssets(files: readonly File[], placeInScene = true):
     if (placeInScene) {
       const created: string[] = [];
       for (const record of records) {
-        const position = controller.viewCenterOnGround();
-        created.push(addNode(makeAssetInstance(record), { label: `„${record.name}“ platzieren`, position, select: false }));
+        created.push(addNode(makeAssetInstance(record), { label: `„${record.name}“ platzieren`, position: freeSpotFor(record), select: false }));
       }
       select(created);
       requestFocus();
@@ -301,10 +301,18 @@ export async function importAssets(files: readonly File[], placeInScene = true):
   return outcomes;
 }
 
+/** Freier Platz nahe der Bildmitte; der Abstand richtet sich nach der Grundfläche des Modells. */
+function freeSpotFor(record: AssetRecord): Vec3 {
+  const center = controller?.viewCenterOnGround() ?? [0, 0, 0];
+  const footprint = Math.max(record.size[0], record.size[2]);
+  const spacing = Math.min(6, Math.max(0.7, (Number.isFinite(footprint) ? footprint : 1) + 0.3));
+  return findFreeSpot(useStore.getState().doc, center, spacing);
+}
+
 export function addAssetInstance(assetId: string): void {
   const record = useStore.getState().doc.assets[assetId];
   if (!record) return;
-  addNode(makeAssetInstance(record), { position: controller?.viewCenterOnGround() });
+  addNode(makeAssetInstance(record), { position: freeSpotFor(record) });
 }
 
 /** Ändert Importskalierung und -drehung eines Assets; wirkt auf alle Instanzen, das Rig bleibt unberührt. */
@@ -324,7 +332,8 @@ export function updateAssetSettings(assetId: string, patch: { importScale?: numb
       r.size = size;
       if (patch.name?.trim()) r.name = patch.name.trim();
     },
-    `asset:${assetId}`,
+    // Je Eigenschaft ein eigener Rückgängig-Schritt; nur fortlaufende Änderungen derselben Eigenschaft fassen sich zusammen.
+    `asset:${assetId}:${Object.keys(patch).sort().join('+')}`,
   );
 }
 

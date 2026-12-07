@@ -16,6 +16,7 @@ import {
   groupNodes,
   insertNode,
   isAncestor,
+  isEffectivelyLocked,
   moveSibling,
   removeNodes,
   reparentNode,
@@ -97,6 +98,8 @@ export interface PanelState {
   leftWidth: number;
   rightWidth: number;
   timelineHeight: number;
+  /** Anteil der linken Leiste, den die Bibliothek einnimmt (Rest: Szenenbaum). */
+  librarySplit: number;
 }
 
 export interface AppState {
@@ -133,6 +136,8 @@ export interface AppState {
   toasts: Toast[];
   /** Zähler für einmalige Aufträge an den Viewport (z. B. „Auswahl fokussieren“). */
   focusRequest: number;
+  /** Knoten, dessen Name im Szenenbaum bearbeitet werden soll (einmaliger Auftrag, z. B. über F2). */
+  renameRequest: string | null;
   busy: string | null;
   autosavedAt: number | null;
   storagePersistent: boolean;
@@ -165,10 +170,11 @@ function initialState(): AppState {
     viewMode: 'editor',
     cameraControl: false,
     view: { grid: true, axes: true, skeleton: false, helpers: true, preview: true, guides: 'thirds' },
-    panels: { left: true, right: true, timeline: true, diagnostics: false, leftWidth: 292, rightWidth: 352, timelineHeight: 236 },
+    panels: { left: true, right: true, timeline: true, diagnostics: false, leftWidth: 292, rightWidth: 352, timelineHeight: 236, librarySplit: 0.46 },
     dialog: null,
     toasts: [],
     focusRequest: 0,
+    renameRequest: null,
     busy: null,
     autosavedAt: null,
     storagePersistent: true,
@@ -394,6 +400,11 @@ export function requestFocus(): void {
   set((s) => ({ focusRequest: s.focusRequest + 1 }));
 }
 
+/** Öffnet das Namensfeld des Knotens im Szenenbaum; blendet die linke Leiste dafür bei Bedarf ein. */
+export function requestRename(id: string | null): void {
+  set((s) => (id && s.doc.nodes[id] ? { renameRequest: id, panels: s.panels.left ? s.panels : { ...s.panels, left: true } } : { renameRequest: null }));
+}
+
 export function setViewMode(viewMode: ViewMode): void {
   const s = get();
   if (viewMode === 'camera' && !s.doc.activeCameraId) {
@@ -542,7 +553,18 @@ export function deleteSelection(): void {
     deleteSelectedKeys();
     return;
   }
-  deleteNodes(s.selection);
+  // Sperren schützt auch vor versehentlichem Löschen.
+  const existing = s.selection.filter((id) => s.doc.nodes[id]);
+  const locked = existing.filter((id) => isEffectivelyLocked(s.doc, id));
+  if (locked.length > 0) {
+    toast(
+      'info',
+      locked.length === 1
+        ? `„${s.doc.nodes[locked[0]].name}“ ist gesperrt und wurde nicht gelöscht. Zum Löschen zuerst entsperren.`
+        : `${locked.length} gesperrte Elemente wurden nicht gelöscht. Zum Löschen zuerst entsperren.`,
+    );
+  }
+  deleteNodes(existing.filter((id) => !locked.includes(id)));
 }
 
 export function duplicateSelection(): void {

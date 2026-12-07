@@ -19,6 +19,7 @@ import {
   pasteKeysAtTime,
   redo,
   requestFocus,
+  requestRename,
   select,
   selectKeys,
   setCameraControl,
@@ -72,6 +73,11 @@ function handleShortcut(e: KeyboardEvent): boolean {
     return true;
   }
   if (s.dialog) return false;
+  if (key === 'F2') {
+    const id = s.selection[s.selection.length - 1];
+    if (id) requestRename(id);
+    return true;
+  }
 
   if (mod) {
     switch (key) {
@@ -236,6 +242,33 @@ function Resizer({ side }: { side: 'left' | 'right' }) {
   );
 }
 
+/** Trennlinie zwischen Bibliothek und Szenenbaum: verschiebt die Aufteilung der linken Leiste. */
+function SplitResizer() {
+  const [active, setActive] = useState(false);
+  return (
+    <div
+      className={cx('resizer-split', active && 'is-active')}
+      title="Aufteilung zwischen Bibliothek und Szenenbaum ändern (Doppelklick: zurücksetzen)"
+      data-testid="library-split"
+      onPointerDown={(e) => {
+        setActive(true);
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!active) return;
+        const side = (e.currentTarget as HTMLElement).parentElement;
+        if (!side) return;
+        const rect = side.getBoundingClientRect();
+        if (rect.height <= 0) return;
+        setPanels({ librarySplit: Math.max(0.18, Math.min(0.82, (e.clientY - rect.top) / rect.height)) });
+      }}
+      onPointerUp={() => setActive(false)}
+      onPointerCancel={() => setActive(false)}
+      onDoubleClick={() => setPanels({ librarySplit: 0.46 })}
+    />
+  );
+}
+
 function Toasts() {
   const toasts = useStore((s) => s.toasts);
   return (
@@ -323,8 +356,9 @@ export function App() {
       <TopBar />
       <div className="main">
         {panels.left && (
-          <aside className="side side-left" style={{ width: panels.leftWidth }}>
+          <aside className="side side-left" style={{ width: panels.leftWidth, ['--library-split' as string]: `${(panels.librarySplit * 100).toFixed(2)}%` }}>
             <LibraryPanel />
+            <SplitResizer />
             <SceneTree />
             <Resizer side="left" />
           </aside>

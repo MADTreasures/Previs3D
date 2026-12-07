@@ -42,6 +42,8 @@ export function NumberField(props: NumberFieldProps) {
   const [text, setText] = useState<string | null>(null);
   const drag = useRef<{ x: number; start: number; moved: boolean } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** Esc: Eingabe verwerfen – das anschließende Verlassen des Feldes darf sie nicht mehr übernehmen. */
+  const cancelled = useRef(false);
 
   const clampValue = useCallback(
     (v: number) => {
@@ -53,6 +55,11 @@ export function NumberField(props: NumberFieldProps) {
   );
 
   const commitText = () => {
+    if (cancelled.current) {
+      cancelled.current = false;
+      setText(null);
+      return;
+    }
     if (text === null) return;
     const normalized = text.replace(',', '.').trim();
     // Einfache Rechenausdrücke wie "1.5+0.2" oder "3*2" zulassen.
@@ -123,10 +130,10 @@ export function NumberField(props: NumberFieldProps) {
         onBlur={commitText}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
-            commitText();
+            // Übernommen wird beim Verlassen des Feldes.
             (e.target as HTMLInputElement).blur();
           } else if (e.key === 'Escape') {
-            setText(null);
+            cancelled.current = true;
             (e.target as HTMLInputElement).blur();
           } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
@@ -371,7 +378,13 @@ export function Slider({
 
 export function ColorField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
   const [text, setText] = useState<string | null>(null);
+  const cancelled = useRef(false);
   const commit = () => {
+    if (cancelled.current) {
+      cancelled.current = false;
+      setText(null);
+      return;
+    }
     if (text === null) return;
     let t = text.trim();
     if (!t.startsWith('#')) t = `#${t}`;
@@ -392,6 +405,10 @@ export function ColorField({ value, onChange, disabled }: { value: string; onCha
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          if (e.key === 'Escape') {
+            cancelled.current = true;
+            (e.target as HTMLInputElement).blur();
+          }
           e.stopPropagation();
         }}
       />
@@ -401,8 +418,10 @@ export function ColorField({ value, onChange, disabled }: { value: string; onCha
 
 export function TextField({ value, onChange, placeholder, disabled, testId }: { value: string; onChange: (v: string) => void; placeholder?: string; disabled?: boolean; testId?: string }) {
   const [text, setText] = useState<string | null>(null);
+  const cancelled = useRef(false);
   const commit = () => {
-    if (text !== null && text !== value) onChange(text);
+    if (!cancelled.current && text !== null && text !== value) onChange(text);
+    cancelled.current = false;
     setText(null);
   };
   return (
@@ -420,7 +439,7 @@ export function TextField({ value, onChange, placeholder, disabled, testId }: { 
       onKeyDown={(e) => {
         if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
         if (e.key === 'Escape') {
-          setText(null);
+          cancelled.current = true;
           (e.target as HTMLInputElement).blur();
         }
         e.stopPropagation();
@@ -528,10 +547,13 @@ export function Dialog({
   useEffect(() => {
     if (!onClose) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
+      if (e.key !== 'Escape') return;
+      // Esc gehört zuerst dem, was gerade offen oder in Bearbeitung ist: einem Menü oder einem Eingabefeld.
+      if (document.querySelector('.dialog .menu-list')) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') && !['checkbox', 'radio', 'range', 'button', 'color'].includes((target as HTMLInputElement).type)) return;
+      e.stopPropagation();
+      onClose();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);

@@ -189,18 +189,23 @@ function AssetsTab() {
   return (
     <>
       <div className="dropzone" data-testid="asset-dropzone">
-        <div>
-          <b>GLB</b> oder <b>glTF</b> hierher ziehen
-          <br />
-          <span className="note">Bei .gltf bitte alle Begleitdateien (.bin, Texturen) mit auswählen oder den ganzen Ordner ablegen.</span>
-        </div>
         <div className="inline-actions" style={{ justifyContent: 'center' }}>
-          <Button icon={<Upload size={14} />} variant="primary" onClick={() => void chooseAndImportModels(false)} disabled={importState.active} testId="import-files">
+          <Button
+            icon={<Upload size={14} />}
+            variant="primary"
+            onClick={() => void chooseAndImportModels(false)}
+            disabled={importState.active}
+            testId="import-files"
+            title="GLB oder glTF auswählen. Bei .gltf alle Begleitdateien (.bin, Texturen) mit auswählen."
+          >
             Dateien wählen
           </Button>
-          <Button icon={<FolderInput size={14} />} onClick={() => void chooseAndImportModels(true)} disabled={importState.active}>
+          <Button icon={<FolderInput size={14} />} onClick={() => void chooseAndImportModels(true)} disabled={importState.active} title="Ganzen Modellordner importieren (glTF mit Begleitdateien)">
             Ordner
           </Button>
+        </div>
+        <div className="note">
+          <b>GLB</b> oder <b>glTF</b> – auch per Drag-and-drop ins Fenster. Bei .gltf die Begleitdateien mit auswählen.
         </div>
         {importState.outcomes.length > 0 && (
           <button type="button" className="btn btn-ghost" onClick={() => setDialog('import')}>
