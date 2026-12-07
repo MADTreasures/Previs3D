@@ -1,10 +1,875 @@
-import { setDialog } from '../../state/store';
-import { Dialog } from '../components/controls';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { CircleCheck, CircleX, Crosshair, Download, Plus, Replace, Trash2, TriangleAlert } from 'lucide-react';
+import type { DepthCurve, ExportSettings, MaskLayer, PoseOcclusionRule, ProjectDoc } from '../../core/types';
+import { orderedNodeIds } from '../../core/document';
+import { ID_PREFIX, newId } from '../../core/ids';
+import { formatTimecode, frameFileName, frameToTime, lastFrame } from '../../core/timeline';
+import { METADATA_FILE, PASS_FOLDERS, README_FILE, isRenderableNode, planExport, slugify, type ExportPlan, type PassId, type PlannedOutput } from '../../export/plan';
+import { canPickDirectory, canPickSaveFile } from '../../export/sinks';
+import {
+  cancelExport,
+  fitDepthRange,
+  getExportState,
+  renderExportPreview,
+  resetExportState,
+  startExport,
+  subscribeExport,
+  updateExportSettings,
+  type ExportRunState,
+  type PreviewImage,
+} from '../../state/exportFlow';
+import { currentFrame, discardPending, keyPending, setDialog, setFrame, toast, useStore } from '../../state/store';
+import { Button, Dialog, IconButton, Menu, NumberField, PendingBadge, Row, Segmented, Select, Slider, TextField, Toggle, cx, type MenuItem } from '../components/controls';
+import { OutputSection } from '../panels/inspector/SceneSettings';
+
+/** Längere Bildseite der Vorschau im Dialog (Pixel). */
+const PREVIEW_SIDE = 448;
+
+const ALL_PASSES: ExportSettings['passes'] = { rgb: true, depth: true, pose: true, mask: true, normal: true, objectId: true };
+
+const SHORT_LABELS: Record<Exclude<PassId, 'mask'>, string> = {
+  rgb: 'RGB',
+  depth: 'Depth',
+  pose: 'Pose',
+  normal: 'Normalen',
+  objectId: 'Objekt-IDs',
+};
+
+// ---------------------------------------------------------------------------
+// Darstellung von Zahlen
+// ---------------------------------------------------------------------------
+
+function de(value: number, digits = 0): string {
+  return value.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Byte`;
+  if (bytes < 1024 ** 2) return `${de(bytes / 1024)} KB`;
+  if (bytes < 1024 ** 3) return `${de(bytes / 1024 ** 2, 1)} MB`;
+  return `${de(bytes / 1024 ** 3, 2)} GB`;
+}
+
+function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes > 0 ? `${minutes}:${String(seconds).padStart(2, '0')} min` : `${seconds} s`;
+}
+
+const plural = (count: number, one: string, many: string): string => `${de(count)} ${count === 1 ? one : many}`;
+
+// ---------------------------------------------------------------------------
+// Vorschau
+// ---------------------------------------------------------------------------
+
+/**
+ * Hält die Vorschaubilder aktuell: Nach jeder Änderung an Projekt, Zeitpunkt oder offenen
+ * Änderungen wird – kurz verzögert und nie überlappend – neu gerendert.
+ */
+function useExportPreview(enabled: boolean): { images: PreviewImage[]; busy: boolean } {
+  const doc = useStore((s) => s.doc);
+  const time = useStore((s) => s.time);
+  const pending = useStore((s) => s.pending);
+  const [images, setImages] = useState<PreviewImage[]>([]);
+  const [busy, setBusy] = useState(false);
+  const shown = useRef<PreviewImage[]>([]);
+  const working = useRef(false);
+  const again = useRef(false);
+  const alive = useRef(true);
+
+  const refresh = useCallback(async () => {
+    if (working.current) {
+      again.current = true;
+      return;
+    }
+    working.current = true;
+    setBusy(true);
+    try {
+      do {
+        again.current = false;
+        const result = await renderExportPreview(PREVIEW_SIDE);
+        if (!result) continue;
+        if (!alive.current) {
+          result.forEach((image) => URL.revokeObjectURL(image.url));
+          return;
+        }
+        const previous = shown.current;
+        shown.current = result;
+        setImages(result);
+        // Alte Adressen erst freigeben, wenn die neuen Bilder sicher angezeigt werden.
+        window.setTimeout(() => previous.forEach((image) => URL.revokeObjectURL(image.url)), 2000);
+      } while (again.current && alive.current);
+    } finally {
+      working.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setTimeout(() => void refresh(), 120);
+    return () => window.clearTimeout(timer);
+  }, [enabled, doc, time, pending, refresh]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      shown.current.forEach((image) => URL.revokeObjectURL(image.url));
+      shown.current = [];
+    };
+  }, []);
+
+  return { images, busy };
+}
+
+// ---------------------------------------------------------------------------
+// Bausteine
+// ---------------------------------------------------------------------------
+
+function PassCard({
+  pass,
+  title,
+  on,
+  onToggle,
+  description,
+  children,
+}: {
+  pass: PassId;
+  title: ReactNode;
+  on: boolean;
+  onToggle: (on: boolean) => void;
+  description: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={cx('pass-card', on && 'is-on')} data-testid={`pass-card-${pass}`}>
+      <Toggle checked={on} onChange={onToggle} testId={`pass-${pass}`} />
+      <div className="pass-title">{title}</div>
+      <div className="note">{description}</div>
+      {on && children && <div className="pass-options">{children}</div>}
+    </div>
+  );
+}
+
+function describeMembers(doc: ProjectDoc, layer: MaskLayer): string {
+  const names = layer.nodeIds.filter((id) => doc.nodes[id]).map((id) => doc.nodes[id].name);
+  if (names.length === 0) return 'Keine Objekte – diese Maske bleibt schwarz.';
+  return names.join(', ');
+}
+
+function MaskLayers({ doc, settings }: { doc: ProjectDoc; settings: ExportSettings }) {
+  const selection = useStore((s) => s.selection);
+  const layers = settings.mask.layers;
+
+  const candidates = useMemo(
+    () =>
+      orderedNodeIds(doc)
+        .map((id) => doc.nodes[id])
+        .filter((node) => isRenderableNode(node) || node.type === 'group'),
+    [doc],
+  );
+  const figures = candidates.filter((node) => node.type === 'figure' || node.type === 'asset');
+  const selected = selection.filter((id) => doc.nodes[id] && (isRenderableNode(doc.nodes[id]) || doc.nodes[id].type === 'group'));
+
+  const uniqueName = (wanted: string, taken: readonly string[]): string => {
+    let name = wanted;
+    for (let n = 2; taken.includes(name); n++) name = `${wanted} ${n}`;
+    return name;
+  };
+
+  const addLayer = (name: string, nodeIds: string[]) =>
+    updateExportSettings((s) => {
+      s.mask.layers.push({ id: newId(ID_PREFIX.mask), name: uniqueName(name, s.mask.layers.map((l) => l.name)), nodeIds });
+    });
+
+  const items: MenuItem[] = [
+    {
+      label: selected.length > 0 ? `Aus der Auswahl im Editor (${plural(selected.length, 'Objekt', 'Objekte')})` : 'Aus der Auswahl im Editor (nichts ausgewählt)',
+      disabled: selected.length === 0,
+      testId: 'mask-add-selection',
+      onClick: () => addLayer(selected.length === 1 ? doc.nodes[selected[0]].name : 'Auswahl', [...selected]),
+    },
+    {
+      label: 'Alle Figuren und Modelle gemeinsam',
+      disabled: figures.length === 0,
+      testId: 'mask-add-all-figures',
+      onClick: () =>
+        addLayer(
+          'Alle Figuren',
+          figures.map((f) => f.id),
+        ),
+    },
+    {
+      label: 'Je Figur eine eigene Ebene',
+      disabled: figures.length === 0,
+      testId: 'mask-add-each-figure',
+      onClick: () =>
+        updateExportSettings((s) => {
+          for (const figure of figures) {
+            const exists = s.mask.layers.some((l) => l.nodeIds.length === 1 && l.nodeIds[0] === figure.id);
+            if (!exists) s.mask.layers.push({ id: newId(ID_PREFIX.mask), name: uniqueName(figure.name, s.mask.layers.map((l) => l.name)), nodeIds: [figure.id] });
+          }
+        }),
+    },
+    { label: '', separator: true },
+    ...candidates.slice(0, 28).map((node) => ({ label: node.name, onClick: () => addLayer(node.name, [node.id]) })),
+  ];
+
+  return (
+    <>
+      {layers.length === 0 ? (
+        <div className="note">
+          Ohne eigene Ebenen entsteht automatisch die Maske <b>Figuren</b> mit allen Figuren und importierten Modellen (Ordner <code>mask_figuren</code>).
+        </div>
+      ) : (
+        <div className="mask-layers">
+          {layers.map((layer) => (
+            <div className="mask-layer" key={layer.id} data-testid="mask-layer">
+              <TextField
+                value={layer.name}
+                onChange={(name) =>
+                  updateExportSettings((s) => {
+                    const target = s.mask.layers.find((l) => l.id === layer.id);
+                    if (target && name.trim()) target.name = name.trim();
+                  })
+                }
+              />
+              <IconButton
+                icon={<Replace size={14} />}
+                label={selected.length > 0 ? 'Inhalt durch die Auswahl im Editor ersetzen' : 'Inhalt ersetzen: zuerst im Editor Objekte auswählen'}
+                disabled={selected.length === 0}
+                tip="left"
+                onClick={() =>
+                  updateExportSettings((s) => {
+                    const target = s.mask.layers.find((l) => l.id === layer.id);
+                    if (target) target.nodeIds = [...selected];
+                  })
+                }
+              />
+              <IconButton
+                icon={<Trash2 size={14} />}
+                label="Ebene entfernen"
+                tip="left"
+                danger
+                onClick={() =>
+                  updateExportSettings((s) => {
+                    s.mask.layers = s.mask.layers.filter((l) => l.id !== layer.id);
+                  })
+                }
+              />
+              <div className={cx('members', layer.nodeIds.every((id) => !doc.nodes[id]) && 'is-empty')} title={describeMembers(doc, layer)}>
+                {describeMembers(doc, layer)}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="inline-row">
+        <Menu
+          testId="mask-add"
+          items={items}
+          trigger={
+            <>
+              <Plus size={13} /> Ebene hinzufügen
+            </>
+          }
+        />
+      </div>
+      <Toggle
+        checked={settings.mask.antialias}
+        label="Kanten glätten (Zwischenwerte am Rand statt hartem Schwarz/Weiß)"
+        onChange={(v) =>
+          updateExportSettings((s) => {
+            s.mask.antialias = v;
+          })
+        }
+      />
+    </>
+  );
+}
+
+interface TreeLine {
+  path: string;
+  detail: string;
+}
+
+/** Beschreibt Ordner und Dateien, die der Export schreibt. */
+function describeFiles(plan: ExportPlan): TreeLine[] {
+  const count = plan.frames.length;
+  const range = count === 1 ? frameFileName(plan.first) : `${frameFileName(plan.first)} … ${frameFileName(plan.last)}`;
+  const lines: TreeLine[] = plan.outputs.map((output) => ({ path: `${output.folder}/`, detail: `${de(count)} × PNG · ${range}` }));
+  if (plan.poseJson) lines.push({ path: `${PASS_FOLDERS.poseJson}/`, detail: `${de(count)} × JSON · ${range}` });
+  lines.push({ path: METADATA_FILE, detail: 'Auflösung, Bildrate, Kamera, Kodierungen, IDs' });
+  lines.push({ path: README_FILE, detail: 'Kurzbeschreibung des Pakets' });
+  return lines;
+}
+
+function thumbLabel(output: PlannedOutput): string {
+  return output.pass === 'mask' ? `Maske: ${output.layer?.name ?? ''}` : SHORT_LABELS[output.pass];
+}
+
+function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => void }) {
+  if (run.status === 'done' && run.result && run.summary) {
+    const { result, summary } = run;
+    const where =
+      result.kind === 'zip-file'
+        ? `Gespeichert als „${result.name}“.`
+        : result.kind === 'folder'
+          ? `Geschrieben in den Ordner „${result.name}“.`
+          : `Als Download „${result.name}“ übergeben – die Datei liegt im Download-Ordner des Browsers.`;
+    return (
+      <div className="result-item is-ok" data-testid="export-result" data-status="done">
+        <strong className="result-title">
+          <CircleCheck size={15} /> Export abgeschlossen
+        </strong>
+        <div>
+          {plural(summary.frames, 'Frame', 'Frames')} · {plural(result.files, 'Datei', 'Dateien')} · {formatBytes(result.bytes)} · {formatDuration(summary.elapsedMs)}
+        </div>
+        <div className="note">{where}</div>
+        {result.kind === 'png-download' ? (
+          <div className="note">
+            Das Bild lässt sich in ComfyUI mit einem Bild-Ladeknoten verwenden. Für Pakete mit Metadaten mehrere Durchläufe oder eine Sequenz exportieren; Einzelheiten in{' '}
+            <code>docs/COMFYUI.md</code>.
+          </div>
+        ) : (
+          <details className="next-steps">
+            <summary>So geht es in ComfyUI weiter</summary>
+            <ol>
+              {result.kind !== 'folder' && <li>ZIP-Datei entpacken.</li>}
+              <li>
+                Jeden Ordner als Bildfolge laden: <code>rgb</code> als Bild- oder Videovorlage, <code>depth</code>, <code>pose</code> und <code>normal</code> als Steuerbilder,{' '}
+                <code>mask_…</code> als Masken.
+              </li>
+              <li>
+                Im Workflow dieselben Werte einstellen: {summary.width} × {summary.height} Pixel, {plural(summary.frames, 'Bild', 'Bilder')}, {de(summary.fps, summary.fps % 1 ? 2 : 0)} Bilder/s.
+              </li>
+            </ol>
+            <div className="note">
+              Welche Referenzen ausgewertet werden, hängt vom Videomodell und vom Workflow ab. Die Referenzen lenken das Ergebnis, garantieren aber kein identisches Bild. Alle Kodierungen stehen in{' '}
+              <code>{METADATA_FILE}</code>; Einzelheiten in <code>docs/COMFYUI.md</code>.
+            </div>
+          </details>
+        )}
+        <div className="inline-row">
+          <Button onClick={onAgain}>Weiteren Export vorbereiten</Button>
+        </div>
+      </div>
+    );
+  }
+  if (run.status === 'cancelled') {
+    return (
+      <div className="result-item" data-testid="export-result" data-status="cancelled">
+        <strong className="result-title">
+          <CircleX size={15} /> Export abgebrochen
+        </strong>
+        <div className="note">{run.note}</div>
+      </div>
+    );
+  }
+  if (run.status === 'error') {
+    return (
+      <div className="result-item is-error" data-testid="export-result" data-status="error">
+        <strong className="result-title">
+          <TriangleAlert size={15} /> Export nicht möglich
+        </strong>
+        <div>{run.error}</div>
+      </div>
+    );
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Dialog
+// ---------------------------------------------------------------------------
 
 export function ExportDialog() {
+  const doc = useStore((s) => s.doc);
+  const frame = useStore((s) => currentFrame(s));
+  const pendingCount = useStore((s) => Object.keys(s.pending).length);
+  const run = useSyncExternalStore(subscribeExport, getExportState);
+  const settings = doc.exportSettings;
+  const running = run.status === 'running';
+
+  const [selectedFolder, setSelectedFolder] = useState<string>(PASS_FOLDERS.rgb);
+  const [subfolder, setSubfolder] = useState(true);
+  const [fitting, setFitting] = useState(false);
+
+  const plan = useMemo(() => planExport(doc, settings, frame), [doc, settings, frame]);
+  const previewPlan = useMemo(() => planExport(doc, { ...settings, passes: ALL_PASSES, range: { ...settings.range, mode: 'current' } }, frame), [doc, settings, frame]);
+  const { images, busy } = useExportPreview(!running);
+
+  // Beim Öffnen und Schließen steht kein altes Ergebnis mehr im Dialog.
+  useEffect(() => {
+    resetExportState();
+    return () => resetExportState();
+  }, []);
+
+  const set = (recipe: (s: ExportSettings) => void) => updateExportSettings(recipe);
+  const close = () => setDialog(null);
+
+  const timeline = doc.timeline;
+  const maxFrame = lastFrame(timeline);
+  const cameras = useMemo(
+    () =>
+      orderedNodeIds(doc)
+        .map((id) => doc.nodes[id])
+        .filter((node) => node.type === 'camera'),
+    [doc],
+  );
+  const activeCamera = doc.activeCameraId ? doc.nodes[doc.activeCameraId] : null;
+  const exportCamera = plan.cameraId ? doc.nodes[plan.cameraId] : null;
+  const baseName = slugify(doc.meta.name, 'projekt');
+
+  const fileSaveAvailable = canPickSaveFile();
+  const folderAvailable = canPickDirectory();
+  const sequence = plan.frames.length > 1;
+  const enabledFolders = new Set(plan.outputs.map((o) => o.folder));
+  const selected = previewPlan.outputs.find((o) => o.folder === selectedFolder) ?? previewPlan.outputs[0] ?? null;
+  const selectedImage = selected ? images.find((image) => image.folder === selected.folder) : undefined;
+  const outsideRange = settings.range.mode !== 'current' && (frame < plan.first || frame > plan.last);
+
+  const scopeNote =
+    settings.range.mode === 'current'
+      ? `Nur Frame ${frame} (Zeit ${de(frameToTime(frame, timeline.fps), 3)} s) – genau das Bild, das der Editor gerade zeigt.`
+      : `${plural(plan.frames.length, 'Bild', 'Bilder')} je Durchlauf · Frames ${plan.first} bis ${plan.last} · ${de(plan.frames.length / timeline.fps, 2)} s bei ${de(timeline.fps, timeline.fps % 1 ? 2 : 0)} Bildern/s`;
+
+  const startLabel = plan.singleImage ? 'Bild speichern' : sequence ? 'Sequenz exportieren' : 'Bilder exportieren';
+
+  const fit = async () => {
+    setFitting(true);
+    try {
+      const ok = await fitDepthRange();
+      if (!ok) toast('info', 'Es wurden keine Objekte gefunden, an die sich der Tiefenbereich anpassen ließe.');
+    } finally {
+      setFitting(false);
+    }
+  };
+
+  const progress = run.progress;
+  const percent = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+  const progressText = !progress
+    ? 'Export wird vorbereitet …'
+    : progress.phase === 'prepare'
+      ? 'Modelle und Texturen werden vorbereitet …'
+      : progress.phase === 'finish'
+        ? 'Metadaten werden geschrieben …'
+        : [
+            `Frame ${progress.frame}`,
+            `${de(progress.done)} von ${de(progress.total)} Frames fertig`,
+            plural(progress.files, 'Datei', 'Dateien'),
+            formatBytes(progress.bytes),
+            progress.remainingMs !== null ? `noch etwa ${formatDuration(progress.remainingMs)}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+
+  const footer = running ? (
+    <>
+      <div className="export-progress" data-testid="export-progress">
+        <div className="progress">
+          <div style={{ width: `${percent}%` }} />
+        </div>
+        <div className="note">{progressText}</div>
+      </div>
+      <Button variant="danger" onClick={cancelExport} testId="export-cancel">
+        Abbrechen
+      </Button>
+    </>
+  ) : (
+    <>
+      <div className="note export-foot-note" data-testid="export-summary">
+        {plan.problems.length > 0
+          ? plan.problems[0]
+          : plan.singleImage
+            ? `Eine PNG-Datei · ${plan.width} × ${plan.height} Pixel`
+            : `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${plural(plan.outputs.length, 'Bildordner', 'Bildordner')} × ${plural(plan.frames.length, 'Frame', 'Frames')} · ${plan.width} × ${plan.height} Pixel`}
+      </div>
+      <span className="spacer" />
+      <Button onClick={close}>Schließen</Button>
+      <Button variant="primary" icon={<Download size={14} />} disabled={plan.problems.length > 0} onClick={() => void startExport({ subfolder })} testId="export-start">
+        {startLabel}
+      </Button>
+    </>
+  );
+
   return (
-    <Dialog title="Referenzbilder exportieren" onClose={() => setDialog(null)}>
-      Wird geladen …
+    <Dialog title="Referenzbilder exportieren" onClose={running ? undefined : close} width={1120} footer={footer} testId="export-dialog" bodyClass="is-flush">
+      <div className="export-layout">
+        {/* ------------------------------------------------------------ Einstellungen */}
+        <fieldset className="export-settings" disabled={running}>
+          <div className="export-group">
+            <h3>Umfang</h3>
+            <Segmented<ExportSettings['range']['mode']>
+              value={settings.range.mode}
+              options={[
+                { value: 'current', label: 'Aktueller Frame', title: 'Ein einzelnes Bild je Durchlauf' },
+                { value: 'all', label: 'Gesamte Timeline', title: 'Alle Frames der Timeline' },
+                { value: 'custom', label: 'Bereich', title: 'Frames von … bis …' },
+              ]}
+              onChange={(mode) =>
+                set((s) => {
+                  s.range.mode = mode;
+                  if (mode === 'custom') {
+                    s.range.startFrame = Math.max(0, Math.min(maxFrame, s.range.startFrame));
+                    s.range.endFrame = Math.max(s.range.startFrame, Math.min(maxFrame, s.range.endFrame || maxFrame));
+                  }
+                })
+              }
+            />
+            {settings.range.mode === 'custom' && (
+              <Row label="Frames">
+                <NumberField
+                  label="von"
+                  value={plan.first}
+                  min={0}
+                  max={maxFrame}
+                  step={1}
+                  precision={0}
+                  integer
+                  testId="range-start"
+                  onChange={(v) =>
+                    set((s) => {
+                      s.range.startFrame = v;
+                      s.range.endFrame = Math.max(v, s.range.endFrame);
+                    })
+                  }
+                />
+                <NumberField
+                  label="bis"
+                  value={plan.last}
+                  min={0}
+                  max={maxFrame}
+                  step={1}
+                  precision={0}
+                  integer
+                  testId="range-end"
+                  onChange={(v) =>
+                    set((s) => {
+                      s.range.endFrame = v;
+                      s.range.startFrame = Math.min(v, s.range.startFrame);
+                    })
+                  }
+                />
+              </Row>
+            )}
+            <div className="note" data-testid="scope-note">
+              {scopeNote}
+            </div>
+            {pendingCount > 0 && (
+              <div className="callout warn" data-testid="export-pending">
+                <TriangleAlert size={14} />
+                <div>
+                  {sequence
+                    ? `${plural(pendingCount, 'Änderung ist', 'Änderungen sind')} noch nicht als Keyframe gespeichert und ${pendingCount === 1 ? 'fließt' : 'fließen'} deshalb nicht in die Sequenz ein.`
+                    : `${plural(pendingCount, 'Änderung ist', 'Änderungen sind')} noch nicht als Keyframe gespeichert. Im Einzelbild ${pendingCount === 1 ? 'ist sie' : 'sind sie'} enthalten.`}
+                  <div className="inline-row">
+                    <Button onClick={keyPending}>Als Keyframe setzen</Button>
+                    <Button variant="ghost" onClick={discardPending}>
+                      Verwerfen
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="export-group">
+            <h3>Kamera und Bildgröße</h3>
+            <Row label="Kamera">
+              <Select<string>
+                value={settings.cameraId && doc.nodes[settings.cameraId]?.type === 'camera' ? settings.cameraId : ''}
+                testId="export-camera"
+                options={[
+                  { value: '', label: activeCamera ? `Aktive Ausgabekamera (${activeCamera.name})` : 'Aktive Ausgabekamera (keine vorhanden)' },
+                  ...cameras.map((camera) => ({ value: camera.id, label: camera.name })),
+                ]}
+                onChange={(value) =>
+                  set((s) => {
+                    s.cameraId = value || null;
+                  })
+                }
+              />
+            </Row>
+            <div className="note">
+              Alle Durchläufe verwenden dieselbe Kamera, Projektion und Auflösung. Mehrere Kameras in einem Export: <PendingBadge />
+            </div>
+            <OutputSection />
+          </div>
+
+          <div className="export-group">
+            <h3>Durchläufe</h3>
+
+            <PassCard
+              pass="rgb"
+              title="RGB / Beauty"
+              on={settings.passes.rgb}
+              onToggle={(v) => set((s) => void (s.passes.rgb = v))}
+              description="Farbbild mit Materialien, Licht und Schatten – wie in der Kameraansicht, ohne Raster, Gizmos oder Auswahlrahmen."
+            >
+              <Toggle checked={settings.rgb.transparentBackground} label="Transparenter Hintergrund (PNG mit Alphakanal)" testId="rgb-transparent" onChange={(v) => set((s) => void (s.rgb.transparentBackground = v))} />
+            </PassCard>
+
+            <PassCard
+              pass="depth"
+              title="Depth (Tiefe)"
+              on={settings.passes.depth}
+              onToggle={(v) => set((s) => void (s.passes.depth = v))}
+              description={`Graustufenbild der Entfernung entlang der Blickrichtung: nah = ${settings.depth.invert ? 'dunkel' : 'hell'}, fern = ${settings.depth.invert ? 'hell' : 'dunkel'}. Ohne Licht und Effekte.`}
+            >
+              <Row label="Bereich" title="Entfernungen entlang der Blickrichtung, die auf den Graustufenbereich verteilt werden">
+                <NumberField label="nah" value={settings.depth.near} min={0.01} max={5000} step={0.05} precision={2} unit="m" testId="depth-near" onChange={(v) => set((s) => void (s.depth.near = v))} />
+                <NumberField label="fern" value={settings.depth.far} min={0.02} max={10000} step={0.05} precision={2} unit="m" testId="depth-far" onChange={(v) => set((s) => void (s.depth.far = v))} />
+              </Row>
+              <div className="inline-row">
+                <Button
+                  icon={<Crosshair size={13} />}
+                  disabled={fitting}
+                  onClick={() => void fit()}
+                  testId="depth-fit"
+                  title="Setzt die Grenzen so, dass alle Objekte in allen zu exportierenden Frames dazwischen liegen"
+                >
+                  An Szene anpassen
+                </Button>
+              </div>
+              <Row label="Verlauf">
+                <Segmented<DepthCurve>
+                  value={settings.depth.curve}
+                  options={[
+                    { value: 'linear', label: 'Linear', title: 'Gleichmäßig in Metern zwischen nah und fern' },
+                    {
+                      value: 'inverse',
+                      label: 'Invers (Disparität)',
+                      title: 'Gleichmäßig im Kehrwert der Entfernung: nahe Bereiche erhalten mehr Abstufungen – ähnlich den Tiefenkarten von MiDaS oder Depth Anything',
+                    },
+                  ]}
+                  onChange={(v) => set((s) => void (s.depth.curve = v))}
+                />
+              </Row>
+              <Row label="Helligkeit">
+                <Segmented<'bright' | 'dark'>
+                  value={settings.depth.invert ? 'dark' : 'bright'}
+                  options={[
+                    { value: 'bright', label: 'Nah = hell', title: 'Üblich für Depth-ControlNets' },
+                    { value: 'dark', label: 'Nah = dunkel' },
+                  ]}
+                  onChange={(v) => set((s) => void (s.depth.invert = v === 'dark'))}
+                />
+              </Row>
+              <Row label="Bittiefe">
+                <Segmented<'8' | '16'>
+                  value={settings.depth.bitDepth === 16 ? '16' : '8'}
+                  options={[
+                    { value: '8', label: '8 Bit', title: '256 Stufen – von allen Programmen lesbar' },
+                    { value: '16', label: '16 Bit', title: '65 536 Stufen als echtes 16-Bit-Graustufen-PNG' },
+                  ]}
+                  onChange={(v) => set((s) => void (s.depth.bitDepth = v === '16' ? 16 : 8))}
+                />
+              </Row>
+              <Toggle checked={settings.depth.includeGround} label="Boden einbeziehen (gilt auch für Normalen)" onChange={(v) => set((s) => void (s.depth.includeGround = v))} />
+              <div className="note">Die Grenzen gelten unverändert für die ganze Sequenz. Werte außerhalb werden auf nah bzw. fern begrenzt; der Hintergrund erhält den Wert für fern.</div>
+            </PassCard>
+
+            <PassCard
+              pass="pose"
+              title="Pose (OpenPose BODY_18)"
+              on={settings.passes.pose}
+              onToggle={(v) => set((s) => void (s.passes.pose = v))}
+              description="Skelettbild mit 18 Punkten je Figur auf schwarzem Grund, berechnet aus den 3D-Gelenken und der Ausgabekamera."
+            >
+              <Row label="Linienstärke">
+                <Slider value={settings.pose.lineScale} min={0.25} max={3} step={0.05} precision={2} onChange={(v) => set((s) => void (s.pose.lineScale = v))} />
+              </Row>
+              <Row label="Verdeckung">
+                <Select<PoseOcclusionRule>
+                  value={settings.pose.occlusion}
+                  testId="pose-occlusion"
+                  options={[
+                    { value: 'none', label: 'Alle Punkte zeichnen, auch verdeckte' },
+                    { value: 'face', label: 'Verdeckte Gesichtspunkte weglassen' },
+                    { value: 'all', label: 'Alle verdeckten Punkte weglassen' },
+                  ]}
+                  onChange={(v) => set((s) => void (s.pose.occlusion = v))}
+                />
+              </Row>
+              <Toggle
+                checked={settings.pose.includeMappedAssets}
+                label="Importierte Figuren mit erkanntem Skelett einbeziehen"
+                onChange={(v) => set((s) => void (s.pose.includeMappedAssets = v))}
+              />
+              <Toggle checked={settings.pose.writeJson} label="Punkte zusätzlich als JSON speichern (Ordner pose_keypoints)" testId="pose-json" onChange={(v) => set((s) => void (s.pose.writeJson = v))} />
+              <div className="note">
+                Punkte außerhalb des Bildes oder hinter der Kamera werden nicht gezeichnet. Hand- und Gesichtskonturen: <PendingBadge />
+              </div>
+            </PassCard>
+
+            <PassCard
+              pass="mask"
+              title="Masken"
+              on={settings.passes.mask}
+              onToggle={(v) => set((s) => void (s.passes.mask = v))}
+              description="Schwarz-Weiß-Bild je Ebene: weiß ist der sichtbare Teil der gewählten Objekte. Was davor steht, verdeckt auch in der Maske."
+            >
+              <MaskLayers doc={doc} settings={settings} />
+            </PassCard>
+
+            <PassCard
+              pass="normal"
+              title="Normalen"
+              on={settings.passes.normal}
+              onToggle={(v) => set((s) => void (s.passes.normal = v))}
+              description="Flächenrichtung im Kameraraum als Farbe (X rechts = Rot, Y oben = Grün, Z zur Kamera = Blau). Hintergrund (128, 128, 255)."
+            />
+
+            <PassCard
+              pass="objectId"
+              title="Objekt-IDs"
+              on={settings.passes.objectId}
+              onToggle={(v) => set((s) => void (s.passes.objectId = v))}
+              description="Jedes Objekt in einer festen, eindeutigen Farbe; die Zuordnung steht in metadata.json. Hintergrund und Boden sind schwarz."
+            />
+
+            <div className="pass-card is-pending">
+              <span />
+              <div className="pass-title">
+                Konturen / Lineart, Canny-Kanten <PendingBadge />
+              </div>
+              <div className="note">Kantenbilder werden noch nicht erzeugt. Sie lassen sich in ComfyUI aus dem RGB-Bild berechnen.</div>
+            </div>
+          </div>
+
+          <div className="export-group">
+            <h3>Ziel</h3>
+            {plan.singleImage ? (
+              <div className="note">
+                Ein einzelnes Bild wird direkt als PNG gespeichert: <code>{`${baseName}_${plan.outputs[0]?.folder ?? 'rgb'}_${frameFileName(plan.first)}.png`}</code>
+              </div>
+            ) : (
+              <>
+                <Segmented<ExportSettings['target']>
+                  value={settings.target === 'folder' && folderAvailable ? 'folder' : 'zip'}
+                  options={[
+                    { value: 'zip', label: 'ZIP-Datei', title: 'Ein Archiv mit einem Ordner je Durchlauf' },
+                    { value: 'folder', label: 'Ordner', title: folderAvailable ? 'Dateien direkt in einen Ordner schreiben' : 'In diesem Browser nicht verfügbar' },
+                  ]}
+                  onChange={(target) => {
+                    if (target === 'folder' && !folderAvailable) {
+                      toast('info', 'Dieser Browser kann nicht direkt in Ordner schreiben. Verfügbar in Chrome und Edge.');
+                      return;
+                    }
+                    set((s) => void (s.target = target));
+                  }}
+                />
+                {settings.target === 'folder' && folderAvailable ? (
+                  <>
+                    <Toggle checked={subfolder} label={`Neuen Unterordner anlegen (${baseName}_Datum-Uhrzeit)`} onChange={setSubfolder} />
+                    <div className="note">Nach dem Klick auf „{startLabel}“ fragt der Browser nach dem Zielordner und der Schreiberlaubnis. Die Bilder werden einzeln geschrieben.</div>
+                  </>
+                ) : fileSaveAvailable ? (
+                  <div className="note">Nach dem Klick auf „{startLabel}“ fragt der Browser nach dem Speicherort. Das Archiv wird fortlaufend auf den Datenträger geschrieben.</div>
+                ) : (
+                  <div className="note">
+                    Dieser Browser kann nicht direkt auf den Datenträger schreiben: Das Archiv entsteht im Arbeitsspeicher und wird am Ende heruntergeladen. Für lange Sequenzen in hoher Auflösung
+                    eignen sich Chrome oder Edge besser.
+                  </div>
+                )}
+              </>
+            )}
+            <div className="note">
+              Vorschauvideo (WebM/MP4): <PendingBadge /> · Direkte Übergabe an einen ComfyUI-Server: <PendingBadge />
+            </div>
+          </div>
+        </fieldset>
+
+        {/* ------------------------------------------------------------------ Vorschau */}
+        <div className="export-side">
+          {run.status !== 'idle' && run.status !== 'running' && <ResultPanel run={run} onAgain={resetExportState} />}
+
+          <div className="export-group">
+            <h3>
+              Vorschau
+              <span className="h3-info">
+                {exportCamera ? exportCamera.name : 'keine Kamera'} · {plan.width} × {plan.height}
+              </span>
+            </h3>
+            <div className={cx('export-preview-main', selected?.pass === 'rgb' && settings.rgb.transparentBackground && 'is-alpha', busy && 'is-busy')} data-testid="export-preview">
+              {selectedImage ? <img src={selectedImage.url} alt={selected ? thumbLabel(selected) : ''} draggable={false} /> : <div className="note">{plan.cameraId ? 'Vorschau wird berechnet …' : 'Keine Ausgabekamera vorhanden.'}</div>}
+              {selected && <span className="preview-label">{selected.label}</span>}
+            </div>
+            <div className="export-scrub">
+              <input
+                type="range"
+                min={0}
+                max={maxFrame}
+                step={1}
+                value={frame}
+                disabled={running || pendingCount > 0 || maxFrame === 0}
+                title={pendingCount > 0 ? 'Zuerst die offenen Änderungen als Keyframe setzen oder verwerfen' : 'Frame der Vorschau wählen (bewegt auch die Timeline)'}
+                data-testid="export-scrub"
+                onChange={(e) => setFrame(Number(e.target.value))}
+              />
+              <span>
+                Frame {frame} · {formatTimecode(frameToTime(frame, timeline.fps), timeline.fps)}
+              </span>
+            </div>
+            {outsideRange && <div className="note warn">Dieser Frame liegt außerhalb des gewählten Exportbereichs.</div>}
+            <div className="export-thumbs">
+              {previewPlan.outputs.map((output) => {
+                const image = images.find((i) => i.folder === output.folder);
+                const enabled = enabledFolders.has(output.folder);
+                return (
+                  <button
+                    type="button"
+                    key={output.folder}
+                    className={cx('export-thumb', selected?.folder === output.folder && 'is-selected', !enabled && 'is-off')}
+                    title={enabled ? output.label : `${output.label} – wird nicht exportiert`}
+                    data-testid={`thumb-${output.folder}`}
+                    onClick={() => setSelectedFolder(output.folder)}
+                  >
+                    {image ? <img src={image.url} alt="" draggable={false} /> : <div className="thumb-empty" />}
+                    <span>{thumbLabel(output)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {plan.problems.map((problem) => (
+            <div className="callout error" key={problem} data-testid="export-problem">
+              <TriangleAlert size={14} />
+              <div>{problem}</div>
+            </div>
+          ))}
+          {plan.warnings.map((warning) => (
+            <div className="callout warn" key={warning} data-testid="export-warning">
+              <TriangleAlert size={14} />
+              <div>{warning}</div>
+            </div>
+          ))}
+
+          {!plan.singleImage && plan.problems.length === 0 && (
+            <div className="export-group">
+              <h3>
+                Inhalt des Pakets
+                <span className="h3-info">{plural(plan.totalFiles, 'Datei', 'Dateien')}</span>
+              </h3>
+              <ul className="file-tree" data-testid="export-files">
+                {describeFiles(plan).map((line) => (
+                  <li key={line.path}>
+                    <code>{line.path}</code>
+                    <span>{line.detail}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="note">
+                Alle Bilder eines Frames tragen dieselbe Nummer und stammen aus demselben Szenenzustand. Die Nummer entspricht dem Timeline-Frame; der Zeitpunkt ist Frame ÷ Bilder pro Sekunde.
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </Dialog>
   );
 }

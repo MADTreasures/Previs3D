@@ -52,6 +52,15 @@ export function getExportState(): ExportRunState {
   return runState;
 }
 
+// Die Engine gehört immer nur einem Auftrag (Export, Vorschau oder Tiefenmessung). Aufträge
+// laufen deshalb strikt nacheinander.
+let engineQueue: Promise<unknown> = Promise.resolve();
+function exclusive<T>(job: () => Promise<T>): Promise<T> {
+  const run = engineQueue.then(job, job);
+  engineQueue = run.catch(() => undefined);
+  return run;
+}
+
 export function resetExportState(): void {
   if (runState.status !== 'running') setRunState(IDLE);
 }
@@ -139,64 +148,70 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
   }
 
   // --- Ausführen --------------------------------------------------------------------------
-  abortController = new AbortController();
+  const abort = new AbortController();
+  abortController = abort;
   setRunState({ ...IDLE, status: 'running' });
   setPlaying(false);
-  controller.setSuspended(true);
-  try {
-    const summary = await runExport(
-      controller.engine,
-      { doc, settings, plan, pending: state.pending, writeInfoFiles: !plan.singleImage },
-      sink,
-      { signal: abortController.signal, onProgress: (progress) => setRunState({ progress }) },
-    );
-    let result = await sink.close();
-    if (plan.singleImage && sink instanceof MemorySink) {
-      const [path, data] = [...sink.entries.entries()][0];
-      const name = `${baseName}_${path.replace('/', '_')}`;
-      const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'image/png' });
-      result = { kind: 'png-download', name, files: 1, bytes: data.length, blob };
+  await exclusive(async () => {
+    controller.setSuspended(true);
+    try {
+      const summary = await runExport(
+        controller.engine,
+        { doc, settings, plan, pending: state.pending, writeInfoFiles: !plan.singleImage },
+        sink,
+        { signal: abort.signal, onProgress: (progress) => setRunState({ progress }) },
+      );
+      let result = await sink.close();
+      if (plan.singleImage && sink instanceof MemorySink) {
+        const [path, data] = [...sink.entries.entries()][0];
+        const name = `${baseName}_${path.replace('/', '_')}`;
+        const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'image/png' });
+        result = { kind: 'png-download', name, files: 1, bytes: data.length, blob };
+      }
+      if (result.blob) downloadBlob(result.blob, result.name);
+      setRunState({ status: 'done', summary, result: { ...result, blob: undefined } });
+    } catch (e) {
+      await sink.abort().catch(() => undefined);
+      if (e instanceof ExportCancelled) {
+        setRunState({
+          status: 'cancelled',
+          note: plan.singleImage
+            ? 'Es wurde keine Datei gespeichert.'
+            : sink instanceof FolderSink
+              ? 'Bereits geschriebene Dateien bleiben im Zielordner liegen; die Sequenz ist unvollständig.'
+              : 'Das angefangene ZIP-Archiv wurde verworfen; es wurde keine Datei gespeichert.',
+        });
+      } else {
+        console.error('Export fehlgeschlagen', e);
+        setRunState({ status: 'error', error: describeError(e) });
+      }
+    } finally {
+      abortController = null;
+      controller.setSuspended(false);
     }
-    if (result.blob) downloadBlob(result.blob, result.name);
-    setRunState({ status: 'done', summary, result: { ...result, blob: undefined } });
-  } catch (e) {
-    await sink.abort();
-    if (e instanceof ExportCancelled) {
-      setRunState({
-        status: 'cancelled',
-        note:
-          settings.target === 'folder' && !plan.singleImage
-            ? 'Bereits geschriebene Dateien bleiben im Zielordner liegen; die Sequenz ist unvollständig.'
-            : 'Es wurde keine Datei gespeichert.',
-      });
-    } else {
-      console.error('Export fehlgeschlagen', e);
-      setRunState({ status: 'error', error: describeError(e) });
-    }
-  } finally {
-    abortController = null;
-    controller.setSuspended(false);
-  }
+  });
 }
 
 /** Passt die Tiefengrenzen an den Bildinhalt der zu exportierenden Frames an. */
 export async function fitDepthRange(): Promise<boolean> {
   const controller = getController();
   if (!controller || runState.status === 'running') return false;
-  const state = useStore.getState();
-  const plan = planExport(state.doc, state.doc.exportSettings, currentFrame(state));
-  controller.setSuspended(true);
-  try {
-    const range = await measureDepthRange(controller.engine, state.doc, plan);
-    if (!range) return false;
-    updateExportSettings((s) => {
-      s.depth.near = range.near;
-      s.depth.far = range.far;
-    });
-    return true;
-  } finally {
-    controller.setSuspended(false);
-  }
+  return exclusive(async () => {
+    const state = useStore.getState();
+    const plan = planExport(state.doc, state.doc.exportSettings, currentFrame(state));
+    controller.setSuspended(true);
+    try {
+      const range = await measureDepthRange(controller.engine, state.doc, plan);
+      if (!range) return false;
+      updateExportSettings((s) => {
+        s.depth.near = range.near;
+        s.depth.far = range.far;
+      });
+      return true;
+    } finally {
+      controller.setSuspended(false);
+    }
+  });
 }
 
 export interface PreviewImage {
@@ -213,36 +228,42 @@ let previewToken = 0;
  */
 export async function renderExportPreview(maxSide = 360): Promise<PreviewImage[] | null> {
   const controller = getController();
-  if (!controller || runState.status === 'running') return null;
+  if (!controller) return null;
   const token = ++previewToken;
-  const state = useStore.getState();
-  const doc = state.doc;
-  const settings: ExportSettings = {
-    ...doc.exportSettings,
-    passes: { rgb: true, depth: true, pose: true, mask: true, normal: true, objectId: true },
-    range: { ...doc.exportSettings.range, mode: 'current' },
-  };
-  const plan = planExport(doc, settings, currentFrame(state));
-  if (!plan.cameraId || plan.width < 16 || plan.height < 16) return [];
-  const scale = Math.min(1, maxSide / Math.max(plan.width, plan.height));
-  const size = { width: Math.max(16, Math.round(plan.width * scale)), height: Math.max(16, Math.round(plan.height * scale)) };
-  const sink = new MemorySink();
-  controller.setSuspended(true);
-  try {
-    await runExport(controller.engine, { doc, settings, plan: { ...plan, problems: [] }, pending: state.pending, size, writeInfoFiles: false, pngLevel: 1 }, sink);
-  } catch (e) {
-    console.error('Vorschau fehlgeschlagen', e);
-    return [];
-  } finally {
-    controller.setSuspended(false);
-  }
-  if (token !== previewToken) return null;
-  const images: PreviewImage[] = [];
-  for (const [path, data] of sink.entries) {
-    if (!path.endsWith('.png')) continue;
-    images.push({ folder: path.slice(0, path.indexOf('/')), url: URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: 'image/png' })) });
-  }
-  return images;
+  return exclusive(async () => {
+    if (runState.status === 'running' || token !== previewToken) return null;
+    const state = useStore.getState();
+    const doc = state.doc;
+    const settings: ExportSettings = {
+      ...doc.exportSettings,
+      passes: { rgb: true, depth: true, pose: true, mask: true, normal: true, objectId: true },
+      range: { ...doc.exportSettings.range, mode: 'current' },
+    };
+    const plan = planExport(doc, settings, currentFrame(state));
+    if (!plan.cameraId || plan.width < 16 || plan.height < 16) return [];
+    const scale = Math.min(1, maxSide / Math.max(plan.width, plan.height));
+    const size = { width: Math.max(16, Math.round(plan.width * scale)), height: Math.max(16, Math.round(plan.height * scale)) };
+    const sink = new MemorySink();
+    controller.setSuspended(true);
+    try {
+      // Offene (nicht als Keyframe gesicherte) Änderungen gelten nur für das Einzelbild – die
+      // Vorschau zeigt sie deshalb nur, wenn auch der Export sie berücksichtigen würde.
+      const pending = doc.exportSettings.range.mode === 'current' ? state.pending : null;
+      await runExport(controller.engine, { doc, settings, plan: { ...plan, problems: [] }, pending, size, writeInfoFiles: false, pngLevel: 1 }, sink);
+    } catch (e) {
+      console.error('Vorschau fehlgeschlagen', e);
+      return [];
+    } finally {
+      controller.setSuspended(false);
+    }
+    if (token !== previewToken) return null;
+    const images: PreviewImage[] = [];
+    for (const [path, data] of sink.entries) {
+      if (!path.endsWith('.png')) continue;
+      images.push({ folder: path.slice(0, path.indexOf('/')), url: URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: 'image/png' })) });
+    }
+    return images;
+  });
 }
 
 /**
@@ -255,16 +276,18 @@ export async function exportToMemory(
 ): Promise<{ files: Map<string, Uint8Array>; summary: ExportSummary; plan: ExportPlan }> {
   const controller = getController();
   if (!controller) throw new Error('Die 3D-Ansicht ist nicht bereit.');
-  const state = useStore.getState();
-  const settings = structuredClone(state.doc.exportSettings);
-  overrides(settings);
-  const plan = planExport(state.doc, settings, currentFrame(state));
-  const sink = new MemorySink();
-  controller.setSuspended(true);
-  try {
-    const summary = await runExport(controller.engine, { doc: state.doc, settings, plan, pending: state.pending, size }, sink);
-    return { files: sink.entries, summary, plan };
-  } finally {
-    controller.setSuspended(false);
-  }
+  return exclusive(async () => {
+    const state = useStore.getState();
+    const settings = structuredClone(state.doc.exportSettings);
+    overrides(settings);
+    const plan = planExport(state.doc, settings, currentFrame(state));
+    const sink = new MemorySink();
+    controller.setSuspended(true);
+    try {
+      const summary = await runExport(controller.engine, { doc: state.doc, settings, plan, pending: state.pending, size }, sink);
+      return { files: sink.entries, summary, plan };
+    } finally {
+      controller.setSuspended(false);
+    }
+  });
 }

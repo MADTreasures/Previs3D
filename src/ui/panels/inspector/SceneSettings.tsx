@@ -50,7 +50,7 @@ export function OutputSection() {
 
   return (
     <Section title="Ausgabe" id="output">
-      <Row label="Seitenverhältnis">
+      <Row label="Bildformat" title="Seitenverhältnis der exportierten Bilder">
         <Segmented<AspectPreset>
           value={output.aspect}
           options={[

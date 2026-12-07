@@ -507,7 +507,24 @@ export function Menu({ trigger, items, align = 'left', testId }: { trigger: Reac
 }
 
 /** Modaler Dialog mit Titelzeile. */
-export function Dialog({ title, children, onClose, width = 720, footer, testId }: { title: ReactNode; children: ReactNode; onClose?: () => void; width?: number; footer?: ReactNode; testId?: string }) {
+export function Dialog({
+  title,
+  children,
+  onClose,
+  width = 720,
+  footer,
+  testId,
+  bodyClass,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  onClose?: () => void;
+  width?: number;
+  footer?: ReactNode;
+  testId?: string;
+  /** Zusätzliche Klasse für den Inhaltsbereich, z. B. für ein eigenes Spaltenlayout. */
+  bodyClass?: string;
+}) {
   useEffect(() => {
     if (!onClose) return;
     const onKey = (e: KeyboardEvent) => {
@@ -530,7 +547,7 @@ export function Dialog({ title, children, onClose, width = 720, footer, testId }
             </button>
           )}
         </header>
-        <div className="dialog-body">{children}</div>
+        <div className={cx('dialog-body', bodyClass)}>{children}</div>
         {footer && <footer className="dialog-foot">{footer}</footer>}
       </div>
     </div>

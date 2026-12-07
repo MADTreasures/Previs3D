@@ -45,6 +45,8 @@ interface WritableLike {
 export interface FileHandleLike {
   name: string;
   createWritable(options?: { keepExistingData?: boolean }): Promise<WritableLike>;
+  /** Löscht die Datei (nicht in allen Browsern vorhanden). */
+  remove?(): Promise<void>;
 }
 export interface DirectoryHandleLike {
   name: string;
@@ -174,8 +176,10 @@ export class ZipFileSink extends ZipSinkBase {
   }
 
   protected async discard(): Promise<void> {
-    // Ohne close() verwirft der Browser die angefangene Datei.
+    // Ohne close() verwirft der Browser den bisher geschriebenen Inhalt. Die beim Auswählen
+    // angelegte leere Datei wird – wo der Browser das erlaubt – wieder entfernt.
     await this.writable?.abort?.();
+    await this.handle.remove?.().catch(() => undefined);
   }
 }
 
