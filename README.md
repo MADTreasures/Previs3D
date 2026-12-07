@@ -64,6 +64,7 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Export, PNG, Asset-Analyse |
 | `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
 | `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
+| `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
 | `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen |
 
 ### Prüfungen im Browser
@@ -77,7 +78,15 @@ exportierte ZIP, das gespeicherte Projekt, Bildschirmfotos). Der Lauf dauert ein
 Varianten (Draco, Meshopt, KTX2) und eine Datei mit eingebetteten Lichtern und einer Kamera und
 vergleicht jedes Ergebnis mit dem Original.
 
-Für beide wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
+`npm run test:rundgang` geht die Funktionen durch, die über die zehn Abnahmekriterien
+hinausgehen: Umbenennen, Gruppen, Szenenbaum, Einrasten, Sperren, alle Grundposen, Posen spiegeln
+und übertragen, Gelenkgrenzen, Becken- und Fuß-IK, mehrere und orthografische Kameras, gemerkte
+Ansichten, Seitenverhältnisse, Ausgabevorschau, Ton-Modus, Schatten, Keyframes für Objekte, Posen,
+Kamera und Licht, Übergänge, Heften an Gelenke, Modelle per Drag-and-drop mit Fehlermeldungen,
+Asset-Übersicht, Importkorrektur, die Exportziele „ZIP-Datei“ und „Ordner“ sowie die lokale
+Sicherung nach dem Neuladen der Seite.
+
+Für alle drei wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
 bewusst nicht zu den Abhängigkeiten des Projekts, weil es nur für diese Prüfungen nötig ist:
 
 ```bash
@@ -85,6 +94,7 @@ npm install --no-save playwright
 npx playwright install chromium
 npm run test:abnahme
 npm run test:import
+npm run test:rundgang
 ```
 
 | Umgebungsvariable | Wirkung |
@@ -93,7 +103,7 @@ npm run test:import
 | `PREVIS_SICHTBAR=1` | Browserfenster anzeigen |
 | `PREVIS_GPU=1` | echte Grafikkarte statt Software-Rendering verwenden |
 | `PREVIS_BIS=k3` | nur Abnahmeprüfung: nach dem genannten Schritt aufhören (z. B. `k1`, `k5`, `k7`) |
-| `PREVIS_NUR=Draco` | nur Importprüfung: auf Fälle beschränken, deren Name den Text enthält |
+| `PREVIS_NUR=Draco` | Importprüfung und Rundgang: auf Fälle bzw. Abschnitte beschränken, deren Name den Text enthält |
 
 ## Aufbau des Quellcodes
 

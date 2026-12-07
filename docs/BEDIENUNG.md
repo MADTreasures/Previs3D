@@ -180,7 +180,9 @@ Kamera einstellen (Kamera auswählen, rechte Leiste):
   und Export nutzen.
 
 Bildformat und Auflösung stehen unter **Ausgabe**: 16:9, 9:16, 1:1 oder frei, mit Vorgaben und
-freier Eingabe. Die Auflösung ist unabhängig von der Fenstergröße. Als Kompositionshilfe lassen
+freier Eingabe. Die Auflösung ist unabhängig von der Fenstergröße. Die Vorgaben 832 × 480 und
+480 × 832 sind gängige Größen für Videomodelle; sie treffen 16:9 bzw. 9:16 nur annähernd und sind
+in der Liste mit „≈“ gekennzeichnet. Als Kompositionshilfe lassen
 sich Drittelregel, goldener Schnitt oder Mitte mit Sicherheitsrand einblenden. Unter **Kameras und
 Ansichten** kann man außerdem Standpunkte der Editoransicht speichern und wieder aufrufen.
 

@@ -103,6 +103,7 @@ function seitenVorbereitung() {
         autoKey: s.autoKey,
         dialog: s.dialog,
         offen: Object.keys(s.pending),
+        gewaehlteKeys: s.selectedKeys.length,
         verlauf: s.past.length,
         name: s.doc.meta.name,
       };

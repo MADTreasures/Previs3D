@@ -735,17 +735,40 @@ async function k9Scrubben(c) {
   await page.mouse.up();
   b.pruefe('Zeitlineal mit der Maus gezogen: Die Clips folgen in jedem besuchten Frame', new Set(besucht).size >= 3 && groesste < 1e-4, `Frames ${besucht.join(', ')}; größte Abweichung ${(groesste * 1000).toFixed(4)} mm`);
 
-  // Wiedergabe: läuft und hält auf einem ganzen Frame
+  // Wiedergabe: läuft und hält auf einem ganzen Frame. Die Wiedergabe richtet sich nach der Uhr; mit
+  // Software-Rendering entstehen nur wenige Bilder je Sekunde, und am Ende der Timeline beginnt sie von
+  // vorn. Beobachtet wird deshalb der Frame-Zähler während der Wiedergabe, nicht der Stand beim Anhalten.
   await setzeFrame(page, 0);
   await tid(page, 'tl-play').click();
-  await pause(page, 900);
-  const laeuft = await page.evaluate(() => window.__previs.store.useStore.getState().playing);
+  const lauf = await page.evaluate(
+    () =>
+      new Promise((fertig) => {
+        const { store } = window.__previs;
+        const frames = [];
+        const start = performance.now();
+        const lies = () => {
+          const s = store.useStore.getState();
+          const f = store.currentFrame(s);
+          if (frames[frames.length - 1] !== f) frames.push(f);
+          if (frames.length >= 4 || performance.now() - start > 20000) fertig({ frames, laeuft: s.playing });
+          else requestAnimationFrame(lies);
+        };
+        lies();
+      }),
+  );
   await tid(page, 'tl-play').click();
   await pause(page, 200);
   const z = await A(page, 'zustand');
+  const haelt = await page.evaluate(() => !window.__previs.store.useStore.getState().playing);
+  await pause(page, 300);
+  const bleibt = (await A(page, 'zustand')).frame === z.frame;
   groesste = 0;
   await pruefeFrame(z.frame);
-  b.pruefe('Wiedergabe gestartet und angehalten: Stand auf einem ganzen Frame, Clip passend dazu', laeuft && z.frame > 0 && Math.abs(z.zeit * FPS - Math.round(z.zeit * FPS)) < 1e-6 && groesste < 1e-4, `angehalten bei Frame ${z.frame}`);
+  b.pruefe(
+    'Wiedergabe gestartet und angehalten: Der Frame-Zähler läuft, der Stand bleibt auf einem ganzen Frame stehen, die Clips passen dazu',
+    lauf.laeuft && lauf.frames.length >= 3 && lauf.frames.some((f, i) => i > 0 && f > lauf.frames[i - 1]) && haelt && bleibt && Math.abs(z.zeit * FPS - Math.round(z.zeit * FPS)) < 1e-6 && groesste < 1e-4,
+    `während der Wiedergabe gesehen: Frame ${lauf.frames.join(', ')}; angehalten bei Frame ${z.frame}`,
+  );
   await setzeFrame(page, 0);
 }
 

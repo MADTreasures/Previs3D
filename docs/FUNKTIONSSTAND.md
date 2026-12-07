@@ -137,6 +137,8 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 
 - Posen werden gelenkweise überblendet. Zwischen zwei Keyframes können Füße deshalb leicht
   gleiten oder in den Boden eintauchen; ein zusätzlicher Keyframe behebt das.
+- Die Wiedergabe im Editor richtet sich nach der Uhr. Reicht die Rechenleistung nicht für die
+  eingestellte Bildrate, überspringt die Vorschau Frames; der Export rechnet trotzdem jeden Frame.
 - Der Rückgängig-Verlauf (200 Schritte) wird nicht im Projekt gespeichert.
 
 **Export**
@@ -184,13 +186,15 @@ Alle Angaben stammen aus Läufen auf dem ausgelieferten Stand (Linux, Node 22).
 | Typprüfung | `npm run typecheck` | ohne Meldungen |
 | Modultests | `npm test` | 146 Tests in 7 Dateien bestanden |
 | Produktions-Build | `npm run build` | erfolgreich |
-| Abnahmeprüfung im Browser | `npm run test:abnahme` | 118 Einzelprüfungen, 0 Fehler (250 s) |
+| Abnahmeprüfung im Browser | `npm run test:abnahme` | 118 Einzelprüfungen, 0 Fehler |
 | Importprüfung im Browser | `npm run test:import` | 78 Einzelprüfungen, 0 Fehler (11 Fälle) |
-| Importprüfung gegen die gebaute Fassung | `npm run preview`, dann `PREVIS_URL=… npm run test:import` | 78 Einzelprüfungen, 0 Fehler |
+| Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 147 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
+| Dieselben drei Browser-Prüfungen gegen die gebaute Fassung | `npm run preview`, dann jeweils mit `PREVIS_URL=…` | 118, 78 und 147 Einzelprüfungen, 0 Fehler |
 
-Die beiden Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
-Maus, Tastatur, Dateidialoge und Downloads und werten die erzeugten Dateien aus. Gerendert wurde
-dabei mit Software-Rendering (SwiftShader), nicht mit einer Grafikkarte.
+Die drei Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
+Maus, Tastatur, Dateidialoge und Downloads und werten die erzeugten Dateien aus. Sie liefen
+einmal gegen den Entwicklungsserver und einmal gegen die gebaute Fassung. Gerendert wurde dabei
+mit Software-Rendering (SwiftShader), nicht mit einer Grafikkarte.
 
 **Abnahmekriterien** (Anzahl bestandener Einzelprüfungen je Kriterium):
 
@@ -207,17 +211,44 @@ dabei mit Software-Rendering (SwiftShader), nicht mit einer Grafikkarte.
 | 9 | Eine vorhandene GLB-Animation wird beim Scrubben und beim Export zum richtigen Zeitpunkt ausgewertet | Knochenlage beim Scrubben, bei der Wiedergabe und in allen 120 exportierten Frames gegen die berechnete Clip-Zeit | erfüllt (8/8) |
 | 10 | Nicht verfügbare Funktionen sind klar als ausstehend gekennzeichnet | Funktionsübersicht, Menüs, Bibliothek und Exportdialog auf die Marke „ausstehend“ geprüft; nichts davon ist auslösbar | erfüllt (9/9) |
 
-Darüber hinaus prüft der Lauf: Abbrechen eines laufenden Exports (keine Datei, Projekt
-unverändert, neuer Export sofort möglich) und eine Browser-Konsole ohne Fehlermeldungen.
+In den Zahlen der Kriterien 4 und 7 stecken drei Zusatzprüfungen: das Wiederherstellen des
+Arbeitsstands samt Modellen nach dem Neuladen der Seite und das Abbrechen eines laufenden Exports
+(keine Datei, Projekt unverändert, neuer Export sofort möglich). Die übrigen vier der 118
+Einzelprüfungen gehören zu keinem Kriterium: drei sichern das Einrichten der Animation ab, auf der
+die Kriterien 6 bis 9 aufbauen, eine verlangt eine Browser-Konsole ohne Fehlermeldungen.
+
+**Rundgang durch die Editor-Funktionen** – Funktionen, die über die zehn Kriterien hinausgehen
+(bestandene Einzelprüfungen je Abschnitt):
+
+| Abschnitt | Geprüft | Bestanden |
+| --- | --- | --- |
+| Szene und Editor | Umbenennen (F2, Doppelklick, Eigenschaften), Zahleneingabe, Mehrfachauswahl, Gruppieren und Auflösen, Umordnen im Szenenbaum per Ziehen, Einrasten (0,25 m und 15°), lokale und globale Achsen, auf den Boden setzen, Duplizieren, Ausblenden, Sperren, Löschen, Rückgängig | 45/45 |
+| Figuren und Posen | alle 20 Grundposen, Spiegeln, Kopieren und Einfügen, Zurücksetzen, Übertragen auf eine andere Figur, eigene Pose speichern und anwenden, Gelenkgrenzen, Becken ziehen mit und ohne fixierte Füße, Fuß-IK, Körpergröße, Figurenfarbe im exportierten Bild | 19/19 |
+| Kameras, Ansichten und Darstellung | perspektivische und orthografische Kamera, Sichtfeld und Brennweite, zweite Kamera als Ausgabekamera und im Exportdialog, Ansichten von vorn und von oben, gemerkte Ansicht, Kamera aus der Editoransicht, Bildrahmen und Kompositionshilfe, Seitenverhältnisse 16:9, 9:16, 1:1 und frei, Ton-Modus, Lichtschatten und Kontaktschatten, Ausgabevorschau in der Editoransicht, Qualitätsstufen, Hintergrundfarbe | 24/24 |
+| Animation: Keyframes bearbeiten | Keyframes setzen (manuell und Auto-Key), offene Änderung, Übergänge linear, weich, fließend und halten, Keyframes in der Timeline wählen, verschieben, kopieren, einfügen, löschen; Drehung, Skalierung, Lichtstärke, Pose, Sichtfeld und Zielpunkt der Kamera animieren; Animation entfernen | 20/20 |
+| Objekte an Figurengelenke heften | Objekt im Szenenbaum einer Figur unterordnen, an die Hand heften, Mitbewegen bei Posenwechsel, getrennte Objekte im Export, wieder lösen | 5/5 |
+| Eigene Modelle: Ablegen, Übersicht, Importkorrektur | Fehlermeldungen bei fehlenden Begleitdateien, beschädigter GLB-Datei und FBX; Drag-and-drop von glTF mit Begleitdateien und von mehreren Modellen; Einordnung der Skelette; Asset-Übersicht mit Namen und Vorschaubildern; weitere Instanzen; Importskalierung und -drehung ohne Eingriff ins Rig; Asset entfernen mit Rückfrage und Rückgängig | 21/21 |
+| Exportziele: ZIP-Datei und Ordner auf dem Datenträger | Export über die Dateizugriffe von Chrome/Edge mit dem privaten Dateisystem des Browsers als Ziel: fortlaufend geschriebene ZIP-Datei, Ordner mit und ohne Unterordner, jeweils bytegleich mit dem Export in den Arbeitsspeicher; Abbruch verwirft das angefangene Archiv; eine geschlossene Dateiauswahl startet keinen Export | 9/9 |
+| Lokale Sicherung | Arbeitsstand mit importiertem Modell nach dem Neuladen der Seite: Projekt unverändert, Modell und Textur aus dem Speicher des Browsers geladen | 3/3 |
+
+Die 147. Einzelprüfung des Rundgangs verlangt eine Browser-Konsole ohne Fehlermeldungen über den
+ganzen Lauf.
+
+**Importprüfung:** Jede komprimierte Fassung der beiden Beispielmodelle (Draco, Meshopt, KTX2 in
+zwei Verfahren) wird mit ihrem Original verglichen: Dreieckszahl, Skelett, Clips, geladene Textur,
+Silhouette und Farbbild im Export, bei der animierten Figur zusätzlich die Knochenlage zu einem
+festen Zeitpunkt des Clips. Ein weiterer Fall prüft, dass Lichter und Kameras aus einer
+Modelldatei nicht in die Szene gelangen und im Importbericht genannt werden.
 
 ### Nicht durchgeführt
 
 - **Echte Grafikkarte:** Alle Browser-Läufe nutzten Software-Rendering. Bildqualität und
   Geschwindigkeit auf echter Hardware wurden nicht gemessen.
 - **Andere Browser und Systeme:** Firefox, Safari, Windows und macOS wurden nicht getestet.
-- **Direktes Schreiben auf den Datenträger:** Die Ziele „Ordner“ und „ZIP-Datei“ über die
-  Dateidialoge von Chrome/Edge sind nur in Modultests mit nachgebildeten Dateizugriffen geprüft;
-  die Browser-Läufe verwenden den Download.
+- **Dateidialoge des Browsers:** Die Ziele „Ordner“ und „ZIP-Datei“ sind im Browser geprüft, aber
+  mit dem privaten Dateisystem des Browsers als Ziel. Die Auswahldialoge von Chrome/Edge selbst
+  und das Schreiben in einen gewöhnlichen Ordner des Betriebssystems (Rechte, Netzlaufwerke,
+  volle Datenträger) wurden nicht bedient.
 - **Fremde Modelle:** Getestet wurde mit den eigenen Beispielmodellen und deren komprimierten
   Varianten. Dateien aus Mixamo, Blender, VRM-Werkzeugen oder Modellbörsen wurden nicht
   importiert; ihre Skelettbenennungen sind nur als Namenslisten in den Modultests abgedeckt.

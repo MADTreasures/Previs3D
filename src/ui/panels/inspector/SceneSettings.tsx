@@ -32,6 +32,15 @@ const ASPECT_RATIO: Record<Exclude<AspectPreset, 'custom'>, number> = { '16:9': 
 
 const even = (v: number) => Math.max(16, Math.round(v / 2) * 2);
 
+/**
+ * Beschriftung einer Vorgabe. Einige gängige Größen für Videomodelle (832 × 480, 480 × 832)
+ * treffen das Seitenverhältnis nur annähernd; das steht dann dabei.
+ */
+function presetLabel(width: number, height: number, aspect: Exclude<AspectPreset, 'custom'>): string {
+  const exact = Math.abs(width / height - ASPECT_RATIO[aspect]) < 0.005;
+  return exact ? `${width} × ${height}` : `${width} × ${height} (≈ ${aspect})`;
+}
+
 export function OutputSection() {
   const output = useStore((s) => s.doc.output);
   const presets = output.aspect === 'custom' ? [] : RESOLUTION_PRESETS[output.aspect];
@@ -79,7 +88,7 @@ export function OutputSection() {
           <Select<string>
             value={presetValue}
             testId="resolution-preset"
-            options={[...(presetValue ? [] : [{ value: '', label: 'Eigene Größe' }]), ...presets.map(([w, h]) => ({ value: `${w}x${h}`, label: `${w} × ${h}` }))]}
+            options={[...(presetValue ? [] : [{ value: '', label: 'Eigene Größe' }]), ...presets.map(([w, h]) => ({ value: `${w}x${h}`, label: presetLabel(w, h, output.aspect as Exclude<AspectPreset, 'custom'>) }))]}
             onChange={(value) => {
               const [w, h] = value.split('x').map(Number);
               if (w && h) setSize(w, h, 'preset');
