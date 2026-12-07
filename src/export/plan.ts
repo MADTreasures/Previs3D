@@ -1,0 +1,274 @@
+import type { ExportSettings, MaskLayer, ProjectDoc, SceneNode } from '../core/types';
+import { getDescendants, orderedNodeIds } from '../core/document';
+import { frameFileName, frameToTime, resolveExportFrames } from '../core/timeline';
+
+/**
+ * Exportplan: legt – ohne etwas zu rendern – fest, welche Frames, Durchläufe, Ordner und
+ * Dateien ein Export erzeugt. Reine Logik, damit Dialog, Exporter, Metadaten und Tests
+ * dieselbe Quelle verwenden.
+ */
+
+export type PassId = 'rgb' | 'depth' | 'pose' | 'mask' | 'normal' | 'objectId';
+
+export const PASS_ORDER: readonly PassId[] = ['rgb', 'depth', 'pose', 'mask', 'normal', 'objectId'];
+
+export const PASS_LABELS: Record<PassId, string> = {
+  rgb: 'RGB / Beauty',
+  depth: 'Depth (Tiefe)',
+  pose: 'Pose (OpenPose BODY_18)',
+  mask: 'Masken',
+  normal: 'Normalen',
+  objectId: 'Objekt-IDs',
+};
+
+/** Ordnernamen im Exportpaket. */
+export const PASS_FOLDERS = {
+  rgb: 'rgb',
+  depth: 'depth',
+  pose: 'pose',
+  poseJson: 'pose_keypoints',
+  normal: 'normal',
+  objectId: 'object_id',
+  maskPrefix: 'mask_',
+} as const;
+
+export const METADATA_FILE = 'metadata.json';
+export const README_FILE = 'LIESMICH.txt';
+
+/** Ein Ausgabeordner mit genau einem Bild je Frame. */
+export interface PlannedOutput {
+  pass: PassId;
+  folder: string;
+  label: string;
+  /** Nur bei Masken: die Ebene, die dieser Ordner enthält. */
+  layer?: ResolvedMaskLayer;
+}
+
+export interface ResolvedMaskLayer {
+  id: string;
+  name: string;
+  folder: string;
+  /** Knoten wie vom Benutzer gewählt (nur noch vorhandene). */
+  nodeIds: string[];
+  /** Gewählte Knoten samt aller Nachfahren – diese Objekte erscheinen weiß. */
+  resolvedIds: string[];
+  /** true, wenn die Ebene automatisch gebildet wurde (keine eigenen Ebenen angelegt). */
+  automatic: boolean;
+}
+
+export interface ObjectIdEntry {
+  id: string;
+  name: string;
+  type: SceneNode['type'];
+  color: [number, number, number];
+  hex: string;
+}
+
+export interface ExportPlan {
+  frames: number[];
+  first: number;
+  last: number;
+  fps: number;
+  width: number;
+  height: number;
+  cameraId: string | null;
+  outputs: PlannedOutput[];
+  maskLayers: ResolvedMaskLayer[];
+  /** Zusätzliche JSON-Datei je Frame mit den Pose-Keypoints. */
+  poseJson: boolean;
+  imagesPerFrame: number;
+  totalImages: number;
+  /** Alle Dateien einschließlich JSON, Metadaten und Liesmich. */
+  totalFiles: number;
+  /** Genau eine Bilddatei und nichts weiter: wird als einzelnes PNG gespeichert. */
+  singleImage: boolean;
+  /** Gründe, aus denen der Export nicht gestartet werden kann. */
+  problems: string[];
+  /** Hinweise, die den Export nicht verhindern. */
+  warnings: string[];
+}
+
+export const MAX_EXPORT_SIDE = 8192;
+
+/** Wandelt einen Namen in einen sicheren, lesbaren Ordner-/Dateinamen um. */
+export function slugify(name: string, fallback = 'ebene'): string {
+  const map: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss', Ä: 'ae', Ö: 'oe', Ü: 'ue' };
+  const slug = name
+    .replace(/[äöüßÄÖÜ]/g, (c) => map[c])
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  return slug || fallback;
+}
+
+/** Knoten, die im Bild als Fläche erscheinen können (Gruppen, Lichter und Kameras nicht). */
+export function isRenderableNode(node: SceneNode): boolean {
+  return node.type === 'primitive' || node.type === 'prop' || node.type === 'figure' || node.type === 'asset';
+}
+
+/**
+ * Maskenebenen wie sie exportiert werden. Ohne eigene Ebenen entsteht automatisch eine
+ * Ebene mit allen Figuren und importierten Modellen.
+ */
+export function resolveMaskLayers(doc: ProjectDoc, layers: readonly MaskLayer[]): ResolvedMaskLayer[] {
+  const source: (MaskLayer & { automatic: boolean })[] =
+    layers.length > 0
+      ? layers.map((l) => ({ ...l, automatic: false }))
+      : [
+          {
+            id: 'auto_figuren',
+            name: 'Figuren',
+            nodeIds: orderedNodeIds(doc).filter((id) => doc.nodes[id].type === 'figure' || doc.nodes[id].type === 'asset'),
+            automatic: true,
+          },
+        ];
+  const used = new Set<string>();
+  return source.map((layer) => {
+    const nodeIds = layer.nodeIds.filter((id) => !!doc.nodes[id]);
+    const resolved = new Set<string>();
+    for (const id of nodeIds) {
+      resolved.add(id);
+      for (const child of getDescendants(doc, id)) resolved.add(child);
+    }
+    const base = PASS_FOLDERS.maskPrefix + slugify(layer.name);
+    let folder = base;
+    for (let n = 2; used.has(folder); n++) folder = `${base}_${n}`;
+    used.add(folder);
+    return { id: layer.id, name: layer.name, folder, nodeIds, resolvedIds: [...resolved], automatic: layer.automatic };
+  });
+}
+
+function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
+  const i = Math.floor(h * 6);
+  const f = h * 6 - i;
+  const p = v * (1 - s);
+  const q = v * (1 - f * s);
+  const t = v * (1 - (1 - f) * s);
+  const [r, g, b] = [
+    [v, t, p],
+    [q, v, p],
+    [p, v, t],
+    [p, q, v],
+    [t, p, v],
+    [v, p, q],
+  ][i % 6];
+  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+}
+
+/**
+ * Farbe des Objekts Nummer `index` im Objekt-ID-Bild: gut unterscheidbare, kräftige Farben
+ * (Farbton im Goldenen Schnitt verteilt, drei Helligkeits-/Sättigungsstufen). Schwarz ist
+ * dem Hintergrund vorbehalten und kommt nie vor.
+ */
+export function objectIdColor(index: number): [number, number, number] {
+  const hue = (index * 0.61803398875) % 1;
+  const tier = Math.floor(index / 12) % 3;
+  return hsvToRgb(hue, [0.85, 0.55, 1][tier], [1, 0.95, 0.62][tier]);
+}
+
+const toHex = (c: readonly number[]): string => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+
+/**
+ * Feste Zuordnung Objekt → Farbe in Baumreihenfolge. Sie hängt nur vom Szenenaufbau ab und
+ * bleibt deshalb über die gesamte Sequenz gleich. Farben sind garantiert eindeutig.
+ */
+export function buildObjectIdMap(doc: ProjectDoc): ObjectIdEntry[] {
+  const used = new Set<number>([0]);
+  const entries: ObjectIdEntry[] = [];
+  let index = 0;
+  for (const id of orderedNodeIds(doc)) {
+    const node = doc.nodes[id];
+    if (!isRenderableNode(node)) continue;
+    let color = objectIdColor(index++);
+    let key = (color[0] << 16) | (color[1] << 8) | color[2];
+    while (used.has(key)) {
+      color = objectIdColor(index++);
+      key = (color[0] << 16) | (color[1] << 8) | color[2];
+    }
+    used.add(key);
+    entries.push({ id, name: node.name, type: node.type, color, hex: toHex(color) });
+  }
+  return entries;
+}
+
+export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFrame: number): ExportPlan {
+  const { frames, first, last } = resolveExportFrames(doc.timeline, settings.range, currentFrame);
+  const problems: string[] = [];
+  const warnings: string[] = [];
+
+  const wanted = settings.cameraId && doc.nodes[settings.cameraId]?.type === 'camera' ? settings.cameraId : doc.activeCameraId;
+  const cameraId = wanted && doc.nodes[wanted]?.type === 'camera' ? wanted : null;
+  if (!cameraId) problems.push('Es gibt keine Ausgabekamera. Bitte unter „Licht/Kamera“ eine Kamera hinzufügen.');
+
+  const width = Math.round(doc.output.width);
+  const height = Math.round(doc.output.height);
+  if (!(width >= 16 && height >= 16)) problems.push('Die Ausgabeauflösung ist zu klein (mindestens 16 × 16 Pixel).');
+  if (width > MAX_EXPORT_SIDE || height > MAX_EXPORT_SIDE) problems.push(`Die Ausgabeauflösung ist zu groß (höchstens ${MAX_EXPORT_SIDE} Pixel je Seite).`);
+
+  const outputs: PlannedOutput[] = [];
+  let maskLayers: ResolvedMaskLayer[] = [];
+  for (const pass of PASS_ORDER) {
+    if (!settings.passes[pass]) continue;
+    if (pass === 'mask') {
+      maskLayers = resolveMaskLayers(doc, settings.mask.layers);
+      for (const layer of maskLayers) {
+        outputs.push({ pass, folder: layer.folder, label: `Maske „${layer.name}“`, layer });
+        if (layer.resolvedIds.length === 0) {
+          warnings.push(
+            layer.automatic
+              ? 'Die Szene enthält keine Figuren oder importierten Modelle – die automatische Maske bleibt schwarz.'
+              : `Die Maskenebene „${layer.name}“ enthält keine Objekte mehr und bleibt schwarz.`,
+          );
+        }
+      }
+    } else {
+      outputs.push({ pass, folder: PASS_FOLDERS[pass], label: PASS_LABELS[pass] });
+    }
+  }
+  if (outputs.length === 0) problems.push('Es ist kein Durchlauf ausgewählt.');
+
+  const figures = Object.values(doc.nodes).filter((n) => n.type === 'figure').length;
+  const humanoidAssets = Object.values(doc.nodes).filter((n) => n.type === 'asset' && doc.assets[n.assetId]?.rigClass === 'humanoid').length;
+  if (settings.passes.pose && figures + (settings.pose.includeMappedAssets ? humanoidAssets : 0) === 0) {
+    warnings.push('Die Szene enthält keine Figur mit unterstütztem Skelett – das Pose-Bild bleibt schwarz.');
+  }
+  if (settings.passes.depth && !(settings.depth.far > settings.depth.near)) problems.push('Depth: Die ferne Grenze muss größer sein als die nahe.');
+
+  const poseJson = settings.passes.pose && settings.pose.writeJson;
+  const imagesPerFrame = outputs.length;
+  const totalImages = imagesPerFrame * frames.length;
+  const singleImage = totalImages === 1 && !poseJson;
+  const totalFiles = singleImage ? 1 : totalImages + (poseJson ? frames.length : 0) + 2;
+
+  return {
+    frames,
+    first,
+    last,
+    fps: doc.timeline.fps,
+    width,
+    height,
+    cameraId,
+    outputs,
+    maskLayers,
+    poseJson,
+    imagesPerFrame,
+    totalImages,
+    totalFiles,
+    singleImage,
+    problems,
+    warnings,
+  };
+}
+
+/** Pfad einer Bilddatei im Paket, z. B. "depth/frame_000012.png". */
+export function outputPath(folder: string, frame: number, extension = 'png'): string {
+  return `${folder}/${frameFileName(frame)}.${extension}`;
+}
+
+/** Zeitpunkt eines Timeline-Frames in Sekunden – die einzige Zeitbasis des Exports. */
+export function exportTime(plan: Pick<ExportPlan, 'fps'>, frame: number): number {
+  return frameToTime(frame, plan.fps);
+}

@@ -394,6 +394,7 @@ export interface MaskLayer {
 }
 
 export type PoseOcclusionRule = 'none' | 'face' | 'all';
+export type DepthCurve = 'linear' | 'inverse';
 
 export interface ExportSettings {
   passes: {
@@ -417,6 +418,11 @@ export interface ExportSettings {
     far: number;
     /** false: nah = hell (Standard). true: nah = dunkel. */
     invert: boolean;
+    /**
+     * Verlauf zwischen den Grenzen: 'linear' = gleichmäßig in Metern,
+     * 'inverse' = gleichmäßig im Kehrwert der Entfernung (Disparität, ähnlich MiDaS / Depth Anything).
+     */
+    curve: DepthCurve;
     bitDepth: 8 | 16;
     includeGround: boolean;
   };

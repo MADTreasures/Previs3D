@@ -5,9 +5,13 @@ import {
   CapsuleGeometry,
   ConeGeometry,
   CylinderGeometry,
+  ExtrudeGeometry,
+  Path,
   PlaneGeometry,
+  Shape,
   SphereGeometry,
   TorusGeometry,
+  Vector2,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -209,44 +213,86 @@ function bedParts(p: P): BufferGeometry[] {
   return parts;
 }
 
-function stairsParts(p: P): BufferGeometry[] {
-  const total = p.steps * p.stepDepth;
-  const parts: BufferGeometry[] = [];
-  for (let i = 0; i < p.steps; i++) {
-    const h = p.stepHeight * (i + 1);
-    parts.push(box(p.width, h, p.stepDepth, 0, h / 2, -total / 2 + p.stepDepth * (i + 0.5)));
-  }
-  return parts;
+/**
+ * Zieht einen ebenen Umriss (mit optionalen Löchern) zu einem Körper aus. Der Umriss liegt in der
+ * XY-Ebene, die Tiefe läuft von z = 0 bis z = depth. Im Unterschied zu aneinandergesetzten Quadern
+ * entstehen keine innenliegenden Stoßflächen, die im Bild als feine Linien durchscheinen könnten.
+ */
+function extrude(outline: [number, number][], depth: number, holes: [number, number][][] = []): BufferGeometry {
+  const shape = new Shape(outline.map(([x, y]) => new Vector2(x, y)));
+  for (const hole of holes) shape.holes.push(new Path(hole.map(([x, y]) => new Vector2(x, y))));
+  return plain(new ExtrudeGeometry(shape, { depth, bevelEnabled: false, steps: 1, curveSegments: 1 }));
 }
 
-/** Wand mit rechteckiger Öffnung; bottom = 0 ergibt eine Türöffnung. */
+/**
+ * Treppe als durchgehender Körper: Seitenprofil über die Breite ausgezogen. Die unterste Stufe
+ * liegt vorn (+Z), die Treppe steigt nach hinten (−Z) an – von der Standardkamera aus blickt man
+ * also auf die Stufen.
+ */
+function stairsParts(p: P): BufferGeometry[] {
+  const total = p.steps * p.stepDepth;
+  const s0 = -total / 2;
+  const outline: [number, number][] = [[s0, 0]];
+  for (let i = 0; i < p.steps; i++) {
+    outline.push([s0 + p.stepDepth * i, p.stepHeight * (i + 1)], [s0 + p.stepDepth * (i + 1), p.stepHeight * (i + 1)]);
+  }
+  outline.push([s0 + total, 0]);
+  const g = extrude(outline, p.width);
+  // Umriss-X → Welt −Z, Auszugsrichtung → Welt +X (mittig)
+  g.rotateY(Math.PI / 2);
+  g.translate(-p.width / 2, 0, 0);
+  return [g];
+}
+
+/**
+ * Wand mit rechteckiger Öffnung als ein durchgehender Körper; bottom = 0 ergibt eine Türöffnung
+ * (Ausschnitt bis zum Boden), sonst ein Fenster (Loch).
+ */
 function wallWithOpening(w: number, h: number, t: number, ow: number, oh: number, offset: number, bottom: number): BufferGeometry[] {
   const openW = Math.min(ow, w - 0.1);
   const maxOffset = Math.max(0, w / 2 - openW / 2 - 0.05);
   const cx = Math.max(-maxOffset, Math.min(maxOffset, offset));
   const b = Math.max(0, Math.min(bottom, h - 0.1));
-  const top = Math.min(h, b + oh);
-  const left = cx - openW / 2;
-  const right = cx + openW / 2;
-  const parts: BufferGeometry[] = [];
-  const leftW = left + w / 2;
-  const rightW = w / 2 - right;
-  if (leftW > 1e-3) parts.push(box(leftW, h, t, -w / 2 + leftW / 2, h / 2, 0));
-  if (rightW > 1e-3) parts.push(box(rightW, h, t, w / 2 - rightW / 2, h / 2, 0));
-  if (h - top > 1e-3) parts.push(box(openW, h - top, t, cx, top + (h - top) / 2, 0));
-  if (b > 1e-3) parts.push(box(openW, b, t, cx, b / 2, 0));
-  return parts;
+  const top = Math.min(h - 0.02, b + oh);
+  const x1 = cx - openW / 2;
+  const x2 = cx + openW / 2;
+  let g: BufferGeometry;
+  if (top - b < 1e-3 || openW < 1e-3) {
+    g = extrude([[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], t);
+  } else if (b < 1e-3) {
+    g = extrude([[-w / 2, 0], [x1, 0], [x1, top], [x2, top], [x2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], t);
+  } else {
+    g = extrude([[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], t, [[[x1, b], [x1, top], [x2, top], [x2, b]]]);
+  }
+  g.translate(0, 0, -t / 2);
+  return [g];
 }
 
+/**
+ * Raum-Set: Rück- und Seitenwände als ein U-förmiger, durchgehend ausgezogener Körper, der Boden
+ * liegt als Platte dazwischen. Die Oberkante des Bodens liegt exakt auf Bodenhöhe.
+ */
 function roomParts(p: P): BufferGeometry[] {
   const t = p.thickness;
-  return [
-    // Boden: Oberkante exakt auf Bodenhöhe
-    box(p.width + 2 * t, t, p.depth + t, 0, -t / 2, -t / 2),
-    box(p.width + 2 * t, p.height, t, 0, p.height / 2, -p.depth / 2 - t / 2),
-    box(t, p.height, p.depth, -p.width / 2 - t / 2, p.height / 2, 0),
-    box(t, p.height, p.depth, p.width / 2 + t / 2, p.height / 2, 0),
-  ];
+  const w = p.width / 2;
+  const d = p.depth / 2;
+  // Umriss in der Draufsicht; Umriss-Y entspricht −Z der Welt.
+  const walls = extrude(
+    [
+      [-w - t, -d],
+      [-w, -d],
+      [-w, d],
+      [w, d],
+      [w, -d],
+      [w + t, -d],
+      [w + t, d + t],
+      [-w - t, d + t],
+    ],
+    p.height + t,
+  );
+  walls.rotateX(-Math.PI / 2);
+  walls.translate(0, -t, 0);
+  return [walls, box(p.width, t, p.depth, 0, -t / 2, 0)];
 }
 
 function columnParts(p: P): BufferGeometry[] {

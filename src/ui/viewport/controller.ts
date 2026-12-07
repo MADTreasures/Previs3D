@@ -124,6 +124,7 @@ export class ViewportController {
   private navDrag: { position: Vec3; target: Vec3; distance: number; orthoHeight: number } | null = null;
   private navSyncKey = '';
   private navSyncing = false;
+  private suspended = false;
 
   // Klick / direktes Ziehen
   private pointer: { x: number; y: number; id: number; moved: boolean; joint: JointId | null } | null = null;
@@ -401,6 +402,16 @@ export class ViewportController {
     this.invalidate();
   }
 
+  /**
+   * Hält das Zeichnen des Viewports an (während eines Exports gehört die Engine allein dem
+   * Exporter). Beim Fortsetzen wird der aktuelle Editorzustand wiederhergestellt.
+   */
+  setSuspended(suspended: boolean): void {
+    if (this.suspended === suspended) return;
+    this.suspended = suspended;
+    if (!suspended) this.invalidate();
+  }
+
   private readonly loop = (now: number): void => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
@@ -411,7 +422,7 @@ export class ViewportController {
       this.lastFocusRequest = s.focusRequest;
       this.focusSelection();
     }
-    if (!this.dirty) return;
+    if (!this.dirty || this.suspended) return;
     this.dirty = false;
     try {
       this.render(useStore.getState());

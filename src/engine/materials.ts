@@ -121,14 +121,28 @@ function sideOf(material: Material): Side {
   return material.side === DoubleSide ? DoubleSide : material.side;
 }
 
-/** Kleiner Zwischenspeicher: je Seite (vorn / hinten / beidseitig) eine Materialvariante. */
+/**
+ * Kleiner Zwischenspeicher: je Seite (vorn / hinten / beidseitig) eine Materialvariante. Ein
+ * Tiefenversatz des Originals (z. B. beim Boden) wird übernommen, damit Flächen, die genau auf dem
+ * Boden liegen, auch in den Daten-Durchläufen sauber darüber erscheinen.
+ */
 export class SideVariants<T extends Material> {
-  private readonly variants = new Map<Side, T>();
+  private readonly variants = new Map<string, T>();
   constructor(private readonly create: (side: Side) => T) {}
   get(original: Material): T {
     const side = sideOf(original);
-    let m = this.variants.get(side);
-    if (!m) this.variants.set(side, (m = this.create(side)));
+    const offset = original.polygonOffset;
+    const key = offset ? `${side}/${original.polygonOffsetFactor}/${original.polygonOffsetUnits}` : String(side);
+    let m = this.variants.get(key);
+    if (!m) {
+      m = this.create(side);
+      if (offset) {
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = original.polygonOffsetFactor;
+        m.polygonOffsetUnits = original.polygonOffsetUnits;
+      }
+      this.variants.set(key, m);
+    }
     return m;
   }
   forEach(fn: (m: T) => void): void {

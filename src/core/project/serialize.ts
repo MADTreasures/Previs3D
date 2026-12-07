@@ -525,6 +525,7 @@ export function parseProject(input: string | unknown): ParsedProject {
       near,
       far: Math.max(near + 0.001, num(depth.far, eD.depth.far, 0.002, 1000000)),
       invert: bool(depth.invert, eD.depth.invert),
+      curve: oneOf(depth.curve, ['linear', 'inverse'] as const, eD.depth.curve),
       bitDepth: depth.bitDepth === 16 ? 16 : 8,
       includeGround: bool(depth.includeGround, eD.depth.includeGround),
     },

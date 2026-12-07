@@ -90,7 +90,8 @@ export async function restoreOrCreate(): Promise<void> {
     console.warn('Automatische Sicherung konnte nicht gelesen werden', e);
   }
   if (!restored) {
-    replaceDocument(createSampleProject());
+    // Die unveränderte Beispielszene gilt nicht als ungespeicherte Arbeit.
+    replaceDocument(createSampleProject(), { saved: true });
     controller?.applyEditorView(null);
   }
   // Dateien nicht mehr verwendeter Assets früherer Sitzungen entfernen.
@@ -104,14 +105,14 @@ export async function restoreOrCreate(): Promise<void> {
 
 export function newProject(): void {
   if (!confirmDiscard()) return;
-  replaceDocument(createStarterProject());
+  replaceDocument(createStarterProject(), { saved: true });
   controller?.applyEditorView(null);
   toast('info', 'Neues Projekt angelegt.', 2200);
 }
 
 export function loadSample(): void {
   if (!confirmDiscard()) return;
-  replaceDocument(createSampleProject());
+  replaceDocument(createSampleProject(), { saved: true });
   controller?.applyEditorView(null);
   toast('info', 'Beispielszene geladen.', 2200);
 }

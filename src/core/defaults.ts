@@ -83,7 +83,7 @@ export function defaultExportSettings(): ExportSettings {
     passes: { rgb: true, depth: true, pose: true, mask: false, normal: false, objectId: false },
     range: { mode: 'all', startFrame: 0, endFrame: 119 },
     rgb: { transparentBackground: false },
-    depth: { near: 0.5, far: 12, invert: false, bitDepth: 8, includeGround: true },
+    depth: { near: 0.5, far: 12, invert: false, curve: 'linear', bitDepth: 8, includeGround: true },
     pose: { lineScale: 1, occlusion: 'face', includeMappedAssets: true, writeJson: true },
     mask: { layers: [], antialias: false },
     target: 'zip',

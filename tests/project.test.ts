@@ -81,7 +81,7 @@ function buildProject(): ProjectDoc {
 
   doc.timeline = { duration: 5, fps: 24, loop: false };
   doc.output = { aspect: '9:16', width: 720, height: 1280 };
-  doc.exportSettings.depth = { near: 1, far: 9, invert: true, bitDepth: 16, includeGround: false };
+  doc.exportSettings.depth = { near: 1, far: 9, invert: true, curve: 'inverse', bitDepth: 16, includeGround: false };
   doc.exportSettings.mask.layers.push({ id: 'mask_1', name: 'Heldin', nodeIds: [figure.id] });
   doc.poseLibrary.push({ id: 'pose_1', name: 'Meine Pose', pose: getPresetPose('fight') });
   doc.environment.ground.mode = 'shadow';

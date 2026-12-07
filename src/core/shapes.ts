@@ -146,7 +146,7 @@ export const PROPS: Record<PropKind, ShapeDef> = {
   },
   stairs: {
     label: 'Treppe',
-    description: 'Gerade Treppe',
+    description: 'Gerade Treppe, steigt nach hinten an',
     params: [
       { key: 'steps', label: 'Stufen', min: 1, max: 40, step: 1, default: 5, integer: true, unit: '' },
       m('stepHeight', 'Stufenhöhe', 0.18),
