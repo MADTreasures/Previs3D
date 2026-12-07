@@ -280,6 +280,8 @@ export class ViewportController {
   /** Richtet die Editoransicht auf die Auswahl (oder die ganze Szene) aus. */
   focusSelection(): void {
     const s = useStore.getState();
+    // Gerade erst hinzugefügte Objekte müssen in der Engine angekommen sein, damit ihre Ausdehnung bekannt ist.
+    this.engine.applyDocument(evaluatedDoc(s), s.time);
     const box = new Box3();
     const ids = s.selection.length > 0 ? [...selectionWithDescendants(s.doc, s.selection)] : undefined;
     this.engine.sync.computeBounds(box, ids);

@@ -17,6 +17,7 @@ import {
   resolveCompanion,
   stripExtension,
 } from '../../core/assets/analyze';
+import { assetFileKey, normalizeAssetPath } from '../../core/project/package';
 import type { AssetFileStore } from '../../storage/idb';
 import type { AssetProvider, AssetTemplate } from '../nodes';
 import { DEG } from '../../core/math';
@@ -261,7 +262,7 @@ export class AssetManager implements AssetProvider {
 
   private async importOne(root: SourceFile, all: SourceFile[], report: (step: string) => void): Promise<ImportOutcome> {
     const warnings: string[] = [];
-    const id = newId(ID_PREFIX.asset);
+    const id = newId(ID_PREFIX.assetRecord);
     const format = extensionOf(root.name) as 'glb' | 'gltf';
     try {
       report('Datei wird gelesen …');
@@ -373,7 +374,7 @@ export class AssetManager implements AssetProvider {
   async adoptFiles(records: Record<string, AssetRecord>, files: Map<string, Uint8Array>): Promise<void> {
     for (const record of Object.values(records)) {
       for (const ref of record.files) {
-        const data = files.get(`assets/${record.id}/${ref.path}`);
+        const data = files.get(assetFileKey(record.id, normalizeAssetPath(ref.path)));
         if (data) await this.store.put(record.id, ref.path, new Blob([data as BlobPart], { type: ref.mime }));
       }
       const entry = this.entries.get(record.id);
