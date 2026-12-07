@@ -68,7 +68,7 @@ export function AssetSection({ node }: { node: AssetNode }) {
               <NumberField value={node.playback.start} min={-600} max={600} step={0.05} precision={3} unit="s" disabled={!clip} testId="clip-start" onChange={(start) => setPlayback({ start }, 'start')} />
             </Row>
             <Row label="Tempo" title="1 = Originalgeschwindigkeit">
-              <Slider value={node.playback.speed} min={0} max={4} step={0.05} precision={2} disabled={!clip} onChange={(speed) => setPlayback({ speed }, 'speed')} />
+              <Slider value={node.playback.speed} min={0} max={4} step={0.05} precision={2} disabled={!clip} testId="clip-speed" onChange={(speed) => setPlayback({ speed }, 'speed')} />
             </Row>
             <Row label="Wiederholen">
               <Toggle checked={node.playback.loop} disabled={!clip} onChange={(loop) => setPlayback({ loop }, 'loop')} label={node.playback.loop ? 'Schleife' : 'einmal, dann letztes Bild halten'} testId="clip-loop" />

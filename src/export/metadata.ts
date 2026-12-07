@@ -111,6 +111,7 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
       background: 'Hintergrund und alles jenseits von far erhalten den Wert für far; alles näher als near den Wert für near.',
       formula: depthFormula(settings.depth),
       includeGround: settings.depth.includeGround,
+      ground: groundNote(doc, settings.depth.includeGround),
       scaling: 'für alle Frames identisch (feste Grenzen near/far, keine Normalisierung je Bild)',
       description: 'Ohne Beleuchtung, Tonemapping, Kantenglättung oder Farbkorrektur.',
     };
@@ -138,6 +139,8 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
         lineScale: settings.pose.lineScale,
         limbs: 'gefüllte Ellipse zwischen zwei Punkten mit 60 % der Farbhelligkeit',
         points: 'gefüllter Kreis in voller Farbhelligkeit, über den Verbindungen',
+        order:
+          'zuerst alle Verbindungen aller Personen, danach alle Punkte: Personen in der Reihenfolge der Liste people, je Person nach Index. Später gezeichnete Punkte überdecken frühere, wenn sie enger als der Punktradius beieinanderliegen.',
       },
       occlusion: {
         rule: settings.pose.occlusion,
@@ -197,6 +200,7 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
       encoding: 'rgb = normale · 0.5 + 0.5',
       background: [128, 128, 255],
       includeGround: settings.depth.includeGround,
+      ground: groundNote(doc, settings.depth.includeGround),
     };
   }
   if (enabled.has('objectId')) {
@@ -206,7 +210,8 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
       channels: 'RGB',
       bitDepth: 8,
       background: [0, 0, 0],
-      description: 'Jedes Objekt erscheint einfarbig in seiner festen Farbe; Hintergrund und Boden schwarz; keine Kantenglättung.',
+      description:
+        'Jedes Objekt erscheint einfarbig in seiner festen Farbe; Hintergrund und Boden schwarz; keine Kantenglättung. Eine deckende Bodenfläche verdeckt wie im Farbbild, was unter ihr liegt.',
       objects: input.objectIds,
     };
   }
@@ -262,6 +267,16 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
       'Referenzbilder steuern ein Videomodell, garantieren aber kein identisches Ergebnis.',
     ],
   };
+}
+
+/** Wie die Bodenfläche in Tiefe und Normalen behandelt wird (Text für die Metadaten). */
+function groundNote(doc: ProjectDoc, includeGround: boolean): string {
+  const mode = doc.environment.ground.mode;
+  if (mode === 'none') return 'Die Szene hat keinen Boden.';
+  if (includeGround) return 'Der Boden ist als Fläche enthalten und reicht bis zum Horizont.';
+  return mode === 'solid'
+    ? 'Der Boden erhält den Hintergrundwert, verdeckt aber wie im Farbbild alles, was unter ihm liegt.'
+    : 'Der Boden ist nicht enthalten; als reiner Schattenfänger verdeckt er nichts.';
 }
 
 /** Kurze Erklärung, die dem Paket als Textdatei beiliegt. */

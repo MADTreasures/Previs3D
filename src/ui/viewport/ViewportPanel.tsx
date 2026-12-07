@@ -185,11 +185,11 @@ export function ViewportPanel({ onReady }: { onReady: (controller: ViewportContr
       </div>
 
       <div className="viewport-bar viewport-bar-right">
-        <IconButton icon={<Grid3x3 size={15} />} label="Bodenraster" active={view.grid} onClick={() => setView({ grid: !view.grid })} tip="bottom" />
-        <IconButton icon={<Axis3d size={15} />} label="Achsen" active={view.axes} onClick={() => setView({ axes: !view.axes })} />
-        <IconButton icon={<Bone size={15} />} label="Skelettansicht der Figuren" active={view.skeleton} onClick={() => setView({ skeleton: !view.skeleton })} />
-        <IconButton icon={<Lightbulb size={15} />} label="Licht- und Kamerasymbole" active={view.helpers} onClick={() => setView({ helpers: !view.helpers })} />
-        <IconButton icon={<PictureInPicture2 size={15} />} label="Ausgabevorschau in der Editoransicht" active={view.preview} onClick={() => setView({ preview: !view.preview })} />
+        <IconButton icon={<Grid3x3 size={15} />} label="Bodenraster" active={view.grid} onClick={() => setView({ grid: !view.grid })} tip="bottom" testId="view-grid" />
+        <IconButton icon={<Axis3d size={15} />} label="Achsen" active={view.axes} onClick={() => setView({ axes: !view.axes })} testId="view-axes" />
+        <IconButton icon={<Bone size={15} />} label="Skelettansicht der Figuren" active={view.skeleton} onClick={() => setView({ skeleton: !view.skeleton })} testId="view-skeleton" />
+        <IconButton icon={<Lightbulb size={15} />} label="Licht- und Kamerasymbole" active={view.helpers} onClick={() => setView({ helpers: !view.helpers })} testId="view-helpers" />
+        <IconButton icon={<PictureInPicture2 size={15} />} label="Ausgabevorschau in der Editoransicht" active={view.preview} onClick={() => setView({ preview: !view.preview })} testId="view-preview" />
         <IconButton
           icon={<Box size={15} />}
           label={doc.render.displayMode === 'clay' ? 'Ton-Modus aktiv – zu Originalmaterialien wechseln' : 'Neutralen Ton-Modus einschalten'}

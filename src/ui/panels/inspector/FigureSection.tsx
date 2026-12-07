@@ -369,6 +369,7 @@ export function FigureSection({ node }: { node: FigureNode }) {
         <Row label="Gelenkfarbe">
           <ColorField
             value={node.jointColor}
+            testId="joint-color"
             onChange={(jointColor) =>
               updateNode<FigureNode>(
                 node.id,

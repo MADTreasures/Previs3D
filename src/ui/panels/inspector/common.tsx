@@ -72,7 +72,7 @@ export function MaterialFields({ material, onChange }: { material: MaterialSpec;
   return (
     <>
       <Row label="Farbe">
-        <ColorField value={material.color} onChange={(color) => onChange({ color }, 'color')} />
+        <ColorField value={material.color} testId="material-color" onChange={(color) => onChange({ color }, 'color')} />
       </Row>
       <Row label="Rauheit" title="0 = spiegelnd glatt, 1 = matt">
         <Slider value={material.roughness} min={0} max={1} onChange={(roughness) => onChange({ roughness }, 'roughness')} />

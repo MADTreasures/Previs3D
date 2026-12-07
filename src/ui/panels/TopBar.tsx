@@ -128,6 +128,8 @@ export function TopBar() {
   const autosavedAt = useStore((s) => s.autosavedAt);
   const persistent = useStore((s) => s.storagePersistent);
   const [text, setText] = useState<string | null>(null);
+  // Esc verwirft die Eingabe im Namensfeld; das folgende „blur“ darf sie dann nicht übernehmen.
+  const nameCancelled = useRef(false);
 
   const saveHint = !persistent
     ? 'Der Browser stellt keinen dauerhaften Speicher bereit – Projekt bitte regelmäßig als Datei speichern.'
@@ -173,13 +175,14 @@ export function TopBar() {
         onFocus={() => setText(name)}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => {
-          if (text !== null) renameProject(text);
+          if (text !== null && !nameCancelled.current) renameProject(text);
+          nameCancelled.current = false;
           setText(null);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
           if (e.key === 'Escape') {
-            setText(null);
+            nameCancelled.current = true;
             (e.target as HTMLInputElement).blur();
           }
           e.stopPropagation();

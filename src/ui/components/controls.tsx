@@ -358,6 +358,7 @@ export function Slider({
   precision = 2,
   disabled,
   unit,
+  testId,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -367,16 +368,17 @@ export function Slider({
   precision?: number;
   disabled?: boolean;
   unit?: string;
+  testId?: string;
 }) {
   return (
     <div className={cx('slider', disabled && 'is-disabled')}>
       <input type="range" min={min} max={max} step={step} value={Math.min(max, Math.max(min, value))} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))} />
-      <NumberField value={value} onChange={onChange} min={min} max={max} step={step} precision={precision} disabled={disabled} unit={unit} />
+      <NumberField value={value} onChange={onChange} min={min} max={max} step={step} precision={precision} disabled={disabled} unit={unit} testId={testId} />
     </div>
   );
 }
 
-export function ColorField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+export function ColorField({ value, onChange, disabled, testId }: { value: string; onChange: (v: string) => void; disabled?: boolean; testId?: string }) {
   const [text, setText] = useState<string | null>(null);
   const cancelled = useRef(false);
   const commit = () => {
@@ -400,6 +402,7 @@ export function ColorField({ value, onChange, disabled }: { value: string; onCha
         spellCheck={false}
         value={text ?? value}
         disabled={disabled}
+        data-testid={testId}
         onFocus={() => setText(value)}
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}

@@ -300,7 +300,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
         let sampler: DepthSampler | null = null;
         if (needOcclusion && subjects.length > 0) {
           // Eigenes Tiefenbild über den gesamten Sichtbereich der Kamera für den Verdeckungstest.
-          engine.renderDepth(camera, dataTarget, node.near, node.far, true);
+          engine.renderOcclusionDepth(camera, dataTarget, node.near, node.far);
           engine.readTarget(dataTarget, pixels);
           sampler = createDepthSampler(pixels, width, height, node.near, node.far);
         }

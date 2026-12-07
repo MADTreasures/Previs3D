@@ -42,6 +42,7 @@ import { clipLocalTime } from '../core/timeline';
 import { applyMaterialSpec, createMaterial } from './materials';
 import { acquireFigureParts, figureGeometryKey, releaseFigureParts } from './figure/mannequin';
 import { buildPrimitiveGeometry, buildPropGeometry } from './geometry/shapes';
+import { useThinSurfaceShadows } from './shadows';
 
 // ---------------------------------------------------------------------------
 // Gemeinsame Schnittstellen
@@ -155,6 +156,7 @@ export class ShapeObject extends NodeObject<PrimitiveNode | PropNode> {
     const doubleSided = node.type === 'primitive' && node.shape === 'plane';
     this.material = createMaterial(node.material, doubleSided ? DoubleSide : FrontSide);
     this.mesh = new Mesh(new BufferGeometry(), this.material);
+    if (doubleSided) useThinSurfaceShadows(this.mesh);
     this.root.add(this.mesh);
   }
 
@@ -293,6 +295,8 @@ export class AssetObject extends NodeObject<AssetNode> {
         this.instance.traverse((o) => {
           // Animierte Skelette verlassen ihre Ruhe-Hüllkugel; daher nie anhand dieser aussortieren.
           if ((o as SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
+          // Stoff, Haare, Blätter: einzelne beidseitige Flächen dürfen sich nicht selbst verschatten.
+          if ((o as Mesh).isMesh) useThinSurfaceShadows(o as Mesh);
         });
         this.fix.add(this.instance);
         if (template.clips.length > 0) this.mixer = new AnimationMixer(this.instance);

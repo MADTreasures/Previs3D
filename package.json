@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:abnahme": "node tests/e2e/abnahme.cjs",
     "assets:beispiele": "node scripts/make-test-assets.mjs"
   },
   "dependencies": {

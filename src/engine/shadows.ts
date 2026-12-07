@@ -1,4 +1,4 @@
-import { ShaderChunk } from 'three';
+import { DoubleSide, MeshDepthMaterial, ShaderChunk, type Material, type Mesh } from 'three';
 
 /**
  * Weiche Schatten mit wenig Rauschen.
@@ -53,4 +53,42 @@ export function installSoftShadows(): boolean {
   if (changed) ShaderChunk.shadowmap_pars_fragment = source;
   installed = ok;
   return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Dünne, beidseitig sichtbare Flächen
+// ---------------------------------------------------------------------------
+
+/**
+ * Größter Filterradius der weichen Schatten in Texeln (siehe LightObject.fitShadow) plus Reserve.
+ * So weit wird die Tiefe dünner Flächen in der Schattenkarte je Texel Neigung nach hinten versetzt.
+ */
+const THIN_SURFACE_OFFSET = 16;
+
+const thinDepthMaterials = new WeakMap<Material, MeshDepthMaterial>();
+
+/**
+ * Eine einzelne, beidseitig sichtbare Fläche (Ebene, Stoff, Blattwerk importierter Modelle) steht
+ * selbst in der Schattenkarte – genau an der Stelle, an der sie auch Schatten empfängt. Mit weichen
+ * Schatten (viele Abtastungen im Umkreis) verschattet sie sich deshalb fleckig selbst. Geschlossene
+ * Körper kennen das Problem nicht, weil bei ihnen die lichtabgewandten Flächen in die Karte kommen.
+ *
+ * Abhilfe: Solche Meshes schreiben ihre Tiefe mit einem neigungsabhängigen Versatz in die
+ * Schattenkarte. Ihr Schatten auf anderen Objekten bleibt erhalten und beginnt lediglich wenige
+ * Zentimeter hinter der Fläche.
+ */
+export function useThinSurfaceShadows(mesh: Mesh): void {
+  const material = Array.isArray(mesh.material) ? mesh.material.find((m) => m.side === DoubleSide) : mesh.material;
+  if (!material || material.side !== DoubleSide) return;
+  let depth = thinDepthMaterials.get(material);
+  if (!depth) {
+    const created = new MeshDepthMaterial();
+    created.polygonOffset = true;
+    created.polygonOffsetFactor = THIN_SURFACE_OFFSET;
+    created.polygonOffsetUnits = 4;
+    material.addEventListener('dispose', () => created.dispose());
+    thinDepthMaterials.set(material, created);
+    depth = created;
+  }
+  mesh.customDepthMaterial = depth;
 }

@@ -62,6 +62,9 @@ export type PickResult =
   | { type: 'joint'; joint: JointId; point: Vector3 }
   | { type: 'cameraTarget'; nodeId: string; point: Vector3 };
 
+/** Rolle der Bodenfläche in einem Daten-Durchlauf, siehe `Engine.groundRole`. */
+type GroundRole = 'draw' | 'occlude' | 'hide';
+
 export const MSAA_SAMPLES: Record<QualityLevel, number> = { draft: 0, standard: 4, high: 8 };
 export const MAX_PIXEL_RATIO: Record<QualityLevel, number> = { draft: 1, standard: 2, high: 2 };
 
@@ -255,15 +258,30 @@ export class Engine {
     });
   }
 
+  /**
+   * Rolle der Bodenfläche in einem Daten-Durchlauf. Grundsatz: Was der Boden im Farbbild verdeckt,
+   * verdeckt er in allen Daten-Durchläufen – unabhängig davon, ob er selbst einen Wert erhält.
+   * - `draw`: Der Boden erhält wie jedes Objekt den Wert des Durchlaufs.
+   * - `occlude`: Der Boden erhält den Hintergrundwert, verdeckt aber, was unter ihm liegt.
+   * - `hide`: Der Boden fehlt (kein Boden oder reiner Schattenfänger, der nichts verdeckt).
+   */
+  private groundRole(wanted: 'value' | 'occluder'): GroundRole {
+    const surface = this.env.groundSurface;
+    if (surface === 'none') return 'hide';
+    if (wanted === 'value') return 'draw';
+    return surface === 'solid' ? 'occlude' : 'hide';
+  }
+
   private dataPass(
     camera: Camera,
     target: WebGLRenderTarget,
     clear: [number, number, number],
-    includeGround: boolean,
+    ground: GroundRole,
     pick: (mesh: Mesh, nodeId: string | null, original: Material) => Material | null,
   ): void {
     const { renderer } = this;
-    this.env.setDataMode(true, includeGround);
+    const groundMesh = this.env.ground;
+    this.env.setDataMode(true, ground !== 'hide');
     this.sync.content.updateMatrixWorld(true);
     const shadows = renderer.shadowMap.enabled;
     renderer.shadowMap.enabled = false;
@@ -274,7 +292,14 @@ export class Engine {
       _clear.setRGB(clear[0] / 255, clear[1] / 255, clear[2] / 255, 'srgb-linear');
       renderer.setClearColor(_clear, 1);
       renderer.clear(true, true, true);
-      withMaterialOverride(this.sync.content, pick, () => renderer.render(this.sync.content, camera));
+      withMaterialOverride(
+        this.sync.content,
+        (mesh, nodeId, original) => {
+          if (mesh !== groundMesh) return pick(mesh, nodeId, original);
+          return ground === 'draw' ? pick(mesh, nodeId, original) : this.flat.get(clear[0], clear[1], clear[2], original);
+        },
+        () => renderer.render(this.sync.content, camera),
+      );
     } finally {
       renderer.shadowMap.enabled = shadows;
       this.env.setDataMode(false);
@@ -284,18 +309,31 @@ export class Engine {
 
   /**
    * Tiefenbild: lineare Tiefe entlang der Kameraachse, 0 = `near`, 1 = `far`, auf 24 Bit (RGB) verteilt.
-   * Der Hintergrund erhält den Wert für `far`.
+   * Der Hintergrund erhält den Wert für `far`. Ohne `includeGround` erhält auch eine deckende
+   * Bodenfläche den Hintergrundwert; sie verdeckt aber weiterhin, was unter ihr liegt.
    */
   renderDepth(camera: Camera, target: WebGLRenderTarget, near: number, far: number, includeGround: boolean): void {
     this.depthMaterials.setRange(near, far);
-    this.dataPass(camera, target, [255, 255, 255], includeGround, (_mesh, _id, original) =>
+    this.dataPass(camera, target, [255, 255, 255], this.groundRole(includeGround ? 'value' : 'occluder'), (_mesh, _id, original) =>
+      isSolidForData(original) ? this.depthMaterials.get(original) : null,
+    );
+  }
+
+  /**
+   * Tiefenbild für den Verdeckungstest des Pose-Durchlaufs: enthält genau das, was im Farbbild
+   * verdeckt – also auch eine deckende Bodenfläche, nicht aber einen reinen Schattenfänger.
+   */
+  renderOcclusionDepth(camera: Camera, target: WebGLRenderTarget, near: number, far: number): void {
+    this.depthMaterials.setRange(near, far);
+    const ground: GroundRole = this.env.groundSurface === 'solid' ? 'draw' : 'hide';
+    this.dataPass(camera, target, [255, 255, 255], ground, (_mesh, _id, original) =>
       isSolidForData(original) ? this.depthMaterials.get(original) : null,
     );
   }
 
   /** Maske: gewählte Knoten weiß, alles andere schwarz – verdeckende Objekte verdecken auch in der Maske. */
   renderMask(camera: Camera, target: WebGLRenderTarget, ids: ReadonlySet<string>): void {
-    this.dataPass(camera, target, [0, 0, 0], true, (_mesh, nodeId, original) => {
+    this.dataPass(camera, target, [0, 0, 0], this.groundRole('occluder'), (_mesh, nodeId, original) => {
       if (!isSolidForData(original)) return null;
       return nodeId && ids.has(nodeId) ? this.flat.get(255, 255, 255, original) : this.flat.get(0, 0, 0, original);
     });
@@ -303,16 +341,19 @@ export class Engine {
 
   /** Objekt-ID-Bild: jede Farbe steht für einen Knoten; Hintergrund und Boden schwarz. */
   renderObjectId(camera: Camera, target: WebGLRenderTarget, colorOf: (nodeId: string) => readonly [number, number, number] | null): void {
-    this.dataPass(camera, target, [0, 0, 0], true, (_mesh, nodeId, original) => {
+    this.dataPass(camera, target, [0, 0, 0], this.groundRole('occluder'), (_mesh, nodeId, original) => {
       if (!isSolidForData(original)) return null;
       const c = nodeId ? colorOf(nodeId) : null;
       return c ? this.flat.get(c[0], c[1], c[2], original) : this.flat.get(0, 0, 0, original);
     });
   }
 
-  /** Normalenbild im Kameraraum: RGB = Normale · 0,5 + 0,5; Hintergrund (128, 128, 255). */
+  /**
+   * Normalenbild im Kameraraum: RGB = Normale · 0,5 + 0,5; Hintergrund (128, 128, 255).
+   * Für den Boden gilt dasselbe wie beim Tiefenbild.
+   */
   renderNormal(camera: Camera, target: WebGLRenderTarget, includeGround: boolean): void {
-    this.dataPass(camera, target, [128, 128, 255], includeGround, (_mesh, _id, original) =>
+    this.dataPass(camera, target, [128, 128, 255], this.groundRole(includeGround ? 'value' : 'occluder'), (_mesh, _id, original) =>
       isSolidForData(original) ? this.normalMaterials.get(original) : null,
     );
   }

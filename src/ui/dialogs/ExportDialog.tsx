@@ -668,7 +668,13 @@ export function ExportDialog() {
                   onChange={(v) => set((s) => void (s.depth.bitDepth = v === '16' ? 16 : 8))}
                 />
               </Row>
-              <Toggle checked={settings.depth.includeGround} label="Boden einbeziehen (gilt auch für Normalen)" onChange={(v) => set((s) => void (s.depth.includeGround = v))} />
+              <Toggle
+                checked={settings.depth.includeGround}
+                label="Boden einbeziehen (gilt auch für Normalen)"
+                title="Ausgeschaltet erhält der Boden den Hintergrundwert. Ein sichtbarer Boden verdeckt weiterhin – wie im Farbbild –, was unter ihm liegt."
+                testId="depth-ground"
+                onChange={(v) => set((s) => void (s.depth.includeGround = v))}
+              />
               <div className="note">Die Grenzen gelten unverändert für die ganze Sequenz. Werte außerhalb werden auf nah bzw. fern begrenzt; der Hintergrund erhält den Wert für fern.</div>
             </PassCard>
 

@@ -179,9 +179,9 @@ export class Environment {
       depthWrite: false,
       side: DoubleSide,
       toneMapped: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      // Kein Tiefenversatz zur Kamera hin: Der Boden ist bereits nach hinten versetzt, und flach
+      // aufliegende Objekte (z. B. eine Ebene wenige Millimeter über dem Boden) müssen den
+      // Kontaktschatten verdecken – sonst würde er über ihnen gezeichnet und sie abdunkeln.
     });
     this.contact = new Mesh(unitGroundQuad(), this.contactMaterial);
     this.contact.name = 'Kontaktschatten';
@@ -253,14 +253,22 @@ export class Environment {
   }
 
   /**
-   * Schaltet in den Zustand für Daten-Durchläufe (Depth, Masken, …): kein Kontaktschatten,
-   * der Boden reicht – falls gewünscht – bis zum Horizont.
+   * Art der Bodenfläche im Bild: `solid` = deckende Fläche (verdeckt, was darunter liegt),
+   * `shadow` = unsichtbarer Schattenfänger (verdeckt nichts), `none` = kein Boden.
    */
-  setDataMode(on: boolean, includeGround = true): void {
+  get groundSurface(): EnvironmentSettings['ground']['mode'] {
+    return this.groundMode;
+  }
+
+  /**
+   * Schaltet in den Zustand für Daten-Durchläufe (Depth, Masken, …): kein Kontaktschatten,
+   * der Boden reicht – falls er gezeichnet wird – bis zum Horizont.
+   */
+  setDataMode(on: boolean, groundVisible = true): void {
     this.dataMode = on;
     if (on) {
       this.contact.visible = false;
-      this.ground.visible = includeGround && this.groundMode !== 'none';
+      this.ground.visible = groundVisible && this.groundMode !== 'none';
       this.ground.scale.set(4000, 1, 4000);
     } else {
       this.applyVisibility();
