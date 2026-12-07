@@ -1,0 +1,299 @@
+# Previs Studio – Kurzanleitung
+
+Diese Anleitung führt einmal durch den gesamten Ablauf: Szene bauen, Figuren posieren, Kamera
+einrichten, optional animieren, Referenzbilder exportieren. Wie die exportierten Dateien aufgebaut
+sind, steht in [EXPORTFORMATE.md](EXPORTFORMATE.md); wie man sie in ComfyUI verwendet, in
+[COMFYUI.md](COMFYUI.md).
+
+Einheiten: Alle Längen sind in **Metern**, Winkel in **Grad**. Die Hochachse ist Y, eine
+Standardfigur ist 1,75 m groß und blickt nach vorn (+Z).
+
+## 1. Die Oberfläche
+
+![Aufbau der Oberfläche](bilder/editor.jpg)
+
+| Bereich | Inhalt |
+| --- | --- |
+| **Oben** | Projektmenü und Projektname, Rückgängig/Wiederholen, Werkzeuge, Einrasten, Pose-Modus, Leisten ein-/ausblenden, Funktionsübersicht, Diagnose, Hilfe, **Exportieren** |
+| **Links** | Bibliothek (Figuren · Formen · Requisiten · Licht/Kamera · Eigene) und darunter der Szenenbaum |
+| **Mitte** | Viewport: freie Editoransicht oder Blick durch die Ausgabekamera |
+| **Rechts** | Eigenschaften der Auswahl; ohne Auswahl die Szeneneinstellungen (Ausgabe, Kameras, Umgebung, Darstellung) |
+| **Unten** | Timeline (einklappbar) |
+
+Die Leisten lassen sich an ihren Rändern in der Breite bzw. Höhe ziehen und über die drei
+Leisten-Symbole oben rechts ein- und ausblenden. Jede Schaltfläche zeigt beim Überfahren einen
+Hinweis mit Tastenkürzel. Der farbige Punkt neben dem Projektnamen zeigt, ob ungespeicherte
+Änderungen vorliegen.
+
+## 2. Projekt beginnen
+
+- **Projekt → Neues Projekt** legt eine leere Szene mit Drei-Punkt-Beleuchtung und einer
+  Ausgabekamera an.
+- **Projekt → Beispielszene laden** öffnet eine fertige Szene mit drei Figuren, Kulisse und einer
+  5-Sekunden-Animation – gut zum Ausprobieren des Exports.
+- Beim Start stellt die Anwendung den zuletzt bearbeiteten Stand automatisch wieder her.
+
+## 3. Szene aufbauen
+
+**Hinzufügen:** In der Bibliothek links eine Kachel anklicken. Neue Objekte erscheinen an einem
+freien Platz und sind sofort ausgewählt.
+
+- **Figuren:** die posierbare Gliederpuppe, wahlweise gleich in einer Grundpose.
+- **Formen:** Würfel/Quader, Kugel, Zylinder, Kegel, Kapsel, Torus, Ebene, Wand, Rampe.
+- **Requisiten:** Tisch, Stuhl, Hocker, Bank, Sofa, Bett, Podest, rundes Podest, Treppe, Wand mit
+  Tür, Wand mit Fenster, Raumkulisse, Säule, Kiste.
+- **Licht/Kamera:** Richtungslicht, Scheinwerfer, Punktlicht, weitere Kameras.
+- **Eigene:** importierte 3D-Modelle (siehe Abschnitt 5).
+
+Es gibt keine festen Plätze und keine Obergrenze für die Anzahl der Objekte.
+
+**Auswählen:** Klick im Viewport oder im Szenenbaum. Mit Umschalt oder Strg werden weitere Objekte
+hinzugenommen. Ein zweiter Klick auf ein bereits gewähltes Objekt wählt die übergeordnete Gruppe.
+Esc hebt die Auswahl auf.
+
+**Bewegen:** Werkzeug wählen – **W** Verschieben, **E** Drehen, **R** Skalieren (**Q** nur
+Auswählen) – und am Gizmo ziehen: Pfeile und Ringe für einzelne Achsen, die kleinen Flächen für
+zwei Achsen zugleich. **L** schaltet zwischen globalen Achsen und den Achsen des Objekts um.
+Genaue Werte lassen sich rechts unter **Transformation** eintippen. Zahlenfelder reagieren auch auf
+die Pfeiltasten und auf seitliches Ziehen; Esc verwirft eine begonnene Eingabe.
+
+**Hilfen:**
+
+- Magnet-Symbol: Einrasten an Raster und Winkelschritten (Schrittweiten über den kleinen Pfeil
+  daneben).
+- **G** setzt die Auswahl auf den Boden, **F** richtet die Ansicht auf die Auswahl.
+- **Strg + D** dupliziert, **Entf** löscht, **F2** benennt um.
+- **Strg + G** fasst die Auswahl zu einer Gruppe zusammen, **Strg + Umschalt + G** löst sie auf.
+- Im Szenenbaum blendet das Auge ein Objekt aus, das Schloss sperrt es gegen versehentliches
+  Bewegen und Löschen. Objekte lassen sich dort per Ziehen umsortieren und in Gruppen legen.
+- **Strg + Z** / **Strg + Umschalt + Z** machen jeden Schritt rückgängig bzw. wiederholen ihn.
+
+**Abmessungen und Material:** Formen und Requisiten haben rechts einen Abschnitt
+**Abmessungen** (z. B. Breite, Höhe, Tiefe, Stufenzahl einer Treppe, Türöffnung einer Wand) und
+**Material** (Farbe, Rauheit, Metall, Deckkraft, Leuchten).
+
+**Gegenstand in die Hand geben:** Das Objekt im Szenenbaum auf die Figur ziehen, sodass es ihr
+untergeordnet ist. Rechts erscheint dann **Angeheftet an** – dort das Gelenk wählen (z. B.
+Handgelenk rechts). Das Objekt folgt diesem Gelenk bei jeder Pose und Animation.
+
+## 4. Figuren posieren
+
+Figur auswählen und **P** drücken (oder die Figur doppelklicken): Der **Pose-Modus** zeigt die
+Gelenke als Punkte.
+
+- **Gelenk drehen:** Gelenk anklicken und an einem der drei Ringe ziehen. Rechts stehen die
+  Winkel des Gelenks als Zahlen.
+- **Hand, Fuß oder Becken ziehen:** Die Gliedmaße folgt dem Mauszeiger (inverse Kinematik). Beim
+  Ziehen des Beckens bleiben die Füße auf Wunsch stehen (**Füße: beim Ziehen des Beckens
+  fixieren**).
+- **Gelenkgrenzen** verhindern unnatürliche Stellungen; sie lassen sich rechts abschalten.
+- **Grundposen:** 20 Vorlagen – Stehen, T-Pose, A-Pose, Sitzen, Sitzen am Boden, Knien,
+  Halbkniestand, Hocken, Liegen (Rücken/Bauch), Gehen, Laufen, Sprung, Kampfhaltung, Winken, Arme
+  hoch, Arme nach vorn, Hände in die Hüften, Zeigen, Nachdenken.
+- **Werkzeuge:** Spiegeln, eine Körperseite auf die andere übertragen, Zurücksetzen, Pose auf eine
+  andere Figur übertragen.
+- **Eigene Posen:** Die aktuelle Pose unter einem Namen speichern und später auf jede Figur
+  anwenden. Eigene Posen werden im Projekt gespeichert.
+- **Körper:** Körpergröße und Proportionen (Beinlänge, Rumpflänge, Armlänge, Schulterbreite,
+  Hüftbreite, Kopfgröße, Kräftigkeit).
+- **Material:** Körperfarbe und Gelenkfarbe.
+
+Jede Figur hat ihre eigene Pose; beliebig viele Figuren lassen sich unabhängig posieren und
+animieren. Die **Skelettansicht** (Knochen-Symbol im Viewport) zeigt Gelenke und Knochen aller
+Figuren.
+
+## 5. Eigene 3D-Modelle
+
+Unterstützt werden **GLB** (alles in einer Datei) und **glTF** (`.gltf` mit `.bin` und Texturen).
+
+- **Importieren:** Dateien ins Fenster ziehen oder **Projekt → 3D-Modell importieren** bzw. im
+  Reiter **Eigene** die Schaltfläche zum Auswählen. Bei `.gltf` alle Begleitdateien mit auswählen
+  oder gleich den ganzen Ordner ablegen (**glTF-Ordner importieren**).
+- Ein Fortschrittsdialog zeigt jeden Schritt; Fehler (z. B. fehlende Begleitdatei) werden mit
+  Dateinamen benannt. Nach dem Import steht das Modell in der Szene und die Ansicht richtet sich
+  darauf aus.
+- Materialien, Texturen, Hierarchie, Skelett und Animationsclips bleiben erhalten. Komprimierte
+  Dateien (Draco, Meshopt, KTX2) werden gelesen.
+- **Lichter und Kameras** aus einer Modelldatei werden nicht übernommen; der Importbericht nennt
+  sie. Licht und Kameras legt man in der Szene an – so bleibt die Beleuchtung einstellbar und in
+  allen Bildern gleich.
+- **Asset-Übersicht:** Der Reiter **Eigene** zeigt alle importierten Modelle mit Namen und
+  Vorschaubild. Ein Klick stellt eine weitere Instanz in die Szene; jede Instanz lässt sich
+  unabhängig bewegen, drehen, skalieren und animieren.
+- **Importkorrektur:** Stimmt Größe oder Ausrichtung nicht (Zentimeter statt Meter, Z als
+  Hochachse), lässt sich das rechts unter **Importkorrektur** für alle Instanzen beheben.
+  Skelett, Gewichte und Animationen bleiben dabei unverändert.
+- **Skelett:** Die Anwendung ordnet jedes Modell ein:
+  1. **Humanoid erkannt** – die Knochen entsprechen einem gängigen Schema (z. B. Mixamo,
+     Unity-Humanoid/VRM, Rigify, Bip01). Das Modell erscheint im Pose-Export.
+  2. **Skelett nicht zugeordnet** – Skelett vorhanden, aber kein bekanntes Schema. Clips laufen,
+     im Pose-Export fehlt das Modell.
+  3. **Ohne Skelett** – starres Modell.
+- **Animationsclips:** Unter **Animationsclip** Clip, Startzeit, Tempo und Wiederholung wählen.
+  Der Clip bewegt die Knochen des Modells; Position, Drehung und Skalierung des Objekts kommen aus
+  dem Editor bzw. aus Keyframes. Beides überschreibt sich nicht.
+
+Zum Ausprobieren liegen drei eigene Modelle im Ordner `beispiel-assets/`: `blockfigur.glb` (Figur
+mit Skelett, Textur und zwei Clips), `fahne.glb` (nicht menschliches Skelett) und
+`kiste/kiste.gltf` (mit Begleitdateien).
+
+Noch nicht verfügbar: FBX, OBJ und weitere Formate, das Posieren importierter Rigs von Hand sowie
+das Übernehmen von Lichtern und Kameras aus Modelldateien.
+
+## 6. Licht, Umgebung, Darstellung
+
+Ohne Auswahl zeigt die rechte Leiste die Szeneneinstellungen.
+
+- **Umgebung:** Hintergrund (Farbe oder Verlauf), Studiolicht und Grundhelligkeit, Boden
+  (sichtbarer Boden, nur Schatten, kein Boden) mit Farbe, Rauheit und Größe.
+- **Darstellung:** Modus **Originalmaterial** oder **Ton (neutral)** – im Ton-Modus erscheinen alle
+  Objekte einheitlich matt, was sich für reine Kompositionsreferenzen eignet. Dazu Qualitätsstufe
+  (Entwurf, Standard, Hoch), Tonwerte, Belichtung, Lichtschatten und Kontaktschatten.
+- **Lichter** sind normale Objekte: auswählen, bewegen, drehen; rechts Farbe, Stärke, Schatten und
+  Weichheit einstellen. Scheinwerfer haben zusätzlich Kegelwinkel und Randweichheit.
+
+Im Viewport lassen sich Bodenraster, Achsen, Skelettansicht, Licht-/Kamerasymbole und die kleine
+Ausgabevorschau einzeln ein- und ausblenden. Nichts davon erscheint im Export.
+
+## 7. Kamera und Bildausschnitt
+
+Es gibt zwei getrennte Ansichten, umschaltbar mit **C**:
+
+- Die **Editoransicht** ist die freie Arbeitsansicht. Drehen mit der linken Maustaste,
+  Verschieben mit der rechten (oder Umschalt + ziehen), Zoomen mit dem Mausrad. Sie verändert den
+  Bildausschnitt des Exports **nicht**. Die Tasten 1, 3 und 7 zeigen die Szene von vorn, rechts und
+  oben, 0 kehrt zur Perspektive zurück, 5 wechselt zwischen perspektivisch und orthografisch.
+- Die **Kameraansicht** zeigt genau das Bild der Ausgabekamera mit Bildrahmen. Solange dort
+  **Kamera gesperrt** steht, verändert die Maus nichts. Ein Klick darauf schaltet auf **Maus führt
+  Kamera** – dann bewegt die gewohnte Mausbedienung die Ausgabekamera selbst.
+
+In der Editoransicht zeigt ein kleines Vorschaubild unten rechts laufend, was die Ausgabekamera
+sieht.
+
+Kamera einstellen (Kamera auswählen, rechte Leiste):
+
+- **Brennweite** bzw. **Sichtfeld**, perspektivisch oder orthografisch.
+- **Zielpunkt:** Mit Zielpunkt blickt die Kamera immer auf diesen Punkt – praktisch für
+  Kamerafahrten. Ohne Zielpunkt gilt ihre Drehung.
+- **Kamera ← Editoransicht** setzt die Kamera an den aktuellen Standpunkt der freien Ansicht.
+- Mehrere Kameras sind möglich; **Als Ausgabekamera verwenden** bestimmt, welche Kamera Vorschau
+  und Export nutzen.
+
+Bildformat und Auflösung stehen unter **Ausgabe**: 16:9, 9:16, 1:1 oder frei, mit Vorgaben und
+freier Eingabe. Die Auflösung ist unabhängig von der Fenstergröße. Als Kompositionshilfe lassen
+sich Drittelregel, goldener Schnitt oder Mitte mit Sicherheitsrand einblenden. Unter **Kameras und
+Ansichten** kann man außerdem Standpunkte der Editoransicht speichern und wieder aufrufen.
+
+## 8. Animieren
+
+Die Timeline unten zeigt für jedes animierte Objekt eine Zeile mit seinen Keyframes.
+
+- **Dauer** und **Bilder pro Sekunde** stehen rechts in der Timeline. Daneben steht die
+  Frame-Anzahl: 5 Sekunden bei 24 Bildern/s ergeben 120 Frames mit den Nummern 0 bis 119.
+- **Abspielen/Pause:** Leertaste. **← / →** springen einen Frame (mit Umschalt zehn), **Pos1** und
+  **Ende** an Anfang und Schluss. Auf der Zeitleiste ziehen, um zu scrubben.
+- **Keyframe setzen:** Zum gewünschten Frame gehen, Objekt bewegen oder Figur posieren, dann **K**
+  drücken. Die Rauten neben den Werten in der rechten Leiste setzen gezielt einen Keyframe für
+  genau diesen Wert.
+- **Manuell / Auto-Key:** Die Schaltfläche links in der Timeline wechselt den Modus. Mit
+  **Auto-Key AN** setzt jede Änderung am aktuellen Frame automatisch einen Keyframe. Im Modus
+  **Manuell** bleibt eine Änderung an einem bereits animierten Wert zunächst offen: Ein Hinweis im
+  Viewport bietet an, sie als Keyframe zu speichern (**K**) oder zu verwerfen. Beim Wechsel des
+  Zeitpunkts verfällt sie.
+- **Keyframes bearbeiten:** anklicken (Umschalt für mehrere), ziehen zum Verschieben,
+  **Strg + C / Strg + V** kopiert sie an den aktuellen Frame, **Entf** löscht sie.
+- **Übergang:** Für gewählte Keyframes lässt sich die Art des Übergangs zum nächsten Keyframe
+  wählen – linear (gleichmäßig), weich (anfahren/abbremsen), fließend (ohne Halt) oder halten
+  (Sprung). Drehungen werden immer auf dem kürzesten Weg ohne Sprünge überblendet.
+
+Animierbar sind Position, Drehung und Skalierung jedes Objekts, die Pose von Figuren, bei Kameras
+zusätzlich Zielpunkt und Sichtfeld, bei Lichtern die Stärke. Clips importierter Modelle laufen
+nach ihrer eigenen Zeitsteuerung mit (Abschnitt 5).
+
+## 9. Exportieren
+
+**Exportieren** (oben rechts oder **Strg + E**) öffnet den Exportdialog.
+
+1. **Umfang:** aktueller Frame, gesamte Timeline oder ein Bereich.
+2. **Kamera und Bildgröße:** Ausgabekamera und Auflösung.
+3. **Durchläufe** ein- und ausschalten und einstellen:
+   - **RGB / Beauty** – optional mit transparentem Hintergrund.
+   - **Depth** – Tiefenbereich nah/fern (**An Szene anpassen** setzt ihn passend zu allen Frames),
+     Verlauf, Helligkeit (nah = hell oder dunkel), 8 oder 16 Bit, Boden einbeziehen.
+   - **Pose** – OpenPose BODY_18 als Bild, auf Wunsch zusätzlich als JSON.
+   - **Masken** – je Ebene ein Schwarz-Weiß-Bild; Ebenen aus der Auswahl oder aus allen Figuren
+     anlegen.
+   - **Normalen** und **Objekt-IDs**.
+4. **Ziel:** ZIP-Datei oder (in Chrome und Edge) direkt in einen Ordner. Ein einzelnes Bild wird
+   unmittelbar als PNG gespeichert.
+
+Rechts zeigt der Dialog eine Vorschau jedes Durchlaufs für einen frei wählbaren Frame und listet
+auf, welche Dateien entstehen. Während des Exports läuft eine Fortschrittsanzeige; **Abbrechen**
+beendet ihn sauber. Das Projekt ist währenddessen gegen Änderungen gesperrt, damit alle Bilder aus
+demselben Stand stammen.
+
+Raster, Achsen, Gizmos, Auswahlkonturen, Gelenkpunkte und Symbole erscheinen nie im Export.
+
+## 10. Speichern und Öffnen
+
+- **Strg + S** speichert das Projekt als **`.previs`-Datei**. Sie enthält die gesamte Szene
+  **einschließlich aller importierten Modelle und Texturen** und lässt sich auf einem anderen
+  Rechner unverändert öffnen.
+- **Strg + O** oder Ablegen der Datei im Fenster öffnet ein Projekt.
+- Zusätzlich sichert die Anwendung den Arbeitsstand laufend **lokal im Browser**. Diese Sicherung
+  ersetzt das Speichern nicht: Sie hängt am Browserprofil und geht verloren, wenn Websitedaten
+  gelöscht werden.
+- Beschädigte, unvollständige oder fremde Dateien werden mit einer verständlichen Meldung
+  abgelehnt; das geöffnete Projekt bleibt dabei unverändert.
+
+Eine `.previs`-Datei ist ein Projekt von Previs Studio – kein ComfyUI-Workflow.
+
+## 11. Tastenkürzel
+
+| Bereich | Taste | Wirkung |
+| --- | --- | --- |
+| Ansicht | Linke Maustaste ziehen | Ansicht drehen |
+| | Rechte Maustaste / Umschalt + ziehen | Ansicht verschieben |
+| | Mausrad | Zoomen (auf den Mauszeiger) |
+| | F | Auswahl fokussieren |
+| | C | Editoransicht ↔ Kameraansicht |
+| | 0 · 1 · 3 · 7 | Perspektive · vorn · rechts · oben |
+| | 5 | Perspektivisch ↔ orthografisch |
+| Auswahl | Klick | Objekt auswählen |
+| | Umschalt / Strg + Klick | Auswahl erweitern |
+| | Q · W · E · R | Auswählen · Verschieben · Drehen · Skalieren |
+| | L | Lokale ↔ globale Achsen |
+| | G | Auswahl auf den Boden setzen |
+| | H | Auswahl aus-/einblenden |
+| | Esc | Pose-Modus beenden / Auswahl aufheben |
+| Bearbeiten | Strg + Z · Strg + Umschalt + Z | Rückgängig · Wiederholen |
+| | Strg + D | Duplizieren |
+| | Strg + G · Strg + Umschalt + G | Gruppieren · Gruppierung aufheben |
+| | Entf | Löschen (Objekte oder gewählte Keyframes) |
+| | Strg + A | Alles auswählen |
+| | F2 oder Doppelklick im Szenenbaum | Umbenennen |
+| Figuren | P oder Doppelklick auf eine Figur | Pose-Modus |
+| Animation | Leertaste | Abspielen / Pause |
+| | ← · → | Ein Frame zurück / vor (Umschalt: 10) |
+| | Pos1 · Ende | Zum ersten / letzten Frame |
+| | K | Keyframe für die Auswahl setzen |
+| | Strg + C · Strg + V | Gewählte Keyframes kopieren · einfügen |
+| Projekt | Strg + S · Strg + O | Speichern · Öffnen |
+| | Strg + E | Exportdialog |
+| | F1 | Hilfe |
+
+## 12. Wenn etwas nicht klappt
+
+- **Ein Modell erscheint riesig, winzig oder liegt auf der Seite:** Importkorrektur (Abschnitt 5).
+- **Ein `.gltf` meldet fehlende Dateien:** `.bin` und Texturen gemeinsam mit der `.gltf`
+  auswählen oder den ganzen Ordner ablegen.
+- **Das Depth-Bild ist fast einfarbig:** Der Tiefenbereich passt nicht zur Szene – im Exportdialog
+  **An Szene anpassen** wählen.
+- **Eine Figur fehlt im Pose-Bild:** Eingebaute Figuren erscheinen immer; importierte Modelle nur,
+  wenn ihr Skelett als Humanoid erkannt wurde.
+- **Der Export in einen Ordner ist ausgegraut:** Nur Chrome und Edge können direkt in Ordner
+  schreiben; sonst die ZIP-Datei verwenden.
+- **Die Anzeige ruckelt:** Unter **Darstellung** die Qualität auf **Entwurf** stellen. Der Export
+  rendert unabhängig davon mit Kantenglättung.
+- **Diagnose** (Käfer-Symbol oben rechts) blendet technische Angaben ein: Renderer, Anzahl der
+  Objekte, Speicherart, Gelenkwinkel der gewählten Figur.

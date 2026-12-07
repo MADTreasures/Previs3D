@@ -878,6 +878,26 @@ async function k7(c) {
   await page.waitForSelector('[data-testid="export-preview"] img', { timeout: 60000 });
   await tid(page, 'export-dialog').screenshot({ path: path.join(AUS, 'k7-exportdialog.png') });
 
+  // ---- Zusatz: Abbrechen ------------------------------------------------------------------------
+  let heruntergeladen = 0;
+  const zaehleDownload = () => heruntergeladen++;
+  page.on('download', zaehleDownload);
+  const vorAbbruch = JSON.stringify(await A(page, 'dokument'));
+  await tid(page, 'export-start').click();
+  await page.waitForFunction(() => (window.__previs.exportFlow.getExportState().progress?.files ?? 0) >= 16, null, { timeout: 120000 });
+  const geschrieben = await page.evaluate(() => window.__previs.exportFlow.getExportState().progress.files);
+  await tid(page, 'export-cancel').click();
+  await page.waitForSelector('[data-testid="export-result"][data-status="cancelled"]', { timeout: 60000 });
+  await pause(page, 800);
+  page.off('download', zaehleDownload);
+  const abbruchText = (await tid(page, 'export-result').innerText()).replace(/\s*\n\s*/g, ': ').replace(/\s+/g, ' ').trim();
+  const nachAbbruch = await A(page, 'zustand');
+  b.pruefe(
+    'Zusatz: „Abbrechen“ beendet den laufenden Export ohne Datei; Projekt und Zeitpunkt bleiben unverändert, ein neuer Export ist sofort möglich',
+    heruntergeladen === 0 && geschrieben < 962 && nachAbbruch.frame === 17 && JSON.stringify(await A(page, 'dokument')) === vorAbbruch && (await tid(page, 'export-start').isEnabled()),
+    `abgebrochen nach ${geschrieben} von 962 Dateien – „${abbruchText}“`,
+  );
+
   const beginn = Date.now();
   const download = page.waitForEvent('download', { timeout: 30 * 60 * 1000 });
   await tid(page, 'export-start').click();

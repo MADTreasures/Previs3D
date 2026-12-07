@@ -1,0 +1,135 @@
+# Previs Studio
+
+Previs Studio ist ein 3D-Previsualisierungswerkzeug für den Browser. Man baut damit Szenen aus
+posierbaren Figuren, einfachen Formen, Requisiten und eigenen 3D-Modellen, legt Licht und
+Ausgabekamera fest, animiert bei Bedarf mit Keyframes und exportiert daraus Referenzbilder und
+synchrone Bildfolgen – **RGB, Depth, Pose, Masken, Normalen und Objekt-IDs** – für die spätere
+KI-Videogenerierung in **ComfyUI**.
+
+Die Anwendung läuft vollständig lokal: kein Konto, kein Server, kein kostenpflichtiger Dienst.
+Oberfläche und Anleitung sind auf Deutsch.
+
+![Editor mit Beispielszene](docs/bilder/editor.jpg)
+
+## Schnellstart
+
+Voraussetzungen: **Node.js 22.12 oder neuer** (mit npm) und ein aktueller Browser mit WebGL 2.
+Empfohlen sind Chrome oder Edge: Mit Chromium wurde getestet, und nur diese Browser können Exporte
+direkt auf den Datenträger schreiben. Firefox und Safari erhalten Exporte als Download; sie
+wurden bisher nicht getestet.
+
+```bash
+npm install        # Abhängigkeiten einmalig installieren
+npm run dev        # Entwicklungsserver starten → http://localhost:5173
+```
+
+Beim ersten Start öffnet sich eine fertig ausgeleuchtete **Beispielszene** (drei Figuren, kleine
+Kulisse, 5 Sekunden Animation mit Kamerafahrt). Über **Exportieren** oben rechts lassen sich daraus
+sofort Referenzbilder erzeugen:
+
+![RGB, Depth, Pose, Maske, Normalen und Objekt-IDs eines Frames](docs/bilder/durchlaeufe.jpg)
+
+Für eine gebaute Fassung ohne Entwicklungsserver:
+
+```bash
+npm run build      # Typprüfung und Build nach dist/
+npm run preview    # gebaute Fassung lokal ausliefern → http://localhost:4173
+```
+
+Der Ordner `dist/` lässt sich von jedem einfachen Webserver ausliefern (relative Pfade, auch aus
+einem Unterordner). Direktes Öffnen der `index.html` per Doppelklick funktioniert nicht, weil
+Browser dabei keine Module laden.
+
+## Dokumentation
+
+| Datei | Inhalt |
+| --- | --- |
+| [docs/BEDIENUNG.md](docs/BEDIENUNG.md) | Kurzanleitung: vom leeren Projekt bis zum Export, alle Tastenkürzel |
+| [docs/EXPORTFORMATE.md](docs/EXPORTFORMATE.md) | Aufbau des Exportpakets, Kodierung von Depth, Pose, Masken usw., `metadata.json` |
+| [docs/COMFYUI.md](docs/COMFYUI.md) | Verwendung der Dateien in ComfyUI, passende Einstellungen, Grenzen |
+| [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md) | Was umgesetzt ist, was aussteht, bekannte Grenzen, durchgeführte Prüfungen |
+| [docs/LIZENZEN.md](docs/LIZENZEN.md) | Herkunft und Lizenzen der Beispielmodelle und Bibliotheken |
+
+In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funktionsübersicht**
+(Listen-Symbol oben rechts), was verfügbar und was ausstehend ist.
+
+## Befehle
+
+| Befehl | Zweck |
+| --- | --- |
+| `npm run dev` | Entwicklungsserver mit automatischem Neuladen |
+| `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
+| `npm run preview` | gebaute Fassung lokal ausliefern |
+| `npm run typecheck` | nur die Typprüfung (`tsc --noEmit`) |
+| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Export, PNG, Asset-Analyse |
+| `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
+| `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
+| `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen |
+
+### Prüfungen im Browser
+
+`npm run test:abnahme` startet einen eigenen Entwicklungsserver, bedient die Anwendung in einem
+Chromium ohne Fenster über Maus, Tastatur, Dateidialoge und Downloads und wertet die erzeugten
+Dateien aus. Bericht und Belegdateien landen in `test-results/abnahme/` (`bericht.md`, das
+exportierte ZIP, das gespeicherte Projekt, Bildschirmfotos). Der Lauf dauert einige Minuten.
+
+`npm run test:import` importiert auf dieselbe Weise die Beispielmodelle, ihre komprimierten
+Varianten (Draco, Meshopt, KTX2) und eine Datei mit eingebetteten Lichtern und einer Kamera und
+vergleicht jedes Ergebnis mit dem Original.
+
+Für beide wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
+bewusst nicht zu den Abhängigkeiten des Projekts, weil es nur für diese Prüfungen nötig ist:
+
+```bash
+npm install --no-save playwright
+npx playwright install chromium
+npm run test:abnahme
+npm run test:import
+```
+
+| Umgebungsvariable | Wirkung |
+| --- | --- |
+| `PREVIS_URL=http://…` | bereits laufende Anwendung prüfen, statt einen Server zu starten |
+| `PREVIS_SICHTBAR=1` | Browserfenster anzeigen |
+| `PREVIS_GPU=1` | echte Grafikkarte statt Software-Rendering verwenden |
+| `PREVIS_BIS=k3` | nur Abnahmeprüfung: nach dem genannten Schritt aufhören (z. B. `k1`, `k5`, `k7`) |
+| `PREVIS_NUR=Draco` | nur Importprüfung: auf Fälle beschränken, deren Name den Text enthält |
+
+## Aufbau des Quellcodes
+
+```
+src/
+  core/        Datenmodell und reine Logik ohne Browser- oder 3D-Abhängigkeit
+               (Szenendokument, Posen und IK, Keyframes, Zeitachse, Projektformat)
+  engine/      3D-Darstellung mit Three.js: Figuren, Formen, Requisiten, Modelle,
+               Beleuchtung, Render-Pipeline, Daten-Durchläufe für den Export
+  export/      Exportplanung, Durchläufe, Pose-Ermittlung, PNG-Kodierung, Metadaten, Ausgabeziele
+  storage/     lokaler Browser-Speicher (IndexedDB) für Modelldateien und Sicherung
+  state/       Anwendungszustand (Zustand-Store), Projekt- und Exportabläufe
+  ui/          Oberfläche in React: Leisten, Viewport, Timeline, Dialoge
+  examples/    Beispielszene und Startprojekt
+tests/         Modultests (*.test.ts) und die Prüfungen im Browser (e2e/)
+scripts/       Erzeugung der Beispielmodelle
+beispiel-assets/  eigene Beispielmodelle zum Ausprobieren des Imports (GLB und glTF)
+docs/          Anleitung und Formatbeschreibungen
+```
+
+Grundsätze: Das Projekt ist ein reines, serialisierbares Dokument (`core`); die 3D-Szene wird
+daraus abgeleitet (`engine`). Der Export wertet das Dokument für jeden Frame am exakten Zeitpunkt
+aus und rendert alle Durchläufe aus genau diesem einen Zustand. Einheiten sind Meter, Y zeigt nach
+oben, Figuren blicken in Richtung +Z.
+
+## Technik
+
+TypeScript · React · Three.js · Vite · Zustand/Immer (Zustand und Verlauf) · fflate (ZIP).
+Keine weiteren Laufzeit-Abhängigkeiten, keine Netzwerkzugriffe zur Laufzeit. Die Decoder für
+komprimierte glTF-Dateien (Draco, Basis/KTX2) werden unverändert aus dem installierten
+three-Paket ausgeliefert.
+
+## Stand
+
+Umgesetzt sind der statische Editor (Etappe 1) sowie Animation und Sequenzexport (Etappe 2).
+Ausstehend sind unter anderem FBX/OBJ-Import, das Posieren importierter Rigs, Hand- und
+Gesichtspunkte, Konturen/Canny, ein Vorschauvideo und die direkte Verbindung zu ComfyUI. Die
+vollständige Liste samt bekannter Grenzen steht in
+[docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md).

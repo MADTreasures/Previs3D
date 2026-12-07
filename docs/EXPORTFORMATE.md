@@ -1,0 +1,309 @@
+# Exportformate
+
+Diese Datei beschreibt verbindlich, was Previs Studio beim Referenz-Export schreibt: Aufbau des
+Pakets, Benennung der Dateien und die Kodierung jedes Durchlaufs. Dieselben Angaben stehen
+maschinenlesbar in der Datei `metadata.json`, die jedem Export beiliegt.
+
+Das Exportpaket ist weder ein Projekt von Previs Studio (das ist die `.previs`-Datei) noch ein
+ComfyUI-Workflow. Es enthält ausschließlich Bilder und beschreibende Dateien.
+
+![Die sechs Durchläufe eines Frames der Beispielszene](bilder/durchlaeufe.jpg)
+
+*Ein Frame der Beispielszene (Frame 84) in allen Durchläufen. Der Tiefenbereich wurde mit „An
+Szene anpassen“ bestimmt; die Maske stammt von der Ebene „Alle Figuren“.*
+
+## 1. Gemeinsame Regeln aller Durchläufe
+
+- **Ein Szenenzustand je Frame.** Für jeden Frame wird die Szene genau einmal für den exakten
+  Zeitpunkt ausgewertet (Keyframes, Posen, Kamera, Clips importierter Modelle). Alle Durchläufe
+  dieses Frames werden aus diesem einen Zustand gerendert.
+- **Gleiche Kamera, gleiche Projektion, gleiche Auflösung.** Alle Bilder eines Frames sind
+  deckungsgleich.
+- **Zeitpunkt.** Frame *n* liegt bei `n / fps` Sekunden. Eine Timeline der Dauer *D* hat
+  `round(D · fps)` Frames mit den Nummern 0 bis Anzahl − 1. Fünf Sekunden bei 24 Bildern/s ergeben
+  also genau 120 Frames (0 bis 119); der Zeitpunkt 5,0 s selbst gehört nicht mehr dazu.
+- **Keine Editor-Hilfen.** Raster, Achsen, Gizmos, Auswahlkonturen, Gelenkpunkte, Licht- und
+  Kamerasymbole, Bildrahmen und Kompositionslinien erscheinen in keinem Durchlauf.
+- **Datenbilder bleiben Daten.** Depth, Pose, Masken, Normalen und Objekt-IDs entstehen ohne
+  Beleuchtung, Schatten, Tonwertkorrektur, Belichtung, Schärfentiefe und Farbraumumrechnung.
+  Tonwerte und Belichtung wirken nur auf das RGB-Bild.
+- **Verdeckung wie im Farbbild.** Was im RGB-Bild verdeckt ist, ist in allen Durchläufen verdeckt.
+  Das gilt auch für den Boden: Ein sichtbarer Boden verdeckt in jedem Durchlauf, was unter ihm
+  liegt – auch dort, wo er selbst keinen Wert erhält (Masken, Objekt-IDs, Depth ohne Boden). In
+  den Datenbildern reicht der Boden bis zum Horizont, auch wenn er im RGB-Bild am Rand ausläuft.
+  Ein Boden im Modus „Nur Schatten“ ist unsichtbar und verdeckt nichts; in Depth und Normalen
+  erscheint er nur, wenn dort „Boden einbeziehen“ eingeschaltet ist.
+- **Stabiler Stand.** Während des Exports ist das Projekt gegen Änderungen gesperrt.
+
+## 2. Aufbau des Pakets
+
+Eine Sequenz (oder mehrere Durchläufe eines Einzelbilds) wird als ZIP-Datei
+`<projektname>_referenzen.zip` oder direkt in einen Ordner geschrieben. Das ZIP hat keinen
+zusätzlichen Hauptordner:
+
+```
+rgb/frame_000000.png
+rgb/frame_000001.png
+…
+depth/frame_000000.png
+pose/frame_000000.png
+pose_keypoints/frame_000000.json
+mask_<ebene>/frame_000000.png
+normal/frame_000000.png
+object_id/frame_000000.png
+metadata.json
+LIESMICH.txt
+```
+
+| Ordner | Durchlauf | Format |
+| --- | --- | --- |
+| `rgb/` | RGB / Beauty | PNG, 8 Bit, RGB oder RGBA |
+| `depth/` | Tiefe | PNG, Graustufen, 8 oder 16 Bit |
+| `pose/` | Pose als Bild | PNG, 8 Bit RGB |
+| `pose_keypoints/` | Pose als Zahlen | JSON, eine Datei je Frame |
+| `mask_<ebene>/` | Maske, ein Ordner je Ebene | PNG, Graustufen, 8 Bit |
+| `normal/` | Normalen | PNG, 8 Bit RGB |
+| `object_id/` | Objekt-IDs | PNG, 8 Bit RGB |
+
+- **Dateinamen:** `frame_` und die sechsstellige Frame-Nummer der Timeline, also sortierbar. Bei
+  einem Teilbereich behalten die Dateien ihre Timeline-Nummern (Bereich 48–71 →
+  `frame_000048.png` bis `frame_000071.png`).
+- **Maskenordner:** `mask_` und der Name der Ebene in Kleinbuchstaben; Umlaute werden
+  umschrieben, andere Sonderzeichen zu `_` (Ebene „Figur gehend“ → `mask_figur_gehend`).
+- **Einzelbild:** Wird genau ein Bild exportiert, entsteht kein Paket, sondern direkt eine
+  PNG-Datei `<projektname>_<ordner>_frame_<nummer>.png`.
+- **Ordner als Ziel:** In Chrome und Edge können die Dateien statt in ein ZIP direkt in einen
+  Ordner geschrieben werden, auf Wunsch in einen neuen Unterordner `<projektname>_<Datum-Uhrzeit>`.
+
+Speicherbedarf: Die Bilder werden einzeln gerendert, kodiert und sofort weggeschrieben. In Chrome
+und Edge landet das ZIP fortlaufend auf dem Datenträger; in anderen Browsern entsteht es
+stückweise im Browser und wird am Ende heruntergeladen. Die größte Seitenlänge ist 8192 Pixel.
+
+## 3. RGB / Beauty
+
+- 8 Bit je Kanal, sRGB. Enthält Materialien, Licht, Schatten, Kontaktschatten, Hintergrund und
+  Boden – so, wie die Kameraansicht die Szene zeigt, mit Kantenglättung (mindestens 4-fach).
+- Tonwerte und Belichtung aus **Darstellung** werden angewendet.
+- **Transparenter Hintergrund** (optional): RGBA mit nicht vormultipliziertem Alpha. Der
+  Hintergrund ist dann durchsichtig. Ein sichtbarer Boden bleibt Teil des Bildes; für
+  freigestellte Figuren den Boden auf „Nur Schatten“ oder „Kein Boden“ stellen.
+- Im Darstellungsmodus **Ton** erscheinen alle Objekte in einheitlichem, mattem Material.
+
+## 4. Depth (Tiefe)
+
+Graustufenbild der Entfernung zur Kamera.
+
+- **Maß:** planare Tiefe *z* in Metern – der Abstand entlang der Blickachse der Kamera, nicht die
+  Strecke zum Kamerapunkt.
+- **Bereich:** zwei feste Grenzen `near` und `far` (Vorgabe 0,5 m und 12 m). Sie gelten
+  unverändert für die gesamte Sequenz; es gibt keine Normalisierung je Bild, die Skalierung ist
+  also in allen Frames gleich. **An Szene anpassen** im Exportdialog setzt die Grenzen so, dass
+  alle Objekte in allen zu exportierenden Frames dazwischen liegen.
+- **Verlauf** „Linear“ (`linear`, Vorgabe): `t = 1 − (z − near) / (far − near)` – gleichmäßig in
+  Metern.
+  **Verlauf** „Invers (Disparität)“ (`inverse`): `t = (1/z − 1/far) / (1/near − 1/far)` –
+  gleichmäßig im Kehrwert der Entfernung, also mehr Abstufung im Nahbereich.
+  In beiden Fällen ist `t = 1` bei `near` und `t = 0` bei `far`.
+- **Helligkeit:** Vorgabe **nah = hell**: `wert = round(t · max)`. Mit der Umkehrung **nah =
+  dunkel**: `wert = round((1 − t) · max)`. `max` ist 255 bei 8 Bit und 65535 bei 16 Bit.
+- **Werte außerhalb** des Bereichs werden begrenzt: näher als `near` erhält den Wert für `near`,
+  weiter als `far` den Wert für `far`.
+- **Hintergrund:** erhält den Wert für `far` – in der Vorgabe 0 (schwarz), mit Umkehrung `max`.
+- **Bittiefe:** 8 Bit oder 16 Bit. 16-Bit-Dateien sind echte 16-Bit-Graustufen-PNGs; die Tiefe
+  wird intern mit 24 Bit Genauigkeit gerendert, die 65 536 Stufen sind also tatsächlich
+  unterscheidbar.
+- **Boden einbeziehen** (Vorgabe: ein): Der Boden erscheint als Fläche bis zum Horizont. Ist die
+  Option aus, erhält der Boden den Hintergrundwert; ein sichtbarer Boden verdeckt aber weiterhin,
+  was unter ihm liegt.
+- Keine Kantenglättung: Jeder Bildpunkt trägt die Tiefe genau einer Oberfläche, es gibt keine
+  Mischwerte an Kanten.
+
+Rückrechnung bei linearem Verlauf und nah = hell: `z = near + (1 − wert / max) · (far − near)`.
+
+## 5. Pose
+
+### Topologie
+
+**OpenPose BODY_18** (COCO-18): 18 Punkte in fester Reihenfolge. „Rechts“ und „links“ bezeichnen
+die Körperseite der Figur, nicht die Bildseite.
+
+| Index | Name | Bedeutung | Farbe (RGB) |
+| --- | --- | --- | --- |
+| 0 | `nose` | Nase | 255, 0, 0 |
+| 1 | `neck` | Hals (Mitte zwischen den Schultern) | 255, 85, 0 |
+| 2 | `right_shoulder` | Schulter rechts | 255, 170, 0 |
+| 3 | `right_elbow` | Ellbogen rechts | 255, 255, 0 |
+| 4 | `right_wrist` | Handgelenk rechts | 170, 255, 0 |
+| 5 | `left_shoulder` | Schulter links | 85, 255, 0 |
+| 6 | `left_elbow` | Ellbogen links | 0, 255, 0 |
+| 7 | `left_wrist` | Handgelenk links | 0, 255, 85 |
+| 8 | `right_hip` | Hüfte rechts | 0, 255, 170 |
+| 9 | `right_knee` | Knie rechts | 0, 255, 255 |
+| 10 | `right_ankle` | Fußgelenk rechts | 0, 170, 255 |
+| 11 | `left_hip` | Hüfte links | 0, 85, 255 |
+| 12 | `left_knee` | Knie links | 0, 0, 255 |
+| 13 | `left_ankle` | Fußgelenk links | 85, 0, 255 |
+| 14 | `right_eye` | Auge rechts | 170, 0, 255 |
+| 15 | `left_eye` | Auge links | 255, 0, 255 |
+| 16 | `right_ear` | Ohr rechts | 255, 0, 170 |
+| 17 | `left_ear` | Ohr links | 255, 0, 85 |
+
+**Verbindungen** (Punkt → Punkt), in dieser Reihenfolge; Verbindung *i* trägt Farbe *i* der
+Tabelle mit 60 % Helligkeit:
+
+`1–2`, `1–5`, `2–3`, `3–4`, `5–6`, `6–7`, `1–8`, `8–9`, `9–10`, `1–11`, `11–12`, `12–13`, `1–0`,
+`0–14`, `14–16`, `0–15`, `15–17`
+
+### Herkunft der Punkte
+
+- **Eingebaute Figur:** Schultern, Ellbogen, Handgelenke, Hüften, Knie und Fußgelenke sind die
+  Gelenkzentren des Rigs. Der Hals ist die Mitte zwischen beiden Schultergelenken. Nase, Augen
+  und Ohren sind feste Messpunkte am Kopf, die jede Kopfdrehung mitmachen.
+- **Importierte Modelle** erscheinen, wenn ihr Skelett als Humanoid erkannt wurde (abschaltbar).
+  Die Körperpunkte stammen aus ihren Knochen. Nase, Augen und Ohren besitzen solche Skelette in
+  der Regel nicht; sie werden aus dem Kopfknochen und den Körpermaßen **geschätzt**
+  (`faceEstimated: true` in `metadata.json`).
+- **Hand- und Gesichtspunkte** (Finger, Gesichtskontur) werden nicht ausgegeben – die Figuren
+  besitzen dafür keine Gelenke. Die entsprechenden Felder im JSON sind leer.
+
+### Bild (`pose/`)
+
+- Schwarzer Hintergrund, 8 Bit RGB, alle Personen in einem Bild.
+- Verbindungen sind gefüllte Ellipsen zwischen zwei Punkten, Punkte gefüllte Kreise in voller
+  Farbhelligkeit.
+- Halbe Linienbreite und Punktradius: `4 px · (kurze Bildseite / 512) · Linienstärke`, mindestens
+  1 px. Der tatsächliche Wert steht in `metadata.json`.
+- Zeichenreihenfolge: zuerst alle Verbindungen aller Personen, danach alle Punkte – Personen in
+  der Reihenfolge der Liste `people`, je Person nach Index. Später gezeichnete Punkte überdecken
+  frühere, wenn sie enger als der Punktradius beieinanderliegen (bei kleinen Figuren z. B. die
+  Gesichtspunkte).
+
+### Koordinaten und Zustände
+
+Koordinaten sind Pixel mit Ursprung in der oberen linken Bildecke, x nach rechts, y nach unten;
+die Mitte des ersten Bildpunkts liegt bei (0,5 | 0,5). Jeder Punkt hat einen Zustand:
+
+| Zustand | Bedeutung | Im Bild |
+| --- | --- | --- |
+| `visible` | im Bild | Punkt und Verbindungen gezeichnet |
+| `outside` | Projektion außerhalb des Bildes | kein Punkt; Verbindungen laufen bis zum Bildrand |
+| `occluded` | verdeckt (nur wenn die Verdeckungsregel den Punkt prüft) | weder Punkt noch anliegende Verbindungen |
+| `behind` | hinter der Kamera | kein Punkt; Verbindungen werden an der Nahebene abgeschnitten |
+| `missing` | Punkt existiert für diese Figur nicht | nichts |
+
+**Verdeckungsregel** (einstellbar; in Klammern der Wert in `metadata.json`):
+
+- **Verdeckte Gesichtspunkte weglassen** (`face`, Vorgabe): Nur Nase, Augen und Ohren werden auf
+  Verdeckung geprüft. So zeigt das Bild die Blickrichtung – von hinten fehlt das Gesicht.
+  Körperpunkte werden immer gezeichnet, auch wenn sie hinter einem Gegenstand liegen.
+- **Alle Punkte zeichnen, auch verdeckte** (`none`): kein Verdeckungstest.
+- **Alle verdeckten Punkte weglassen** (`all`): Alle Punkte werden geprüft.
+
+Ein Punkt gilt als verdeckt, wenn die vorderste Oberfläche an seinem Bildpunkt um mehr als seine
+Toleranz (sein Abstand zur Körperoberfläche) näher an der Kamera liegt.
+
+### JSON (`pose_keypoints/`)
+
+Eine Datei je Frame im OpenPose-Ausgabeformat, ergänzt um den Block `previs`:
+
+```json
+{
+  "version": 1.3,
+  "canvas_width": 1280,
+  "canvas_height": 720,
+  "people": [
+    {
+      "pose_keypoints_2d": [640.5, 212.25, 1, 641.0, 250.5, 1, 0, 0, 0],
+      "face_keypoints_2d": [],
+      "hand_left_keypoints_2d": [],
+      "hand_right_keypoints_2d": []
+    }
+  ],
+  "previs": {
+    "topology": "BODY_18",
+    "frame": 31,
+    "time": 1.291667,
+    "people": [
+      {
+        "id": "fig_…",
+        "name": "Figur 1",
+        "keypoints": [
+          { "name": "nose", "x": 640.5, "y": 212.25, "depth": 6.4312, "state": "visible" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- `pose_keypoints_2d` enthält je Person 18 Tripel `x, y, c` in Pixeln (im Beispiel gekürzt).
+  `c = 1` für sichtbare Punkte; für alle anderen Zustände steht `0, 0, 0`.
+- `previs.people[].keypoints` enthält **alle** 18 Punkte mit Koordinaten (auch außerhalb des
+  Bildes), Tiefe entlang der Kameraachse in Metern und Zustand. `id` ist die stabile Kennung der
+  Figur im Projekt; sie bleibt über alle Frames gleich.
+- Die Reihenfolge der Personen ist in beiden Listen gleich und über die Sequenz konstant.
+
+## 6. Masken
+
+- Graustufen, 8 Bit. **Weiß (255)** sind die gewählten Objekte, soweit sie aus Sicht der Kamera
+  sichtbar sind. **Schwarz (0)** ist alles andere – auch Objekte, die ein gewähltes Objekt
+  verdecken.
+- Jede **Maskenebene** ergibt einen eigenen Ordner. Eine Ebene enthält die gewählten Objekte samt
+  allen untergeordneten Objekten (z. B. ein an die Hand gehefteter Gegenstand). Die Zuordnung
+  Ebene → Objekte ist für alle Frames gleich und steht in `metadata.json`.
+- Ohne eigene Ebenen entsteht automatisch die Ebene „Figuren“ (`mask_figuren`) mit allen Figuren
+  und importierten Modellen.
+- Vorgabe: ausschließlich die Werte 0 und 255. Mit **Kanten glätten** entstehen an den Rändern
+  Zwischenwerte.
+
+## 7. Normalen
+
+- 8 Bit RGB, Normale im **Kameraraum** (x nach rechts, y nach oben, z zum Betrachter):
+  `rgb = normale · 0,5 + 0,5`. Eine zur Kamera zeigende Fläche ist also (128, 128, 255).
+- Hintergrund (128, 128, 255). Für den Boden gilt dieselbe Einstellung wie bei Depth.
+- Kanten sind geglättet (4-fach); an Objektkanten entstehen Mischwerte.
+
+## 8. Objekt-IDs
+
+- 8 Bit RGB, keine Kantenglättung. Jedes Objekt (Figur, Form, Requisit, Modell) erscheint
+  einfarbig in einer festen, eindeutigen Farbe; Hintergrund und Boden sind schwarz (0, 0, 0).
+- Die Farben werden in der Reihenfolge des Szenenbaums vergeben und hängen nur vom Szenenaufbau
+  ab. Sie bleiben über die gesamte Sequenz gleich. Die Zuordnung Farbe → Objekt steht in
+  `metadata.json` unter `passes.objectId.objects`.
+
+## 9. `metadata.json`
+
+Die Datei beschreibt den Export vollständig. Wichtigste Felder:
+
+| Feld | Inhalt |
+| --- | --- |
+| `format`, `schemaVersion` | `previs-studio-export`, Schema-Version (derzeit 1) |
+| `generator`, `createdAt`, `project` | Programmversion, Zeitpunkt, Projektname und -kennung |
+| `resolution`, `fps` | Bildgröße in Pixeln, Bilder pro Sekunde |
+| `frames` | Anzahl, erste und letzte Frame-Nummer, Benennungsregel, Dauer der Timeline |
+| `timestamps` | Liste aller exportierten Frames mit Zeitpunkt in Sekunden |
+| `camera` | Name, Projektion, Sichtfeld, Brennweite, Nah-/Fernebene und unter `frames` Position, Ausrichtung (Quaternion) und Sichtfeld **für jeden Frame** |
+| `passes` | je Durchlauf Ordner, Dateimuster, Kanäle, Bittiefe und die Kodierung wie oben beschrieben |
+| `passes.depth` | `near`, `far`, `curve`, `nearIs`/`farIs`, `valueAtNear`/`valueAtFar`, `backgroundValue`, `formula`, `ground` |
+| `passes.pose` | Topologie, Punkte mit Farben, Verbindungen, Zeichenregeln, Verdeckungsregel, Zustände, Liste der Personen |
+| `passes.mask.layers` | je Ebene Name, Ordner und die enthaltenen Objekte |
+| `passes.objectId.objects` | Kennung, Name, Typ und Farbe jedes Objekts |
+| `objects` | alle Objekte der Szene mit Kennung, Name, Typ, übergeordnetem Objekt |
+| `files` | Anzahl und Gesamtgröße der Dateien |
+
+Koordinatensystem der Kamera-Angaben: rechtshändig, Meter, Y nach oben; die Kamera blickt entlang
+ihrer lokalen −Z-Achse. Die Brennweite bezieht sich auf 24 mm Sensorhöhe:
+`brennweite = 12 mm / tan(vertikales Sichtfeld / 2)`.
+
+`LIESMICH.txt` fasst dieselben Angaben in wenigen Zeilen für Menschen zusammen.
+
+## 10. Was nicht exportiert wird
+
+Die folgenden Ausgaben sind geplant, aber noch nicht enthalten und in der Anwendung als
+„ausstehend“ gekennzeichnet:
+
+- Hand- und Gesichtspunkte im Pose-Durchlauf
+- Konturen/Lineart und Canny-Kanten (lassen sich in ComfyUI aus dem RGB-Bild berechnen)
+- Vorschauvideo (WebM/MP4)
+- mehrere Kameras in einem Export
+- direkte Übergabe an einen ComfyUI-Server

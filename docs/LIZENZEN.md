@@ -1,0 +1,81 @@
+# Herkunft und Lizenzen
+
+Diese Übersicht nennt alles, was nicht Quellcode dieses Projekts ist oder mit ihm ausgeliefert
+wird. Maßgeblich sind die Lizenztexte in den jeweiligen Paketen unter `node_modules/`.
+
+## 1. Mitgelieferte Inhalte
+
+Das Projekt enthält **keine fremden 3D-Modelle, Texturen, Bilder, Schriften oder Animationen**.
+
+| Inhalt | Herkunft | Lizenz |
+| --- | --- | --- |
+| Eingebaute Figur (Gliederpuppe) | wird zur Laufzeit aus Programmcode erzeugt (`src/engine/figure/`, `src/core/figure/`) | Teil dieses Projekts |
+| Formen und Requisiten | werden zur Laufzeit aus Programmcode erzeugt (`src/engine/geometry/`) | Teil dieses Projekts |
+| Grundposen | eigene Daten (`src/core/figure/presets.ts`) | Teil dieses Projekts |
+| Beispielszene | eigene Daten (`src/examples/sample.ts`) | Teil dieses Projekts |
+| Studiolicht (Umgebungsbeleuchtung) | wird zur Laufzeit aus der Szene `RoomEnvironment` von three.js berechnet; keine Bilddatei | MIT (three.js) |
+| `beispiel-assets/blockfigur.glb` | eigenes Erzeugnis, vollständig von `scripts/make-test-assets.mjs` berechnet | CC0 1.0 |
+| `beispiel-assets/fahne.glb` | wie oben | CC0 1.0 |
+| `beispiel-assets/kiste/` (`.gltf`, `.bin`, `.png`) | wie oben | CC0 1.0 |
+| `public/favicon.svg` | eigene Zeichnung | Teil dieses Projekts |
+| Symbole der Oberfläche | Lucide (`lucide-react`) | ISC |
+
+Die drei Beispielmodelle dienen nur zum Ausprobieren des Imports. Sie tragen den Lizenzhinweis
+auch in ihren glTF-Metadaten und lassen sich mit `npm run assets:beispiele` jederzeit neu
+erzeugen. Die Knochen der Blockfigur sind nach dem verbreiteten Mixamo-Schema **benannt**, damit
+die Skelett-Erkennung geprüft werden kann; Daten von Mixamo sind nicht enthalten.
+
+Für den Quellcode dieses Projekts selbst ist im Repository keine Lizenz festgelegt.
+
+## 2. Laufzeit-Bibliotheken
+
+Diese Pakete sind Teil der gebauten Anwendung.
+
+| Paket | Version | Zweck | Lizenz |
+| --- | --- | --- | --- |
+| three | 0.187 | 3D-Darstellung, glTF-Lader, Gizmo, Kamerasteuerung | MIT |
+| react, react-dom | 19.3 | Oberfläche | MIT |
+| zustand | 5.1 | Anwendungszustand | MIT |
+| immer | 11.2 | unveränderliche Zustandsänderungen, Verlauf | MIT |
+| fflate | 0.8 | ZIP lesen und schreiben (Projektpaket, Export) | MIT |
+| lucide-react | 1.88 | Symbole | ISC |
+
+Mit three.js werden folgende Hilfsbibliotheken aus dessen Paket verwendet. Sie werden unverändert
+aus `node_modules/three/examples/jsm/libs/` übernommen und nicht aus dem Netz geladen:
+
+| Bibliothek | Zweck | Lizenz |
+| --- | --- | --- |
+| Draco-Decoder (Google) | Draco-komprimierte Geometrie in glTF-Dateien | Apache-2.0 |
+| Basis-Universal-Transcoder (Binomial) | KTX2/Basis-Texturen | Apache-2.0 |
+| meshoptimizer-Decoder (Arseny Kapoulkine) | Meshopt-komprimierte glTF-Dateien | MIT |
+| ktx-parse, zstddec (Don McCurdy) | Lesen von KTX2-Dateien | MIT; zstddec enthält Zstandard (BSD-3-Clause) |
+
+## 3. Werkzeuge für Entwicklung und Tests
+
+Nicht Teil der gebauten Anwendung.
+
+| Paket | Zweck | Lizenz |
+| --- | --- | --- |
+| vite, @vitejs/plugin-react | Entwicklungsserver und Build | MIT |
+| typescript | Typprüfung | Apache-2.0 |
+| vitest | Modultests | MIT |
+| pngjs | Gegenprüfung des eigenen PNG-Encoders in den Tests | MIT |
+| fake-indexeddb | Browser-Speicher in den Tests nachbilden | Apache-2.0 |
+| @types/* | Typdefinitionen | MIT |
+
+Die Abnahmeprüfung (`npm run test:abnahme`) verwendet zusätzlich Playwright (Apache-2.0), das
+nicht zu den Abhängigkeiten des Projekts gehört und bei Bedarf gesondert installiert wird.
+
+## 4. Formate und Bezeichnungen
+
+- **glTF** ist ein offener Standard der Khronos Group.
+- **OpenPose BODY_18 / COCO-18** bezeichnet die Anordnung und Farbgebung der 18 Körperpunkte, wie
+  sie von OpenPose eingeführt wurde. Previs Studio schreibt Bilder und JSON in diesem Format; Code
+  oder Modelle von OpenPose sind nicht enthalten.
+- **ComfyUI**, **Mixamo**, **MiDaS**, **Depth Anything** und andere genannte Namen gehören ihren
+  jeweiligen Inhabern. Previs Studio ist mit keinem dieser Projekte verbunden.
+
+## 5. Eigene Modelle der Nutzer
+
+Importierte GLB- und glTF-Dateien werden unverändert im Projektpaket (`.previs`) gespeichert. Für
+deren Lizenzen ist verantwortlich, wer sie importiert und weitergibt.

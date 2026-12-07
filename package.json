@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:abnahme": "node tests/e2e/abnahme.cjs",
+    "test:import": "node tests/e2e/import.cjs",
     "assets:beispiele": "node scripts/make-test-assets.mjs"
   },
   "dependencies": {

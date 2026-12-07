@@ -21,6 +21,7 @@ import { assetFileKey, normalizeAssetPath } from '../../core/project/package';
 import type { AssetFileStore } from '../../storage/idb';
 import type { AssetProvider, AssetTemplate } from '../nodes';
 import { DEG } from '../../core/math';
+import { describeEmbedded, replaceEmbeddedLightsAndCameras, type EmbeddedCount } from './embedded';
 
 export type AssetStatus = 'loading' | 'ready' | 'error';
 
@@ -163,8 +164,10 @@ export class AssetManager implements AssetProvider {
     }
   }
 
-  private buildTemplate(assetId: string, gltf: GLTF): AssetTemplate {
+  private buildTemplate(assetId: string, gltf: GLTF): { template: AssetTemplate; embedded: EmbeddedCount } {
     const scene = gltf.scene;
+    // Licht und Kameras kommen allein aus der Szene, nie aus einer Modelldatei.
+    const embedded = replaceEmbeddedLightsAndCameras(scene);
     scene.updateMatrixWorld(true);
     const bounds = new Box3();
     scene.traverse((o) => {
@@ -186,7 +189,7 @@ export class AssetManager implements AssetProvider {
       seen.set(clip.name, n + 1);
       if (n > 0) clip.name = `${clip.name} (${n + 1})`;
     }
-    return { assetId, scene, clips, bounds };
+    return { template: { assetId, scene, clips, bounds }, embedded };
   }
 
   private load(record: AssetRecord): Promise<void> {
@@ -208,7 +211,7 @@ export class AssetManager implements AssetProvider {
         }
         if (missing.length > 0) throw new Error(`Es fehlen Begleitdateien: ${missing.join(', ')}`);
         const gltf = await this.parse(root, companions);
-        entry.template = this.buildTemplate(record.id, gltf);
+        entry.template = this.buildTemplate(record.id, gltf).template;
         entry.status = 'ready';
       } catch (e) {
         entry.status = 'error';
@@ -301,7 +304,7 @@ export class AssetManager implements AssetProvider {
 
       report('Modell wird aufgebaut …');
       const gltf = await this.parse(root.file, companions);
-      const template = this.buildTemplate(id, gltf);
+      const { template, embedded } = this.buildTemplate(id, gltf);
 
       report('Modell wird analysiert …');
       const stats = collectStats(template.scene);
@@ -318,6 +321,8 @@ export class AssetManager implements AssetProvider {
         warnings.push('Das Modell ist sehr klein und wurde um den Faktor 100 vergrößert. Der Wert lässt sich in den Asset-Einstellungen ändern.');
       }
       if (stats.meshes === 0) warnings.push('Das Modell enthält keine sichtbare Geometrie.');
+      const embeddedNote = describeEmbedded(embedded);
+      if (embeddedNote) warnings.push(embeddedNote);
       if (rig.rigClass === 'unmapped') {
         warnings.push('Skelett gefunden, aber keine vollständige Humanoid-Zuordnung. Das Modell ist als Objekt nutzbar; vorhandene Clips lassen sich abspielen.');
       }

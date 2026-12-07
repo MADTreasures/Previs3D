@@ -172,6 +172,17 @@ function seitenVorbereitung() {
       });
       return out;
     },
+    /** Lichter und Kameras, die eine Asset-Instanz selbst in die 3D-Szene mitbringt, und die Namen ihrer Knoten. */
+    eingebettet: (nodeId) => {
+      abgleichen();
+      const out = { lichter: 0, kameras: 0, knoten: [] };
+      P().controller.engine.sync.getObject(nodeId).root.traverse((o) => {
+        if (o.isLight) out.lichter++;
+        if (o.isCamera) out.kameras++;
+        if (o.name) out.knoten.push(o.name);
+      });
+      return out;
+    },
     meldungen: () => S().toasts.map((t) => ({ art: t.kind, text: t.message })),
   };
 }

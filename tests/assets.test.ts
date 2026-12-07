@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { BoxGeometry, DirectionalLight, Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, PointLight, Vector3 } from 'three';
 import type { AssetRecord } from '../src/core/types';
 import {
   PENDING_FORMATS,
@@ -22,6 +23,7 @@ import { assetFileKey, normalizeAssetPath, readPackage, writePackage } from '../
 import { createEmptyProject, makeAssetInstance } from '../src/core/defaults';
 import { insertNode } from '../src/core/document';
 import { AssetManager } from '../src/engine/assets/manager';
+import { describeEmbedded, replaceEmbeddedLightsAndCameras } from '../src/engine/assets/embedded';
 import { IdbStorage, MemoryStorage } from '../src/storage/idb';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -339,5 +341,79 @@ describe('Projektpaket mit importierten Modellen', () => {
     const fresh = new MemoryStorage();
     await new AssetManager(fresh, null as never).adoptFiles(opened.doc.assets, opened.files);
     expect(Array.from(new Uint8Array(await (await fresh.get(record.id, 'textures/haut farbe.png'))!.arrayBuffer()))).toEqual([3, 4, 5]);
+  });
+});
+
+describe('Lichter und Kameras aus Modelldateien', () => {
+  /** Aufbau wie nach dem Einlesen einer glTF-Datei: Lichter und Kameras sind selbst Knoten der Hierarchie. */
+  function fileScene() {
+    const scene = new Group();
+    const lamp = new PointLight(0xff0000, 400);
+    lamp.name = 'Lampe';
+    lamp.position.set(1, 2, 3);
+    lamp.rotation.set(0.2, 0.4, 0);
+    lamp.scale.setScalar(2);
+    lamp.userData = { herkunft: 'Datei' };
+    const shade = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    shade.name = 'Schirm';
+    shade.position.set(0, -0.5, 0);
+    lamp.add(shade);
+    const sun = new DirectionalLight(0x00ff00, 6);
+    sun.name = 'Sonne';
+    sun.target.position.set(0, 0, -1);
+    sun.add(sun.target);
+    const camera = new PerspectiveCamera(40, 1.5, 0.1, 100);
+    camera.name = 'Kamera';
+    camera.position.set(0, 1, 3);
+    const first = new Object3D();
+    first.name = 'Erster';
+    const last = new Object3D();
+    last.name = 'Letzter';
+    scene.add(first, lamp, sun, camera, last);
+    scene.updateMatrixWorld(true);
+    return { scene, shade };
+  }
+
+  it('ersetzt sie durch leere Knoten und lässt Namen, Lage, Reihenfolge und Kinder unverändert', () => {
+    const { scene, shade } = fileScene();
+    const before = shade.getWorldPosition(new Vector3());
+
+    expect(replaceEmbeddedLightsAndCameras(scene)).toEqual({ lights: 2, cameras: 1 });
+
+    const kinds: string[] = [];
+    scene.traverse((o) => {
+      const flags = o as Object3D & { isLight?: boolean; isCamera?: boolean };
+      if (flags.isLight) kinds.push('Licht');
+      if (flags.isCamera) kinds.push('Kamera');
+    });
+    expect(kinds).toEqual([]);
+    expect(scene.children.map((c) => c.name)).toEqual(['Erster', 'Lampe', 'Sonne', 'Kamera', 'Letzter']);
+    expect(scene.children.every((c) => c.parent === scene)).toBe(true);
+
+    const lamp = scene.getObjectByName('Lampe')!;
+    expect(lamp.type).toBe('Object3D');
+    expect(lamp.position.toArray()).toEqual([1, 2, 3]);
+    expect(lamp.scale.toArray()).toEqual([2, 2, 2]);
+    expect(lamp.userData).toEqual({ herkunft: 'Datei' });
+    expect(shade.parent).toBe(lamp);
+    scene.updateMatrixWorld(true);
+    expect(shade.getWorldPosition(new Vector3()).distanceTo(before)).toBeLessThan(1e-9);
+    // Der Zielpunkt eines Richtlichts gehört zum Licht und entfällt mit ihm.
+    expect(scene.getObjectByName('Sonne')!.children).toHaveLength(0);
+  });
+
+  it('lässt Modelle ohne Lichter und Kameras unangetastet', () => {
+    const scene = new Group();
+    const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    scene.add(mesh);
+    expect(replaceEmbeddedLightsAndCameras(scene)).toEqual({ lights: 0, cameras: 0 });
+    expect(scene.children).toEqual([mesh]);
+  });
+
+  it('nennt im Importbericht, was nicht übernommen wurde', () => {
+    expect(describeEmbedded({ lights: 0, cameras: 0 })).toBeNull();
+    expect(describeEmbedded({ lights: 1, cameras: 0 })).toBe('Die Datei enthält eine Lichtquelle. Sie wird nicht übernommen: Licht und Kameras werden in der Szene angelegt.');
+    expect(describeEmbedded({ lights: 0, cameras: 2 })).toContain('enthält 2 Kameras. Sie werden nicht übernommen');
+    expect(describeEmbedded({ lights: 2, cameras: 1 })).toContain('enthält 2 Lichtquellen und eine Kamera. Sie werden nicht übernommen');
   });
 });
