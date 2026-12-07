@@ -3,6 +3,7 @@ import {
   Camera,
   MathUtils,
   Matrix4,
+  type Mesh,
   Object3D,
   OrthographicCamera,
   PerspectiveCamera,
@@ -64,6 +65,32 @@ const VIEW_BACKGROUND = '#14161a';
 const _scratch = new FigureSkeleton();
 
 /**
+ * Entfernt die gespiegelten Griffe (Pfeile bzw. Würfel in negativer Achsrichtung) aus dem
+ * Verschiebe- und Skaliergizmo. Übrig bleibt pro Achse genau ein Griff – das ist ruhiger
+ * und eindeutiger als die Standarddarstellung von three.js.
+ */
+function simplifyGizmo(gizmo: TransformControls): void {
+  const root = (gizmo as unknown as { _gizmo?: { gizmo?: Record<string, Object3D>; picker?: Record<string, Object3D> } })._gizmo;
+  if (!root) return;
+  const center = new Vector3();
+  for (const group of [root.gizmo, root.picker]) {
+    for (const mode of ['translate', 'scale']) {
+      const parent = group?.[mode];
+      if (!parent) continue;
+      for (const child of [...parent.children]) {
+        if (child.name !== 'X' && child.name !== 'Y' && child.name !== 'Z') continue;
+        const geometry = (child as Mesh).geometry;
+        if (!geometry) continue;
+        geometry.computeBoundingBox();
+        geometry.boundingBox?.getCenter(center);
+        const along = child.name === 'X' ? center.x : child.name === 'Y' ? center.y : center.z;
+        if (along < -0.2) parent.remove(child);
+      }
+    }
+  }
+}
+
+/**
  * Verbindet Zustandsspeicher und Engine: Bildschleife, Navigation, Auswahl per Klick,
  * Transformations-Gizmo, Pose-Griffe mit IK und die Steuerung der Ausgabekamera.
  */
@@ -96,6 +123,7 @@ export class ViewportController {
   private gizmoDrag: GizmoDrag | null = null;
   private navDrag: { position: Vec3; target: Vec3; distance: number; orthoHeight: number } | null = null;
   private navSyncKey = '';
+  private navSyncing = false;
 
   // Klick / direktes Ziehen
   private pointer: { x: number; y: number; id: number; moved: boolean; joint: JointId | null } | null = null;
@@ -141,6 +169,7 @@ export class ViewportController {
 
     this.gizmo = new TransformControls(this.perspective, surface);
     this.gizmo.setSize(0.85);
+    simplifyGizmo(this.gizmo);
     this.engine.overlay.scene.add(this.proxy);
     this.engine.overlay.scene.add(this.gizmo.getHelper());
     this.gizmo.attach(this.proxy);
@@ -568,7 +597,13 @@ export class ViewportController {
     this.navCamera.aspect = layout.frame.width / Math.max(1, layout.frame.height);
     this.navCamera.updateProjectionMatrix();
     this.navOrbit.target.copy(target);
-    this.navOrbit.update();
+    // Das Angleichen selbst darf nicht als Benutzereingabe gelten (sonst entstünde ein zweiter Verlaufsschritt).
+    this.navSyncing = true;
+    try {
+      this.navOrbit.update();
+    } finally {
+      this.navSyncing = false;
+    }
   }
 
   private readonly onNavStart = (): void => {
@@ -587,7 +622,7 @@ export class ViewportController {
   private readonly onNavChange = (): void => {
     const doc = evaluatedDoc();
     const node = this.activeCameraNode(doc);
-    if (!node || !this.navOrbit.enabled) return;
+    if (!node || !this.navOrbit.enabled || this.navSyncing) return;
     const single = !this.navDrag;
     const start = this.navDrag ?? {
       position: fromVector3(this.navCamera.position),
@@ -881,11 +916,14 @@ export class ViewportController {
     if (e.button !== 0) return;
     const s = useStore.getState();
     let joint: JointId | null = null;
-    if (s.poseMode && !this.gizmo.axis) {
+    if (s.poseMode) {
       const hit = this.engine.pick(this.viewCamera, this.ndc(e), true);
       if (hit?.type === 'joint') {
         joint = hit.joint;
-        // Navigation für diese Geste sperren, damit das Ziehen am Griff nicht die Ansicht dreht.
+        // Gelenkgriffe haben Vorrang vor Drehringen und Navigation: Für diese Geste beides sperren.
+        // (Dieser Listener läuft in der Capture-Phase und damit vor dem des Gizmos.)
+        this.gizmo.enabled = false;
+        this.gizmo.axis = null;
         this.orbit.enabled = false;
         this.navOrbit.enabled = false;
       }
@@ -909,6 +947,16 @@ export class ViewportController {
     if (s.poseMode && !p) {
       const hit = this.engine.pick(this.viewCamera, this.ndc(e), true);
       const joint = hit?.type === 'joint' ? hit.joint : null;
+      // Über einem Griff reagiert das Gizmo nicht (sein Hover-Listener läuft nach diesem).
+      if (joint) {
+        this.gizmo.enabled = false;
+        if (this.gizmo.axis) {
+          this.gizmo.axis = null;
+          this.invalidate();
+        }
+      } else {
+        this.gizmo.enabled = this.gizmo.getHelper().visible;
+      }
       if (joint !== this.hoverJoint) {
         this.hoverJoint = joint;
         this.surface.style.cursor = joint ? 'pointer' : '';

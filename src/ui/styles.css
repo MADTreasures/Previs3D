@@ -559,7 +559,7 @@ kbd {
 
 .row {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: 88px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   min-height: 26px;
@@ -656,6 +656,12 @@ kbd {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   flex: 1;
+}
+.vec3 .num-label {
+  padding: 0 4px;
+}
+.vec3 .num input {
+  padding: 0 4px;
 }
 
 .select,
@@ -912,7 +918,7 @@ kbd {
 }
 .library-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
   gap: 6px;
   padding: 9px;
 }
@@ -922,14 +928,14 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 10px 4px 8px;
-  min-height: 70px;
+  padding: 9px 3px 7px;
+  min-height: 62px;
   background: var(--bg2);
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--text);
   text-align: center;
-  font-size: 11px;
+  font-size: 10.5px;
   line-height: 1.25;
 }
 .tile svg {
@@ -1321,6 +1327,10 @@ kbd {
   color: var(--text-dim);
   white-space: nowrap;
 }
+.frame-outline .frame-label {
+  top: auto;
+  bottom: -20px;
+}
 .preview-outline .frame-label {
   top: 4px;
   left: 6px;
@@ -1349,9 +1359,14 @@ kbd {
 }
 .viewport-bar-left {
   left: 10px;
+  flex-wrap: wrap;
+  max-width: calc(50% - 16px);
 }
 .viewport-bar-right {
   right: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(50% - 4px);
 }
 .viewport-bar-right .icon-btn {
   background: rgba(20, 22, 26, 0.86);
@@ -1366,8 +1381,9 @@ kbd {
 .viewport-notice {
   position: absolute;
   left: 50%;
-  bottom: 14px;
+  top: 46px;
   transform: translateX(-50%);
+  width: max-content;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1392,6 +1408,11 @@ kbd {
   z-index: 7;
   pointer-events: none;
   backdrop-filter: blur(6px);
+  max-width: calc(100% - 24px);
+  line-height: 1.45;
+}
+.viewport-hint.beside-preview {
+  max-width: calc(100% - 390px);
 }
 .c-ik {
   color: #62dba2;
@@ -2018,4 +2039,10 @@ kbd {
 .key-btn.tone-pending span {
   border-color: var(--select);
   background: rgba(255, 159, 67, 0.45);
+}
+
+@media (max-width: 1320px) {
+  .timeline-bar .legend {
+    display: none;
+  }
 }

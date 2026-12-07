@@ -105,6 +105,14 @@ export function ViewportPanel({ onReady }: { onReady: (controller: ViewportContr
   const view = useStore((s) => s.view);
   const poseMode = useStore((s) => s.poseMode);
   const pendingCount = useStore((s) => Object.keys(s.pending).length);
+  // Der Bedienhinweis zum Pose-Modus blendet sich nach kurzer Zeit aus, damit er das Bild nicht verdeckt.
+  const [poseHint, setPoseHint] = useState(false);
+  useEffect(() => {
+    setPoseHint(poseMode);
+    if (!poseMode) return;
+    const timer = window.setTimeout(() => setPoseHint(false), 9000);
+    return () => window.clearTimeout(timer);
+  }, [poseMode]);
   const doc = useEvaluatedDoc();
   const camera = doc.activeCameraId ? doc.nodes[doc.activeCameraId] : null;
   const cameraNode = camera?.type === 'camera' ? camera : null;
@@ -171,7 +179,7 @@ export function ViewportPanel({ onReady }: { onReady: (controller: ViewportContr
             data-testid="camera-control"
           >
             {cameraControl ? <LockOpen size={13} /> : <Lock size={13} />}
-            {cameraControl ? 'Kamera wird mit der Maus geführt' : 'Kamera gesperrt'}
+            {cameraControl ? 'Maus führt Kamera' : 'Kamera gesperrt'}
           </button>
         )}
       </div>
@@ -219,8 +227,8 @@ export function ViewportPanel({ onReady }: { onReady: (controller: ViewportContr
           </button>
         </div>
       )}
-      {poseMode && pendingCount === 0 && (
-        <div className="viewport-hint">
+      {poseMode && poseHint && pendingCount === 0 && (
+        <div className={cx('viewport-hint', layout?.preview && 'beside-preview')}>
           Pose-Modus · Gelenk anklicken und am Ring drehen · <b className="c-ik">Hände/Füße</b> und <b className="c-root">Becken</b> direkt ziehen · Esc beendet
         </div>
       )}

@@ -465,6 +465,24 @@ export function Timeline() {
           </div>
         )}
         <span className="spacer" />
+        <span className="legend" title="Form der Keyframes = Art des Übergangs">
+          <span>
+            <i style={{ background: 'var(--key)', transform: 'rotate(45deg)', borderRadius: 1.5 }} />
+            weich
+          </span>
+          <span>
+            <i style={{ background: '#f0a35e', transform: 'rotate(45deg)' }} />
+            linear
+          </span>
+          <span>
+            <i style={{ background: '#7fd38b', borderRadius: '50%' }} />
+            fließend
+          </span>
+          <span>
+            <i style={{ background: '#e2646b' }} />
+            halten
+          </span>
+        </span>
         <NumberField
           label="Dauer"
           value={timeline.duration}
@@ -502,25 +520,6 @@ export function Timeline() {
         <div className="track-names">
           <div className="track-names-head">
             Spuren
-            <span className="spacer" />
-            <span className="legend" title="Form der Keyframes = Art des Übergangs">
-              <span>
-                <i style={{ background: 'var(--key)', transform: 'rotate(45deg)', borderRadius: 1.5 }} />
-                weich
-              </span>
-              <span>
-                <i style={{ background: '#f0a35e', transform: 'rotate(45deg)' }} />
-                linear
-              </span>
-              <span>
-                <i style={{ background: '#7fd38b', borderRadius: '50%' }} />
-                fließend
-              </span>
-              <span>
-                <i style={{ background: '#e2646b' }} />
-                halten
-              </span>
-            </span>
           </div>
           <div className="track-names-list" ref={namesRef}>
             {rows.map((row) =>

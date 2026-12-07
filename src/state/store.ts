@@ -165,7 +165,7 @@ function initialState(): AppState {
     viewMode: 'editor',
     cameraControl: false,
     view: { grid: true, axes: true, skeleton: false, helpers: true, preview: true, guides: 'thirds' },
-    panels: { left: true, right: true, timeline: true, diagnostics: false, leftWidth: 292, rightWidth: 324, timelineHeight: 236 },
+    panels: { left: true, right: true, timeline: true, diagnostics: false, leftWidth: 292, rightWidth: 352, timelineHeight: 236 },
     dialog: null,
     toasts: [],
     focusRequest: 0,
