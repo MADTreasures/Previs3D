@@ -154,7 +154,10 @@ export function buildLoft(rings: Ring[], options: LoftOptions = {}): BufferGeome
   return geometry;
 }
 
-/** Spiegelt eine Geometrie an der YZ-Ebene und korrigiert die Flächenorientierung. */
+/**
+ * Spiegelt eine Geometrie an der YZ-Ebene. Positionen und Normalen werden gespiegelt,
+ * die Umlaufrichtung der Dreiecke wird korrigiert (mit und ohne Index).
+ */
 export function mirrorGeometryX(source: BufferGeometry): BufferGeometry {
   const geometry = source.clone();
   geometry.scale(-1, 1, 1);
@@ -167,7 +170,22 @@ export function mirrorGeometryX(source: BufferGeometry): BufferGeometry {
       array[i + 2] = tmp;
     }
     index.needsUpdate = true;
+  } else {
+    for (const name of Object.keys(geometry.attributes)) {
+      const attribute = geometry.getAttribute(name) as BufferAttribute;
+      const array = attribute.array;
+      const size = attribute.itemSize;
+      for (let i = 0; i + 2 < attribute.count; i += 3) {
+        for (let k = 0; k < size; k++) {
+          const a = (i + 1) * size + k;
+          const b = (i + 2) * size + k;
+          const tmp = array[a];
+          array[a] = array[b];
+          array[b] = tmp;
+        }
+      }
+      attribute.needsUpdate = true;
+    }
   }
-  geometry.computeVertexNormals();
   return geometry;
 }

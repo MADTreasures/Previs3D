@@ -185,7 +185,7 @@ export interface LightNode extends NodeBase {
   color: string;
   intensity: number;
   castShadow: boolean;
-  /** Weichheit der Schattenkante (Filterradius). */
+  /** Weichheit der Schattenkante: Unschärferadius in Zentimetern (Richtungslicht) bzw. vergleichbarer Filterradius (Spot-/Punktlicht). */
   shadowSoftness: number;
   /** Reichweite für Punkt- und Spotlicht in Metern; 0 = unbegrenzt. */
   distance: number;

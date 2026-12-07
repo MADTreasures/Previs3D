@@ -69,8 +69,8 @@ export interface SyncContext {
 }
 
 const SHADOW_MAP_SIZE: Record<QualityLevel, number> = { draft: 1024, standard: 2048, high: 4096 };
-/** Umrechnung der einheitenlosen Lichtstärke auf Candela für Punkt- und Spotlicht. */
-export const POINT_LIGHT_FACTOR = 10;
+/** Punkt- und Spotlicht: Stärke in Candela (wie in three.js), Richtungslicht: Beleuchtungsstärke. */
+export const POINT_LIGHT_FACTOR = 1;
 
 export abstract class NodeObject<T extends SceneNode = SceneNode> {
   readonly root = new Group();
@@ -376,6 +376,7 @@ export class LightObject extends NodeObject<LightNode> {
   private target: Object3D | null = null;
   private quality: QualityLevel | null = null;
   private shadowsOn = true;
+  private softness = 3;
 
   override needsUpdate(node: LightNode, ctx: SyncContext): boolean {
     return super.needsUpdate(node, ctx) || ctx.quality !== this.quality || ctx.shadows !== this.shadowsOn;
@@ -402,9 +403,11 @@ export class LightObject extends NodeObject<LightNode> {
       shadowLight.shadow.map = null;
     }
     shadowLight.castShadow = cast;
-    shadowLight.shadow.radius = 0.6 + node.shadowSoftness * 5;
-    shadowLight.shadow.bias = light instanceof DirectionalLight ? -0.00025 : -0.0008;
-    shadowLight.shadow.normalBias = 0.02;
+    this.softness = node.shadowSoftness;
+    // Spot- und Punktlicht: Filterradius in Texeln. Richtungslicht: siehe fitShadow (Zentimeter).
+    if (!(light instanceof DirectionalLight)) shadowLight.shadow.radius = Math.min(10, 0.75 + node.shadowSoftness * 0.5);
+    shadowLight.shadow.bias = light instanceof DirectionalLight ? -0.0002 : -0.0008;
+    shadowLight.shadow.normalBias = 0.012;
     if (light instanceof SpotLight) {
       light.shadow.camera.near = 0.1;
       light.shadow.camera.far = node.distance > 0 ? node.distance : 60;
@@ -433,6 +436,9 @@ export class LightObject extends NodeObject<LightNode> {
       this.target = null;
       this.light = light;
     }
+    // three.js setzt Richtungs- und Spotlichter standardmäßig auf (0, 1, 0); hier sitzt das
+    // Licht genau im Knotenursprung.
+    this.light.position.set(0, 0, 0);
     this.root.add(this.light);
     if (this.target) {
       // Das Licht strahlt entlang der lokalen −Z-Achse des Knotens.
@@ -457,6 +463,9 @@ export class LightObject extends NodeObject<LightNode> {
     cam.near = -c.z - radius - 1;
     cam.far = -c.z + radius + 1;
     cam.updateProjectionMatrix();
+    // Weichheit in Zentimetern → Filterradius in Texeln der Schattenkarte.
+    const texel = (2 * radius) / light.shadow.mapSize.x;
+    light.shadow.radius = Math.min(14, Math.max(0.75, (this.softness * 0.01) / texel));
   }
 
   private disposeLight(): void {

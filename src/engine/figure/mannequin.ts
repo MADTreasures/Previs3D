@@ -58,9 +58,8 @@ function buildHead(): BufferGeometry {
   const nose = ellipsoid(0.0125, 0.021, 0.02, 0, 0.05, 0.106);
   const earL = ellipsoid(0.011, 0.027, 0.018, 0.076, 0.066, 0.014);
   const earR = ellipsoid(0.011, 0.027, 0.018, -0.076, 0.066, 0.014);
-  const merged = mergeGeometries([skull, nose, earL, earR].map((g) => (g.index ? g.toNonIndexed() : g)));
-  merged.computeVertexNormals();
-  return merged;
+  // Die weichen Normalen der Einzelteile bleiben beim Zusammenfügen erhalten.
+  return mergeGeometries([skull, nose, earL, earR].map((g) => (g.index ? g.toNonIndexed() : g)));
 }
 
 function buildHandL(scale: number): BufferGeometry {
@@ -83,7 +82,6 @@ function buildHandL(scale: number): BufferGeometry {
   thumb.applyMatrix4(new Matrix4().lookAt(new Vector3(), dir, new Vector3(0, 1, 0)).multiply(new Matrix4().makeRotationX(-Math.PI / 2)));
   thumb.translate(0.03, -0.004, 0.032);
   const merged = mergeGeometries([palm.toNonIndexed(), thumb.index ? thumb.toNonIndexed() : thumb]);
-  merged.computeVertexNormals();
   merged.scale(scale, scale, scale);
   return merged;
 }
@@ -242,7 +240,8 @@ export function buildFigureParts(metrics: RigMetrics): FigurePart[] {
   const footGeo = buildFoot();
   for (const side of ['l', 'r'] as const) {
     const label = side === 'l' ? 'links' : 'rechts';
-    ball(`thigh_${side}`, `Hüftgelenk ${label}`, 0.088 * k);
+    // Etwas kleiner als der Oberschenkelansatz, damit die Kugel nicht durch die Oberfläche stößt.
+    ball(`thigh_${side}`, `Hüftgelenk ${label}`, 0.081 * k);
     body(`thigh_${side}`, `Oberschenkel ${label}`, thighGeo);
     ball(`shin_${side}`, `Kniegelenk ${label}`, 0.055 * k);
     body(`shin_${side}`, `Unterschenkel ${label}`, shinGeo);

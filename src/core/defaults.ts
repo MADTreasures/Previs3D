@@ -50,11 +50,11 @@ export const FIGURE_JOINT_COLOR = '#8f96a3';
 export function defaultEnvironment(): EnvironmentSettings {
   return {
     background: { mode: 'gradient', color: '#2a2d34', colorTop: '#3a3f4a', colorBottom: '#1b1d22' },
-    envIntensity: 0.55,
-    ambientIntensity: 0.35,
+    envIntensity: 0.26,
+    ambientIntensity: 0.1,
     ambientSky: '#dfe8ff',
     ambientGround: '#3a3632',
-    ground: { mode: 'solid', color: '#5b606b', roughness: 0.9, size: 60 },
+    ground: { mode: 'solid', color: '#70757f', roughness: 0.9, size: 60 },
   };
 }
 

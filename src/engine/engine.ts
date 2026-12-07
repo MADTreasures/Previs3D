@@ -36,6 +36,7 @@ import {
 } from './materials';
 import { COLORS, Overlay } from './overlay';
 import { RenderPipeline, createByteTarget, readPixels, type BackgroundSpec } from './pipeline';
+import { installSoftShadows } from './shadows';
 import { SceneSync } from './sceneSync';
 
 /** Rechteck in Gerätepixeln, Ursprung unten links (OpenGL-Konvention). */
@@ -100,6 +101,7 @@ export class Engine {
     readonly canvas: HTMLCanvasElement,
     store: AssetFileStore,
   ) {
+    installSoftShadows();
     this.renderer = new WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;

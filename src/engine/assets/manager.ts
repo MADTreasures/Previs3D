@@ -237,7 +237,8 @@ export class AssetManager implements AssetProvider {
   async importFiles(files: readonly File[], onProgress?: (p: ImportProgress) => void): Promise<ImportOutcome[]> {
     const sources: SourceFile[] = files.map((file) => ({
       name: file.name,
-      path: normalizeUri((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name),
+      // `relativePath` setzt die Oberfläche bei abgelegten Ordnern (siehe ui/files.ts).
+      path: normalizeUri((file as File & { relativePath?: string }).relativePath || file.webkitRelativePath || file.name),
       file,
     }));
     const roots = sources.filter((s) => ['glb', 'gltf'].includes(extensionOf(s.name)));

@@ -1,0 +1,952 @@
+import { create } from 'zustand';
+import { freeze, produce, type Draft } from 'immer';
+import type {
+  ChannelId,
+  ChannelValue,
+  Interpolation,
+  JointId,
+  ProjectDoc,
+  SceneNode,
+  Vec3,
+} from '../core/types';
+import { createEmptyProject } from '../core/defaults';
+import {
+  duplicateNodes,
+  getDescendants,
+  groupNodes,
+  insertNode,
+  isAncestor,
+  moveSibling,
+  removeNodes,
+  reparentNode,
+  topLevelIds,
+  ungroupNode,
+  uniqueName,
+} from '../core/document';
+import {
+  channelKey,
+  channelsForNode,
+  copyKeys,
+  evaluateDocument,
+  findKeyIndexAt,
+  findTrack,
+  getEffectiveValue,
+  moveKeys,
+  pasteKeys,
+  removeKeys,
+  sampleTrack,
+  setBaseValue,
+  setKeyInterpolation,
+  upsertKey,
+  type CopiedKey,
+} from '../core/animation/tracks';
+import { clampTime, frameToTime, lastFrame, snapTimeToFrame, timeToFrame } from '../core/timeline';
+import { PRIMITIVES } from '../core/shapes';
+
+// ---------------------------------------------------------------------------
+// Typen
+// ---------------------------------------------------------------------------
+
+export type Tool = 'select' | 'move' | 'rotate' | 'scale';
+export type TransformSpace = 'local' | 'world';
+export type ViewMode = 'editor' | 'camera';
+export type GuideMode = 'none' | 'thirds' | 'center' | 'golden';
+
+export type SubSelection =
+  | { kind: 'joint'; nodeId: string; joint: JointId }
+  | { kind: 'cameraTarget'; nodeId: string }
+  | null;
+
+export interface Toast {
+  id: number;
+  kind: 'info' | 'success' | 'warning' | 'error';
+  message: string;
+}
+
+export type DialogId = null | 'export' | 'help' | 'import' | 'project' | 'functions';
+
+interface HistoryEntry {
+  doc: ProjectDoc;
+  label: string;
+  key?: string;
+  at: number;
+}
+
+export interface ViewOptions {
+  grid: boolean;
+  axes: boolean;
+  skeleton: boolean;
+  helpers: boolean;
+  /** Kleine Vorschau der Ausgabekamera in der Editoransicht. */
+  preview: boolean;
+  guides: GuideMode;
+}
+
+export interface SnapSettings {
+  enabled: boolean;
+  translate: number;
+  rotate: number;
+  scale: number;
+}
+
+export interface PanelState {
+  left: boolean;
+  right: boolean;
+  timeline: boolean;
+  diagnostics: boolean;
+  leftWidth: number;
+  rightWidth: number;
+  timelineHeight: number;
+}
+
+export interface AppState {
+  doc: ProjectDoc;
+  /** Dokumentstand der letzten Speicherung als Datei (für die Anzeige „ungespeichert“). */
+  savedDoc: ProjectDoc | null;
+  past: HistoryEntry[];
+  future: HistoryEntry[];
+  transaction: { label: string; before: ProjectDoc } | null;
+
+  selection: string[];
+  sub: SubSelection;
+  tool: Tool;
+  space: TransformSpace;
+  snap: SnapSettings;
+  poseMode: boolean;
+  jointLimits: boolean;
+  pinFeet: boolean;
+
+  time: number;
+  playing: boolean;
+  autoKey: boolean;
+  /** Änderungen an animierten Kanälen, die noch nicht als Keyframe gespeichert sind. */
+  pending: Record<string, ChannelValue>;
+  selectedKeys: string[];
+  keyClipboard: CopiedKey[];
+
+  viewMode: ViewMode;
+  /** In der Kameraansicht: Navigation mit der Maus bewegt die Ausgabekamera. */
+  cameraControl: boolean;
+  view: ViewOptions;
+  panels: PanelState;
+  dialog: DialogId;
+  toasts: Toast[];
+  /** Zähler für einmalige Aufträge an den Viewport (z. B. „Auswahl fokussieren“). */
+  focusRequest: number;
+  busy: string | null;
+  autosavedAt: number | null;
+  storagePersistent: boolean;
+}
+
+const HISTORY_LIMIT = 200;
+const COALESCE_MS = 900;
+
+function initialState(): AppState {
+  return {
+    doc: freeze(createEmptyProject(), true),
+    savedDoc: null,
+    past: [],
+    future: [],
+    transaction: null,
+    selection: [],
+    sub: null,
+    tool: 'move',
+    space: 'world',
+    snap: { enabled: false, translate: 0.25, rotate: 15, scale: 0.1 },
+    poseMode: false,
+    jointLimits: true,
+    pinFeet: false,
+    time: 0,
+    playing: false,
+    autoKey: false,
+    pending: {},
+    selectedKeys: [],
+    keyClipboard: [],
+    viewMode: 'editor',
+    cameraControl: false,
+    view: { grid: true, axes: true, skeleton: false, helpers: true, preview: true, guides: 'thirds' },
+    panels: { left: true, right: true, timeline: true, diagnostics: false, leftWidth: 292, rightWidth: 324, timelineHeight: 236 },
+    dialog: null,
+    toasts: [],
+    focusRequest: 0,
+    busy: null,
+    autosavedAt: null,
+    storagePersistent: true,
+  };
+}
+
+export const useStore = create<AppState>(() => initialState());
+
+const get = useStore.getState;
+const set = useStore.setState;
+
+// ---------------------------------------------------------------------------
+// Abgeleitete Werte
+// ---------------------------------------------------------------------------
+
+let evalCache: { doc: ProjectDoc; time: number; pending: unknown; result: ProjectDoc } | null = null;
+
+/** Dokument im Zustand des aktuellen Zeitpunkts (Animation und ungespeicherte Änderungen eingerechnet). */
+export function evaluatedDoc(state: AppState = get()): ProjectDoc {
+  if (evalCache && evalCache.doc === state.doc && evalCache.time === state.time && evalCache.pending === state.pending) {
+    return evalCache.result;
+  }
+  const result = evaluateDocument(state.doc, state.time, state.pending);
+  evalCache = { doc: state.doc, time: state.time, pending: state.pending, result };
+  return result;
+}
+
+export function useEvaluatedDoc(): ProjectDoc {
+  return useStore((s) => evaluatedDoc(s));
+}
+
+export function currentFrame(state: AppState = get()): number {
+  return timeToFrame(state.time, state.doc.timeline.fps);
+}
+
+export function isDirty(state: AppState = get()): boolean {
+  return state.savedDoc !== state.doc;
+}
+
+/** Auswahl samt aller Unterknoten (z. B. für Kontur und Masken). */
+export function selectionWithDescendants(doc: ProjectDoc, selection: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const id of selection) {
+    if (!doc.nodes[id]) continue;
+    out.add(id);
+    for (const d of getDescendants(doc, id)) out.add(d);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Verlauf
+// ---------------------------------------------------------------------------
+
+type Recipe = (doc: Draft<ProjectDoc>) => void;
+
+function pushHistory(state: AppState, before: ProjectDoc, label: string, key?: string): Pick<AppState, 'past' | 'future'> {
+  const last = state.past[state.past.length - 1];
+  const now = Date.now();
+  if (key && last && last.key === key && now - last.at < COALESCE_MS) {
+    // Schnelle Folgeänderungen desselben Werts (Regler, Farbwähler) bilden einen Schritt.
+    const past = state.past.slice(0, -1);
+    past.push({ ...last, at: now });
+    return { past, future: [] };
+  }
+  const past = state.past.length >= HISTORY_LIMIT ? state.past.slice(1) : state.past.slice();
+  past.push({ doc: before, label, key, at: now });
+  return { past, future: [] };
+}
+
+function sanitizeSelection(doc: ProjectDoc, state: AppState): Partial<AppState> {
+  const selection = state.selection.filter((id) => doc.nodes[id]);
+  const sub = state.sub && doc.nodes[state.sub.nodeId] ? state.sub : null;
+  const pending: Record<string, ChannelValue> = {};
+  let pendingChanged = false;
+  for (const key in state.pending) {
+    if (doc.nodes[key.slice(0, key.lastIndexOf(':'))] ?? doc.nodes[key.split(':')[0]]) pending[key] = state.pending[key];
+    else pendingChanged = true;
+  }
+  const out: Partial<AppState> = {};
+  if (selection.length !== state.selection.length) out.selection = selection;
+  if (sub !== state.sub) out.sub = sub;
+  if (pendingChanged) out.pending = pending;
+  return out;
+}
+
+/** Wendet eine Änderung als eigenen Verlaufsschritt an (oder innerhalb einer laufenden Transaktion). */
+export function commit(label: string, recipe: Recipe, coalesceKey?: string): boolean {
+  const state = get();
+  const next = produce(state.doc, recipe);
+  if (next === state.doc) return false;
+  if (state.transaction) {
+    set({ doc: next, ...sanitizeSelection(next, state) });
+    return true;
+  }
+  set({ doc: next, ...pushHistory(state, state.doc, label, coalesceKey), ...sanitizeSelection(next, state) });
+  return true;
+}
+
+/** Beginnt eine zusammenhängende Bearbeitung (z. B. Ziehen am Gizmo); ergibt einen Verlaufsschritt. */
+export function beginTransaction(label: string): void {
+  const state = get();
+  if (state.transaction) return;
+  set({ transaction: { label, before: state.doc } });
+}
+
+export function endTransaction(): void {
+  const state = get();
+  const t = state.transaction;
+  if (!t) return;
+  if (t.before === state.doc) set({ transaction: null });
+  else set({ transaction: null, ...pushHistory(state, t.before, t.label) });
+}
+
+export function cancelTransaction(): void {
+  const state = get();
+  if (!state.transaction) return;
+  set({ doc: state.transaction.before, transaction: null, ...sanitizeSelection(state.transaction.before, state) });
+}
+
+export function undo(): void {
+  const state = get();
+  if (state.transaction) cancelTransaction();
+  const s = get();
+  const entry = s.past[s.past.length - 1];
+  if (!entry) return;
+  set({
+    doc: entry.doc,
+    past: s.past.slice(0, -1),
+    future: [...s.future, { doc: s.doc, label: entry.label, at: Date.now() }],
+    pending: {},
+    selectedKeys: [],
+    ...sanitizeSelection(entry.doc, { ...s, pending: {} }),
+  });
+  toast('info', `Rückgängig: ${entry.label}`);
+}
+
+export function redo(): void {
+  const s = get();
+  const entry = s.future[s.future.length - 1];
+  if (!entry) return;
+  set({
+    doc: entry.doc,
+    future: s.future.slice(0, -1),
+    past: [...s.past, { doc: s.doc, label: entry.label, at: Date.now() }],
+    pending: {},
+    selectedKeys: [],
+    ...sanitizeSelection(entry.doc, { ...s, pending: {} }),
+  });
+  toast('info', `Wiederholt: ${entry.label}`);
+}
+
+/** Ersetzt das gesamte Projekt (Neu, Öffnen, Beispielszene). Der Verlauf beginnt neu. */
+export function replaceDocument(doc: ProjectDoc, options: { saved?: boolean } = {}): void {
+  const frozen = freeze(doc, true);
+  evalCache = null;
+  set({
+    doc: frozen,
+    savedDoc: options.saved ? frozen : null,
+    past: [],
+    future: [],
+    transaction: null,
+    selection: [],
+    sub: null,
+    pending: {},
+    selectedKeys: [],
+    time: 0,
+    playing: false,
+    poseMode: false,
+    viewMode: 'editor',
+  });
+}
+
+export function markSaved(): void {
+  set({ savedDoc: get().doc });
+}
+
+// ---------------------------------------------------------------------------
+// Meldungen und Oberfläche
+// ---------------------------------------------------------------------------
+
+let toastId = 1;
+
+export function toast(kind: Toast['kind'], message: string, duration = kind === 'error' ? 9000 : 4200): void {
+  const id = toastId++;
+  set((s) => ({ toasts: [...s.toasts.slice(-4), { id, kind, message }] }));
+  if (typeof window !== 'undefined') window.setTimeout(() => dismissToast(id), duration);
+}
+
+export function dismissToast(id: number): void {
+  set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+}
+
+export function setDialog(dialog: DialogId): void {
+  set({ dialog });
+}
+
+export function setBusy(busy: string | null): void {
+  set({ busy });
+}
+
+export function setView(patch: Partial<ViewOptions>): void {
+  set((s) => ({ view: { ...s.view, ...patch } }));
+}
+
+export function setPanels(patch: Partial<PanelState>): void {
+  set((s) => ({ panels: { ...s.panels, ...patch } }));
+}
+
+export function setSnap(patch: Partial<SnapSettings>): void {
+  set((s) => ({ snap: { ...s.snap, ...patch } }));
+}
+
+export function setTool(tool: Tool): void {
+  set({ tool });
+}
+
+export function setSpace(space: TransformSpace): void {
+  set({ space });
+}
+
+export function requestFocus(): void {
+  set((s) => ({ focusRequest: s.focusRequest + 1 }));
+}
+
+export function setViewMode(viewMode: ViewMode): void {
+  const s = get();
+  if (viewMode === 'camera' && !s.doc.activeCameraId) {
+    toast('warning', 'Es gibt noch keine Ausgabekamera. Über „Licht & Kamera“ lässt sich eine hinzufügen.');
+    return;
+  }
+  set({ viewMode });
+}
+
+export function setCameraControl(cameraControl: boolean): void {
+  set({ cameraControl });
+}
+
+// ---------------------------------------------------------------------------
+// Auswahl
+// ---------------------------------------------------------------------------
+
+export type SelectMode = 'replace' | 'add' | 'toggle' | 'range';
+
+export function select(ids: readonly string[], mode: SelectMode = 'replace'): void {
+  const s = get();
+  const valid = ids.filter((id) => s.doc.nodes[id]);
+  let selection: string[];
+  if (mode === 'replace') selection = [...valid];
+  else if (mode === 'add') selection = [...s.selection.filter((id) => !valid.includes(id)), ...valid];
+  else {
+    selection = s.selection.slice();
+    for (const id of valid) {
+      const i = selection.indexOf(id);
+      if (i >= 0) selection.splice(i, 1);
+      else selection.push(id);
+    }
+  }
+  const single = selection.length === 1 ? s.doc.nodes[selection[0]] : null;
+  const keepSub = s.sub && selection.length === 1 && selection[0] === s.sub.nodeId;
+  set({
+    selection,
+    sub: keepSub ? s.sub : null,
+    // Der Pose-Modus bleibt nur aktiv, solange genau eine Figur gewählt ist.
+    poseMode: s.poseMode && single?.type === 'figure',
+    selectedKeys: [],
+  });
+}
+
+export function clearSelection(): void {
+  if (get().selection.length > 0 || get().sub) set({ selection: [], sub: null, poseMode: false, selectedKeys: [] });
+}
+
+export function setSub(sub: SubSelection): void {
+  const s = get();
+  if (!sub) {
+    if (s.sub) set({ sub: null });
+    return;
+  }
+  set({ sub, selection: [sub.nodeId] });
+}
+
+export function setPoseMode(on: boolean): void {
+  const s = get();
+  if (on) {
+    const figure = s.selection.map((id) => s.doc.nodes[id]).find((n) => n?.type === 'figure');
+    if (!figure) {
+      toast('info', 'Bitte zuerst eine Figur auswählen, um sie zu posieren.');
+      return;
+    }
+    set({ poseMode: true, selection: [figure.id], sub: null, tool: 'rotate' });
+  } else {
+    set({ poseMode: false, sub: s.sub?.kind === 'joint' ? null : s.sub });
+  }
+}
+
+export function primaryNode(state: AppState = get()): SceneNode | null {
+  const id = state.selection[state.selection.length - 1];
+  return id ? (state.doc.nodes[id] ?? null) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Knoten
+// ---------------------------------------------------------------------------
+
+/** Sucht einen freien Platz am Boden in der Nähe von `start`, damit neue Objekte nicht ineinander stehen. */
+export function findFreeSpot(doc: ProjectDoc, start: Vec3 = [0, 0, 0], spacing = 0.9): Vec3 {
+  const occupied = doc.rootIds.map((id) => doc.nodes[id]).filter((n) => n && n.type !== 'light' && n.type !== 'camera');
+  const taken = (x: number, z: number) =>
+    occupied.some((n) => Math.hypot(n.transform.position[0] - x, n.transform.position[2] - z) < spacing * 0.55);
+  if (!taken(start[0], start[2])) return start;
+  // Spiralförmig nach außen suchen.
+  for (let ring = 1; ring < 12; ring++) {
+    for (let i = 0; i < ring * 6; i++) {
+      const a = (i / (ring * 6)) * Math.PI * 2;
+      const x = start[0] + Math.cos(a) * ring * spacing;
+      const z = start[2] + Math.sin(a) * ring * spacing;
+      if (!taken(x, z)) return [Math.round(x * 100) / 100, start[1], Math.round(z * 100) / 100];
+    }
+  }
+  return start;
+}
+
+export function restHeight(node: SceneNode): number {
+  if (node.type === 'primitive') return PRIMITIVES[node.shape].restY(node.params);
+  return 0;
+}
+
+export interface AddOptions {
+  label?: string;
+  parentId?: string | null;
+  /** Position ausdrücklich setzen; sonst wird ein freier Platz gesucht. */
+  position?: Vec3;
+  keepTransform?: boolean;
+  select?: boolean;
+}
+
+export function addNode(node: SceneNode, options: AddOptions = {}): string {
+  const s = get();
+  const doc = s.doc;
+  const placed = structuredClone(node);
+  placed.name = uniqueName(doc, node.name);
+  if (!options.keepTransform) {
+    if (options.position) placed.transform.position = [...options.position];
+    else if (node.type !== 'light' && node.type !== 'camera') {
+      const spot = findFreeSpot(doc, [0, 0, 0], node.type === 'figure' ? 0.8 : 1.1);
+      placed.transform.position = [spot[0], restHeight(node), spot[2]];
+    }
+  }
+  commit(options.label ?? `${placed.name} hinzufügen`, (d) => {
+    insertNode(d as ProjectDoc, placed, options.parentId ?? null);
+    if (placed.type === 'camera' && !d.activeCameraId) d.activeCameraId = placed.id;
+  });
+  if (options.select !== false) select([placed.id]);
+  return placed.id;
+}
+
+export function deleteNodes(ids: readonly string[]): void {
+  const doc = get().doc;
+  const top = topLevelIds(doc, ids.filter((id) => doc.nodes[id]));
+  if (top.length === 0) return;
+  const label = top.length === 1 ? `${doc.nodes[top[0]].name} löschen` : `${top.length} Elemente löschen`;
+  commit(label, (d) => {
+    removeNodes(d as ProjectDoc, top);
+  });
+}
+
+export function deleteSelection(): void {
+  const s = get();
+  if (s.selectedKeys.length > 0) {
+    deleteSelectedKeys();
+    return;
+  }
+  deleteNodes(s.selection);
+}
+
+export function duplicateSelection(): void {
+  const s = get();
+  const top = topLevelIds(s.doc, s.selection);
+  if (top.length === 0) return;
+  let created: string[] = [];
+  commit(top.length === 1 ? `${s.doc.nodes[top[0]].name} duplizieren` : `${top.length} Elemente duplizieren`, (d) => {
+    created = duplicateNodes(d as ProjectDoc, top);
+    for (const id of created) {
+      const node = d.nodes[id];
+      // Kopie leicht versetzen, damit sie sichtbar neben dem Original steht.
+      node.transform.position = [node.transform.position[0] + 0.6, node.transform.position[1], node.transform.position[2] + 0.3];
+    }
+  });
+  if (created.length > 0) select(created);
+}
+
+export function groupSelection(): void {
+  const s = get();
+  const top = topLevelIds(s.doc, s.selection);
+  if (top.length === 0) return;
+  let groupId: string | null = null;
+  commit('Gruppieren', (d) => {
+    groupId = groupNodes(d as ProjectDoc, top, uniqueName(d as ProjectDoc, 'Gruppe'));
+  });
+  if (groupId) select([groupId]);
+}
+
+export function ungroupSelection(): void {
+  const s = get();
+  const groups = s.selection.filter((id) => s.doc.nodes[id]?.type === 'group');
+  if (groups.length === 0) return;
+  let released: string[] = [];
+  commit('Gruppierung aufheben', (d) => {
+    for (const id of groups) released = released.concat(ungroupNode(d as ProjectDoc, id));
+  });
+  select(released);
+}
+
+export function updateNode<T extends SceneNode = SceneNode>(id: string, label: string, recipe: (node: Draft<T>) => void, coalesceKey?: string): void {
+  commit(
+    label,
+    (d) => {
+      const node = d.nodes[id];
+      if (node) recipe(node as Draft<T>);
+    },
+    coalesceKey,
+  );
+}
+
+export function renameNode(id: string, name: string): void {
+  const trimmed = name.trim();
+  const node = get().doc.nodes[id];
+  if (!node || !trimmed || trimmed === node.name) return;
+  updateNode(id, 'Umbenennen', (n) => {
+    n.name = trimmed;
+  });
+}
+
+export function setNodeFlag(ids: readonly string[], flag: 'visible' | 'locked', value: boolean): void {
+  commit(flag === 'visible' ? (value ? 'Einblenden' : 'Ausblenden') : value ? 'Sperren' : 'Entsperren', (d) => {
+    for (const id of ids) if (d.nodes[id]) d.nodes[id][flag] = value;
+  });
+}
+
+export function moveNode(id: string, newParentId: string | null, index?: number, parentJoint?: JointId | null): void {
+  const doc = get().doc;
+  const node = doc.nodes[id];
+  if (!node) return;
+  if (newParentId && (newParentId === id || isAncestor(doc, id, newParentId))) {
+    toast('warning', 'Ein Element kann nicht in sich selbst verschoben werden.');
+    return;
+  }
+  commit('Hierarchie ändern', (d) => {
+    if (node.parentId === newParentId && (parentJoint ?? null) === (node.parentJoint ?? null)) {
+      if (index !== undefined) moveSibling(d as ProjectDoc, id, index);
+    } else {
+      reparentNode(d as ProjectDoc, id, newParentId, index, true, parentJoint ?? null);
+    }
+  });
+}
+
+export function setActiveCamera(id: string | null): void {
+  commit('Ausgabekamera wählen', (d) => {
+    d.activeCameraId = id;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Kanalwerte (zentrale Schreibstelle für alles Animierbare)
+// ---------------------------------------------------------------------------
+
+export interface ChannelWrite {
+  nodeId: string;
+  channel: ChannelId;
+  value: ChannelValue;
+}
+
+/**
+ * Schreibt Werte animierbarer Kanäle. Regeln:
+ *  - Kanal animiert + Auto-Key an: Keyframe am aktuellen Zeitpunkt setzen/ersetzen.
+ *  - Kanal animiert + Auto-Key aus: vorhandenen Keyframe an dieser Stelle ändern, sonst als
+ *    „ungespeicherte Änderung“ vormerken (sichtbarer Hinweis; verfällt beim Zeitwechsel).
+ *  - Kanal nicht animiert + Auto-Key an: Spur anlegen, Keyframe setzen und Grundwert schreiben.
+ *  - sonst: Grundwert schreiben.
+ */
+export function writeChannels(label: string, writes: readonly ChannelWrite[], coalesceKey?: string): void {
+  const s = get();
+  const { time, autoKey } = s;
+  const fps = s.doc.timeline.fps;
+  let pending: Record<string, ChannelValue> | null = null;
+  commit(
+    label,
+    (d) => {
+      const doc = d as ProjectDoc;
+      for (const w of writes) {
+        const node = doc.nodes[w.nodeId];
+        if (!node) continue;
+        const track = findTrack(doc, w.nodeId, w.channel);
+        const animated = !!track && track.keys.length > 0;
+        if (animated) {
+          if (autoKey || findKeyIndexAt(track.keys, time, fps) >= 0) {
+            upsertKey(doc, w.nodeId, w.channel, time, w.value);
+          } else {
+            pending ??= { ...s.pending };
+            pending[channelKey(w.nodeId, w.channel)] = w.value;
+          }
+        } else {
+          setBaseValue(node, w.channel, w.value);
+          if (autoKey) upsertKey(doc, w.nodeId, w.channel, time, w.value);
+        }
+      }
+    },
+    coalesceKey,
+  );
+  if (pending) set({ pending });
+}
+
+export function writeChannel(label: string, nodeId: string, channel: ChannelId, value: ChannelValue, coalesceKey?: string): void {
+  writeChannels(label, [{ nodeId, channel, value }], coalesceKey);
+}
+
+/** Aktuell wirksamer Wert eines Kanals (inklusive Animation und ungespeicherter Änderungen). */
+export function effectiveValue(nodeId: string, channel: ChannelId, state: AppState = get()): ChannelValue | undefined {
+  return getEffectiveValue(state.doc, nodeId, channel, state.time, state.pending);
+}
+
+export function discardPending(): void {
+  if (Object.keys(get().pending).length > 0) set({ pending: {} });
+}
+
+/** Speichert alle ungespeicherten Änderungen als Keyframes am aktuellen Zeitpunkt. */
+export function keyPending(): void {
+  const s = get();
+  const entries = Object.entries(s.pending);
+  if (entries.length === 0) return;
+  set({ pending: {} });
+  commit('Keyframe setzen', (d) => {
+    for (const [key, value] of entries) {
+      const i = key.lastIndexOf(':');
+      upsertKey(d as ProjectDoc, key.slice(0, i), key.slice(i + 1) as ChannelId, s.time, value);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Timeline
+// ---------------------------------------------------------------------------
+
+export function setTime(time: number): void {
+  const s = get();
+  const t = snapTimeToFrame(clampTime(time, s.doc.timeline), s.doc.timeline.fps);
+  if (t === s.time) return;
+  set({ time: t, pending: {} });
+}
+
+export function setFrame(frame: number): void {
+  const s = get();
+  const f = Math.max(0, Math.min(lastFrame(s.doc.timeline), Math.round(frame)));
+  setTime(frameToTime(f, s.doc.timeline.fps));
+}
+
+export function stepFrame(delta: number): void {
+  setFrame(currentFrame() + delta);
+}
+
+export function setPlaying(playing: boolean): void {
+  const s = get();
+  if (playing === s.playing) return;
+  if (playing && currentFrame(s) >= lastFrame(s.doc.timeline)) set({ time: 0, pending: {} });
+  set({ playing });
+}
+
+export function setAutoKey(autoKey: boolean): void {
+  set({ autoKey });
+}
+
+/** Setzt Keyframes für die angegebenen Kanäle (Standard: alle Kanäle) der gewählten Knoten. */
+export function addKeyframes(nodeIds?: readonly string[], channels?: readonly ChannelId[]): void {
+  const s = get();
+  const ids = (nodeIds ?? s.selection).filter((id) => s.doc.nodes[id]);
+  if (ids.length === 0) {
+    toast('info', 'Bitte zuerst ein Objekt auswählen, für das ein Keyframe gesetzt werden soll.');
+    return;
+  }
+  const pendingLeft = { ...s.pending };
+  let count = 0;
+  commit('Keyframe setzen', (d) => {
+    const doc = d as ProjectDoc;
+    for (const id of ids) {
+      const node = doc.nodes[id];
+      const list = channels ?? defaultKeyChannels(node);
+      for (const channel of list) {
+        if (!channelsForNode(node).includes(channel)) continue;
+        const value = getEffectiveValue(s.doc, id, channel, s.time, s.pending);
+        if (value === undefined) continue;
+        upsertKey(doc, id, channel, s.time, value);
+        delete pendingLeft[channelKey(id, channel)];
+        count++;
+      }
+    }
+  });
+  set({ pending: pendingLeft });
+  if (count > 0) toast('success', `Keyframe bei Frame ${currentFrame()} gesetzt.`, 1800);
+}
+
+/** Kanäle, die „Keyframe setzen“ ohne weitere Angabe erfasst. */
+export function defaultKeyChannels(node: SceneNode): ChannelId[] {
+  switch (node.type) {
+    case 'figure':
+      return ['position', 'rotation', 'pose'];
+    case 'camera':
+      return node.useTarget ? ['position', 'target', 'fov'] : ['position', 'rotation', 'fov'];
+    case 'light':
+      return ['position', 'rotation', 'intensity'];
+    default:
+      return ['position', 'rotation', 'scale'];
+  }
+}
+
+export function selectKeys(ids: readonly string[], mode: 'replace' | 'add' | 'toggle' = 'replace'): void {
+  const s = get();
+  let selectedKeys: string[];
+  if (mode === 'replace') selectedKeys = [...ids];
+  else if (mode === 'add') selectedKeys = [...new Set([...s.selectedKeys, ...ids])];
+  else {
+    selectedKeys = s.selectedKeys.slice();
+    for (const id of ids) {
+      const i = selectedKeys.indexOf(id);
+      if (i >= 0) selectedKeys.splice(i, 1);
+      else selectedKeys.push(id);
+    }
+  }
+  set({ selectedKeys });
+}
+
+/**
+ * Entfernt Keyframes. Verliert eine Spur dabei ihren letzten Keyframe, wird der gerade
+ * sichtbare Wert zum festen Grundwert – das Objekt springt also nicht an eine alte Stelle zurück.
+ */
+function removeKeysKeepingValue(doc: ProjectDoc, keyIds: readonly string[], time: number): void {
+  const ids = new Set(keyIds);
+  for (const id of Object.keys(doc.tracks)) {
+    const track = doc.tracks[id];
+    if (track.keys.length === 0 || !track.keys.every((k) => ids.has(k.id))) continue;
+    const node = doc.nodes[track.nodeId];
+    const value = sampleTrack(track, time);
+    if (node && value !== undefined) setBaseValue(node, track.channel, value);
+  }
+  removeKeys(doc, keyIds);
+}
+
+export function deleteSelectedKeys(): void {
+  const s = get();
+  if (s.selectedKeys.length === 0) return;
+  const keys = s.selectedKeys;
+  set({ selectedKeys: [] });
+  commit(keys.length === 1 ? 'Keyframe löschen' : `${keys.length} Keyframes löschen`, (d) => {
+    removeKeysKeepingValue(d as ProjectDoc, keys, s.time);
+  });
+}
+
+/** Setzt oder entfernt den Keyframe eines Kanals am aktuellen Zeitpunkt. */
+export function toggleKeyAtTime(nodeId: string, channel: ChannelId): void {
+  const s = get();
+  const track = findTrack(s.doc, nodeId, channel);
+  const index = track ? findKeyIndexAt(track.keys, s.time, s.doc.timeline.fps) : -1;
+  if (track && index >= 0 && !(channelKey(nodeId, channel) in s.pending)) {
+    const keyId = track.keys[index].id;
+    commit('Keyframe löschen', (d) => {
+      removeKeysKeepingValue(d as ProjectDoc, [keyId], s.time);
+    });
+    set((st) => ({ selectedKeys: st.selectedKeys.filter((k) => k !== keyId) }));
+  } else {
+    addKeyframes([nodeId], [channel]);
+  }
+}
+
+/** Entfernt die gesamte Animation eines Knotens; der aktuelle Zustand bleibt als fester Wert stehen. */
+export function clearAnimation(nodeIds: readonly string[], channels?: readonly ChannelId[]): void {
+  const s = get();
+  const targets = new Set(nodeIds);
+  const keyIds: string[] = [];
+  for (const id in s.doc.tracks) {
+    const track = s.doc.tracks[id];
+    if (!targets.has(track.nodeId) || (channels && !channels.includes(track.channel))) continue;
+    for (const k of track.keys) keyIds.push(k.id);
+  }
+  if (keyIds.length === 0) return;
+  const removed = new Set(keyIds);
+  set({ selectedKeys: s.selectedKeys.filter((k) => !removed.has(k)) });
+  commit('Animation entfernen', (d) => {
+    removeKeysKeepingValue(d as ProjectDoc, keyIds, s.time);
+  });
+}
+
+export type ChannelTone = 'keyed' | 'animated' | 'pending' | null;
+
+/** Zustand eines Kanals für die Anzeige: Keyframe hier, animiert, ungespeichert geändert oder fest. */
+export function channelTone(state: AppState, nodeId: string, channel: ChannelId): ChannelTone {
+  if (channelKey(nodeId, channel) in state.pending) return 'pending';
+  const track = findTrack(state.doc, nodeId, channel);
+  if (!track || track.keys.length === 0) return null;
+  return findKeyIndexAt(track.keys, state.time, state.doc.timeline.fps) >= 0 ? 'keyed' : 'animated';
+}
+
+/** Verschiebt die gewählten Keyframes um eine Zeitspanne (innerhalb einer Transaktion oder als Einzelschritt). */
+export function shiftSelectedKeys(delta: number): void {
+  const s = get();
+  if (s.selectedKeys.length === 0 || delta === 0) return;
+  const max = frameToTime(lastFrame(s.doc.timeline), s.doc.timeline.fps);
+  commit('Keyframes verschieben', (d) => {
+    moveKeys(d as ProjectDoc, s.selectedKeys, delta, 0, max);
+  });
+}
+
+/**
+ * Verschiebt die gewählten Keyframes während des Ziehens: Ausgangspunkt ist immer der Stand
+ * zu Beginn der Transaktion, damit überfahrene Keyframes erhalten bleiben.
+ */
+export function dragSelectedKeys(totalDelta: number): void {
+  const s = get();
+  if (!s.transaction || s.selectedKeys.length === 0) return;
+  const max = frameToTime(lastFrame(s.doc.timeline), s.doc.timeline.fps);
+  const next =
+    totalDelta === 0
+      ? s.transaction.before
+      : produce(s.transaction.before, (d) => {
+          moveKeys(d as ProjectDoc, s.selectedKeys, totalDelta, 0, max);
+        });
+  if (next !== s.doc) set({ doc: next });
+}
+
+export function setSelectedKeysInterpolation(interp: Interpolation): void {
+  const s = get();
+  if (s.selectedKeys.length === 0) return;
+  commit('Übergang ändern', (d) => {
+    setKeyInterpolation(d as ProjectDoc, s.selectedKeys, interp);
+  });
+}
+
+export function copySelectedKeys(): void {
+  const s = get();
+  if (s.selectedKeys.length === 0) return;
+  set({ keyClipboard: copyKeys(s.doc, s.selectedKeys) });
+  toast('info', `${s.selectedKeys.length} Keyframe(s) kopiert. Mit Strg+V am aktuellen Zeitpunkt einfügen.`, 2600);
+}
+
+export function pasteKeysAtTime(): void {
+  const s = get();
+  if (s.keyClipboard.length === 0) return;
+  let created: string[] = [];
+  commit('Keyframes einfügen', (d) => {
+    created = pasteKeys(d as ProjectDoc, s.keyClipboard, s.time);
+  });
+  if (created.length > 0) set({ selectedKeys: created });
+}
+
+export function setTimelineSettings(patch: Partial<ProjectDoc['timeline']>): void {
+  commit(
+    'Timeline ändern',
+    (d) => {
+      Object.assign(d.timeline, patch);
+    },
+    'timeline',
+  );
+  const s = get();
+  const max = frameToTime(lastFrame(s.doc.timeline), s.doc.timeline.fps);
+  set({ time: Math.min(snapTimeToFrame(s.time, s.doc.timeline.fps), max) });
+}
+
+// ---------------------------------------------------------------------------
+// Projektweite Einstellungen
+// ---------------------------------------------------------------------------
+
+export function updateDoc(label: string, recipe: Recipe, coalesceKey?: string): void {
+  commit(label, recipe, coalesceKey);
+}
+
+export function renameProject(name: string): void {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed === get().doc.meta.name) return;
+  commit('Projekt umbenennen', (d) => {
+    d.meta.name = trimmed;
+  });
+}
