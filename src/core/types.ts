@@ -1,0 +1,495 @@
+/**
+ * Zentrales, serialisierbares Datenmodell von Previs Studio.
+ *
+ * Konventionen:
+ *  - Einheiten: Meter. Y zeigt nach oben. Figuren blicken in Ruhe nach +Z,
+ *    die linke Körperseite liegt auf +X.
+ *  - Rotationen werden als Quaternion [x, y, z, w] gespeichert. Die Oberfläche
+ *    zeigt Euler-Winkel (Grad, Reihenfolge XYZ) nur als abgeleitete Darstellung.
+ *  - Zeiten in Sekunden. Frame i liegt exakt bei i / fps.
+ *  - Jedes Element besitzt eine stabile ID, die über Speichern/Laden und über
+ *    eine gesamte Exportsequenz hinweg unverändert bleibt.
+ */
+
+export type Vec3 = [number, number, number];
+export type Quat = [number, number, number, number];
+
+export interface Transform {
+  position: Vec3;
+  rotation: Quat;
+  scale: Vec3;
+}
+
+export interface MaterialSpec {
+  color: string;
+  roughness: number;
+  metalness: number;
+  opacity: number;
+  /** Selbstleuchten (Farbe) und Stärke; 0 = aus. */
+  emissive: string;
+  emissiveIntensity: number;
+}
+
+// ---------------------------------------------------------------------------
+// Figuren
+// ---------------------------------------------------------------------------
+
+export const JOINT_IDS = [
+  'pelvis',
+  'spine',
+  'chest',
+  'neck',
+  'head',
+  'clavicle_l',
+  'upperarm_l',
+  'forearm_l',
+  'hand_l',
+  'clavicle_r',
+  'upperarm_r',
+  'forearm_r',
+  'hand_r',
+  'thigh_l',
+  'shin_l',
+  'foot_l',
+  'thigh_r',
+  'shin_r',
+  'foot_r',
+] as const;
+
+export type JointId = (typeof JOINT_IDS)[number];
+
+/** Vollständige Pose einer Standardfigur. */
+export interface Pose {
+  /** Lokale Gelenkrotation relativ zur Ruhepose (T-Pose). Fehlende Gelenke = Identität. */
+  joints: Partial<Record<JointId, Quat>>;
+  /** Verschiebung des Beckens gegenüber der Ruheposition, in Rig-Einheiten (Meter bei 1,75 m Referenzgröße). */
+  rootOffset: Vec3;
+}
+
+export interface FigureProportions {
+  /** Körpergröße in Metern (Sohle bis Scheitel in Ruhepose). */
+  height: number;
+  legLength: number;
+  torsoLength: number;
+  armLength: number;
+  shoulderWidth: number;
+  hipWidth: number;
+  headSize: number;
+  /** Kräftigkeit: Dicke von Rumpf und Gliedmaßen. */
+  bulk: number;
+}
+
+// ---------------------------------------------------------------------------
+// Szenenknoten
+// ---------------------------------------------------------------------------
+
+export type NodeType = 'group' | 'primitive' | 'prop' | 'figure' | 'asset' | 'light' | 'camera';
+
+export interface NodeBase {
+  id: string;
+  name: string;
+  type: NodeType;
+  parentId: string | null;
+  children: string[];
+  transform: Transform;
+  visible: boolean;
+  locked: boolean;
+  /** Nur wenn der Elternknoten eine Figur ist: Gelenk, an das dieser Knoten angeheftet ist. */
+  parentJoint?: JointId | null;
+}
+
+export interface GroupNode extends NodeBase {
+  type: 'group';
+}
+
+export type PrimitiveShape =
+  | 'box'
+  | 'sphere'
+  | 'cylinder'
+  | 'cone'
+  | 'capsule'
+  | 'torus'
+  | 'plane'
+  | 'wall'
+  | 'ramp';
+
+export interface PrimitiveNode extends NodeBase {
+  type: 'primitive';
+  shape: PrimitiveShape;
+  /** Abmessungen in Metern; welche Schlüssel gelten, bestimmt `shape` (siehe core/shapes.ts). */
+  params: Record<string, number>;
+  material: MaterialSpec;
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
+export type PropKind =
+  | 'table'
+  | 'chair'
+  | 'stool'
+  | 'bench'
+  | 'sofa'
+  | 'bed'
+  | 'podium'
+  | 'roundPodium'
+  | 'stairs'
+  | 'doorWall'
+  | 'windowWall'
+  | 'room'
+  | 'column'
+  | 'crate';
+
+export interface PropNode extends NodeBase {
+  type: 'prop';
+  kind: PropKind;
+  params: Record<string, number>;
+  material: MaterialSpec;
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
+export interface FigureNode extends NodeBase {
+  type: 'figure';
+  rig: 'mannequin';
+  proportions: FigureProportions;
+  pose: Pose;
+  material: MaterialSpec;
+  /** Farbe der Gelenkkugeln. */
+  jointColor: string;
+}
+
+/** Zeitliche Steuerung eines importierten Animationsclips auf der Projekt-Timeline. */
+export interface ClipPlayback {
+  /** Name des Clips im Asset; null = kein Clip aktiv (Ruhepose). */
+  clip: string | null;
+  /** Startzeit auf der Timeline in Sekunden. */
+  start: number;
+  /** Wiedergabegeschwindigkeit (1 = Originaltempo). */
+  speed: number;
+  loop: boolean;
+}
+
+export interface AssetNode extends NodeBase {
+  type: 'asset';
+  assetId: string;
+  playback: ClipPlayback;
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
+export type LightKind = 'directional' | 'spot' | 'point';
+
+export interface LightNode extends NodeBase {
+  type: 'light';
+  kind: LightKind;
+  color: string;
+  intensity: number;
+  castShadow: boolean;
+  /** Weichheit der Schattenkante (Filterradius). */
+  shadowSoftness: number;
+  /** Reichweite für Punkt- und Spotlicht in Metern; 0 = unbegrenzt. */
+  distance: number;
+  /** Öffnungswinkel des Spotlichts in Grad (voller Kegel). */
+  angle: number;
+  /** Weicher Rand des Spotkegels, 0..1. */
+  penumbra: number;
+}
+
+export type CameraProjection = 'perspective' | 'orthographic';
+
+export interface CameraNode extends NodeBase {
+  type: 'camera';
+  projection: CameraProjection;
+  /** Vertikales Sichtfeld in Grad (perspektivisch). */
+  fov: number;
+  /** Sichtbare Bildhöhe in Metern (orthografisch). */
+  orthoHeight: number;
+  near: number;
+  far: number;
+  /** Bei true blickt die Kamera stets auf `target`; die Rotation wird daraus abgeleitet. */
+  useTarget: boolean;
+  /** Zielpunkt in Weltkoordinaten. */
+  target: Vec3;
+  /** Rollwinkel um die Blickachse in Grad (nur mit Zielpunkt). */
+  roll: number;
+}
+
+export type SceneNode = GroupNode | PrimitiveNode | PropNode | FigureNode | AssetNode | LightNode | CameraNode;
+
+// ---------------------------------------------------------------------------
+// Assets
+// ---------------------------------------------------------------------------
+
+export interface AssetFileRef {
+  /** Relativer Pfad innerhalb des Assets, wie er von der glTF-Datei referenziert wird. */
+  path: string;
+  size: number;
+  mime: string;
+}
+
+/**
+ * Einordnung des Skeletts eines importierten Modells:
+ *  - 'none'      Modell ohne Skelett, als normales 3D-Objekt nutzbar.
+ *  - 'unmapped'  Skelett vorhanden, Humanoid-Zuordnung fehlt oder ist unvollständig.
+ *  - 'humanoid'  Skelett vorhanden und alle Pflichtgelenke zugeordnet.
+ */
+export type RigClass = 'none' | 'unmapped' | 'humanoid';
+
+/** Humanoid-Gelenke, denen ein Knochen eines fremden Rigs zugeordnet werden kann. */
+export const HUMANOID_SLOTS = [
+  'hips',
+  'spine',
+  'chest',
+  'neck',
+  'head',
+  'shoulder_l',
+  'upperarm_l',
+  'forearm_l',
+  'hand_l',
+  'shoulder_r',
+  'upperarm_r',
+  'forearm_r',
+  'hand_r',
+  'thigh_l',
+  'shin_l',
+  'foot_l',
+  'thigh_r',
+  'shin_r',
+  'foot_r',
+  'eye_l',
+  'eye_r',
+] as const;
+export type HumanoidSlot = (typeof HUMANOID_SLOTS)[number];
+
+export interface AssetClipInfo {
+  name: string;
+  duration: number;
+  tracks: number;
+}
+
+export interface AssetRecord {
+  id: string;
+  name: string;
+  format: 'glb' | 'gltf';
+  /** Einstiegsdatei (z. B. "modell.glb" oder "szene.gltf"). */
+  rootFile: string;
+  files: AssetFileRef[];
+  /** Importkorrekturen; sie wirken auf einen Hüllknoten und verändern das Rig nicht. */
+  importScale: number;
+  /** Zusätzliche Drehung in Grad (Euler XYZ), z. B. [-90, 0, 0] für Z-oben-Modelle. */
+  importRotation: Vec3;
+  rigClass: RigClass;
+  /** Zuordnung Humanoid-Gelenk → Knochenname im Asset. */
+  humanoidMap: Partial<Record<HumanoidSlot, string>>;
+  boneNames: string[];
+  clips: AssetClipInfo[];
+  stats: { meshes: number; triangles: number; materials: number; textures: number; bones: number };
+  /** Größe des Modells nach Importkorrektur (Meter). */
+  size: Vec3;
+  /** Kleines Vorschaubild als Data-URL. */
+  thumbnail: string | null;
+  importedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Animation
+// ---------------------------------------------------------------------------
+
+/**
+ * Animierbare Kanäle.
+ *  position/rotation/scale: Transformation eines beliebigen Knotens.
+ *  pose:    vollständige Pose einer Standardfigur.
+ *  fov:     vertikales Sichtfeld einer Kamera (Grad).
+ *  target:  Zielpunkt einer Kamera (Weltkoordinaten).
+ *  intensity: Lichtstärke.
+ */
+export type ChannelId = 'position' | 'rotation' | 'scale' | 'pose' | 'fov' | 'target' | 'intensity';
+
+export type ChannelValue = Vec3 | Quat | number | Pose;
+
+/**
+ * Übergang von diesem Keyframe zum nächsten:
+ *  linear  gleichmäßige Geschwindigkeit
+ *  smooth  weiches Anfahren und Abbremsen in jedem Abschnitt
+ *  spline  fließende Kurve durch mehrere Keyframes (ohne Halt an Zwischen-Keys)
+ *  step    Wert halten bis zum nächsten Keyframe
+ */
+export type Interpolation = 'linear' | 'smooth' | 'spline' | 'step';
+
+export interface Keyframe {
+  id: string;
+  time: number;
+  value: ChannelValue;
+  interp: Interpolation;
+}
+
+export interface Track {
+  id: string;
+  nodeId: string;
+  channel: ChannelId;
+  /** Aufsteigend nach Zeit sortiert, höchstens ein Keyframe pro Zeitpunkt. */
+  keys: Keyframe[];
+}
+
+export interface TimelineSettings {
+  /** Dauer in Sekunden. Die Sequenz umfasst die Frames 0 … round(duration·fps) − 1. */
+  duration: number;
+  fps: number;
+  loop: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Umgebung, Darstellung, Ausgabe
+// ---------------------------------------------------------------------------
+
+export interface EnvironmentSettings {
+  background: {
+    mode: 'color' | 'gradient';
+    color: string;
+    colorTop: string;
+    colorBottom: string;
+  };
+  /** Stärke der bildbasierten Studiobeleuchtung (Reflexionen und weiches Umgebungslicht). */
+  envIntensity: number;
+  ambientIntensity: number;
+  ambientSky: string;
+  ambientGround: string;
+  ground: {
+    /** solid = sichtbarer Boden, shadow = unsichtbarer Schattenfänger, none = kein Boden. */
+    mode: 'solid' | 'shadow' | 'none';
+    color: string;
+    roughness: number;
+    /** Kantenlänge der Bodenfläche in Metern. */
+    size: number;
+  };
+}
+
+export type QualityLevel = 'draft' | 'standard' | 'high';
+export type DisplayMode = 'original' | 'clay';
+export type ToneMappingMode = 'neutral' | 'aces' | 'agx' | 'none';
+
+export interface RenderSettings {
+  quality: QualityLevel;
+  displayMode: DisplayMode;
+  clayColor: string;
+  toneMapping: ToneMappingMode;
+  exposure: number;
+  shadows: boolean;
+  /** Weicher Kontaktschatten direkt unter Objekten (unabhängig von Lichtquellen). */
+  contactShadows: boolean;
+}
+
+export type AspectPreset = '16:9' | '9:16' | '1:1' | 'custom';
+
+export interface OutputSettings {
+  aspect: AspectPreset;
+  width: number;
+  height: number;
+}
+
+export interface MaskLayer {
+  id: string;
+  name: string;
+  nodeIds: string[];
+}
+
+export type PoseOcclusionRule = 'none' | 'face' | 'all';
+
+export interface ExportSettings {
+  passes: {
+    rgb: boolean;
+    depth: boolean;
+    pose: boolean;
+    mask: boolean;
+    normal: boolean;
+    objectId: boolean;
+  };
+  range: {
+    mode: 'all' | 'custom' | 'current';
+    /** Erster und letzter Frame (beide einschließlich) bei mode = 'custom'. */
+    startFrame: number;
+    endFrame: number;
+  };
+  rgb: { transparentBackground: boolean };
+  depth: {
+    /** Tiefengrenzen in Metern, gemessen entlang der Kameraachse. */
+    near: number;
+    far: number;
+    /** false: nah = hell (Standard). true: nah = dunkel. */
+    invert: boolean;
+    bitDepth: 8 | 16;
+    includeGround: boolean;
+  };
+  pose: {
+    /** Linienstärke relativ zur Referenz (4 px Halbbreite bei 512 px kurzer Bildseite). */
+    lineScale: number;
+    occlusion: PoseOcclusionRule;
+    /** Importierte Figuren mit vollständiger Humanoid-Zuordnung mit ausgeben. */
+    includeMappedAssets: boolean;
+    writeJson: boolean;
+  };
+  mask: {
+    layers: MaskLayer[];
+    antialias: boolean;
+  };
+  target: 'zip' | 'folder';
+  /** Kamera für den Export; null = aktive Ausgabekamera. */
+  cameraId: string | null;
+}
+
+export interface SavedPose {
+  id: string;
+  name: string;
+  pose: Pose;
+}
+
+export interface SavedView {
+  id: string;
+  name: string;
+  position: Vec3;
+  target: Vec3;
+  orthographic: boolean;
+  /** Bildhöhe bei orthografischer Ansicht bzw. vertikales Sichtfeld. */
+  zoom: number;
+}
+
+export interface EditorState {
+  /** Zuletzt verwendete freie Editoransicht; wird beim Speichern mitgeschrieben. */
+  view: SavedView | null;
+  savedViews: SavedView[];
+}
+
+// ---------------------------------------------------------------------------
+// Projekt
+// ---------------------------------------------------------------------------
+
+export const PROJECT_FORMAT = 'previs-studio-project' as const;
+export const SCHEMA_VERSION = 1;
+
+export interface ProjectMeta {
+  id: string;
+  name: string;
+  createdAt: string;
+  modifiedAt: string;
+  appVersion: string;
+}
+
+export interface ProjectDoc {
+  format: typeof PROJECT_FORMAT;
+  schemaVersion: number;
+  meta: ProjectMeta;
+  nodes: Record<string, SceneNode>;
+  rootIds: string[];
+  assets: Record<string, AssetRecord>;
+  activeCameraId: string | null;
+  timeline: TimelineSettings;
+  tracks: Record<string, Track>;
+  environment: EnvironmentSettings;
+  render: RenderSettings;
+  output: OutputSettings;
+  exportSettings: ExportSettings;
+  poseLibrary: SavedPose[];
+  editor: EditorState;
+}
+
+export const APP_VERSION = '0.1.0';
