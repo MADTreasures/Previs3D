@@ -203,7 +203,14 @@ function parseBoneName(name: string): ParsedBone {
   let n = name.trim();
   // Gängige Präfixe von Exportern entfernen.
   n = n.replace(/^.*[|:]/, '');
-  n = n.replace(/^(mixamorig\d*|bip0*1|bip|def|org|mch|jnt|joint|bone|rig|character\d*|armature)[\s_.-]*/i, '');
+  const prefix = /^(mixamorig\d*|bip0*1|bip|def|org|mch|jnt|joint|bone|rig|character\d*|armature)/i.exec(n);
+  if (prefix) {
+    // Nur dann ein Präfix, wenn danach ein Trennzeichen oder ein neuer Wortanfang folgt –
+    // sonst würde z. B. „RightArm“ als „Rig“ + „htArm“ gelesen.
+    const rest = n.slice(prefix[0].length);
+    if (/^[\s_.-]+/.test(rest)) n = rest.replace(/^[\s_.-]+/, '');
+    else if (/^[A-Z]/.test(rest)) n = rest;
+  }
   let side: Side = '';
   const patterns: [RegExp, Side][] = [
     [/^(left)[\s_.-]*/i, 'l'],
