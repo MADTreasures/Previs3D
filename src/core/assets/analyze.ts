@@ -1,0 +1,297 @@
+import type { HumanoidSlot, RigClass } from '../types';
+
+/**
+ * Reine Hilfsfunktionen für den Asset-Import (ohne Browser- oder Three.js-Abhängigkeit):
+ * Dateigruppen bilden, Begleitdateien einer glTF-Datei auflösen, Skelette einordnen.
+ */
+
+export const SUPPORTED_EXTENSIONS = ['glb', 'gltf'] as const;
+/** Formate, die erkannt, aber (noch) nicht importiert werden. */
+export const PENDING_FORMATS: Record<string, string> = {
+  fbx: 'FBX',
+  obj: 'OBJ',
+  dae: 'Collada (DAE)',
+  blend: 'Blender-Dateien',
+  usdz: 'USDZ',
+  usd: 'USD',
+  stl: 'STL',
+  ply: 'PLY',
+  vrm: 'VRM',
+};
+
+export function extensionOf(name: string): string {
+  const clean = name.split(/[?#]/)[0];
+  const dot = clean.lastIndexOf('.');
+  return dot < 0 ? '' : clean.slice(dot + 1).toLowerCase();
+}
+
+export function baseName(path: string): string {
+  const clean = path.replace(/\\/g, '/');
+  return clean.slice(clean.lastIndexOf('/') + 1);
+}
+
+export function dirName(path: string): string {
+  const clean = path.replace(/\\/g, '/');
+  const slash = clean.lastIndexOf('/');
+  return slash < 0 ? '' : clean.slice(0, slash + 1);
+}
+
+export function stripExtension(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot <= 0 ? name : name.slice(0, dot);
+}
+
+const MIME: Record<string, string> = {
+  glb: 'model/gltf-binary',
+  gltf: 'model/gltf+json',
+  bin: 'application/octet-stream',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  ktx2: 'image/ktx2',
+  basis: 'image/basis',
+};
+
+export function mimeOf(path: string): string {
+  return MIME[extensionOf(path)] ?? 'application/octet-stream';
+}
+
+/** Vereinheitlicht eine URI aus einer glTF-Datei zu einem relativen Pfad. */
+export function normalizeUri(uri: string): string {
+  let path = uri.split(/[?#]/)[0];
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // ungültige Prozentkodierung: unverändert verwenden
+  }
+  path = path.replace(/\\/g, '/');
+  const out: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') out.pop();
+    else out.push(part);
+  }
+  return out.join('/');
+}
+
+export function isExternalUri(uri: unknown): uri is string {
+  return typeof uri === 'string' && uri.length > 0 && !/^data:/i.test(uri) && !/^blob:/i.test(uri);
+}
+
+export function isRemoteUri(uri: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(uri);
+}
+
+/** Alle externen Dateien, auf die eine glTF-JSON-Struktur verweist (in Reihenfolge, ohne Duplikate). */
+export function listGltfDependencies(json: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const root = json as { buffers?: { uri?: unknown }[]; images?: { uri?: unknown }[] } | null;
+  if (!root || typeof root !== 'object') return out;
+  for (const list of [root.buffers, root.images]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      const uri = entry?.uri;
+      if (!isExternalUri(uri) || isRemoteUri(uri)) continue;
+      const path = normalizeUri(uri);
+      if (path && !seen.has(path)) {
+        seen.add(path);
+        out.push(path);
+      }
+    }
+  }
+  return out;
+}
+
+/** Liest den JSON-Teil einer GLB-Datei. Wirft bei ungültigem Aufbau. */
+export function readGlbJson(data: Uint8Array): unknown {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) {
+    throw new Error('Die Datei beginnt nicht mit der GLB-Kennung „glTF“.');
+  }
+  const version = view.getUint32(4, true);
+  if (version !== 2) throw new Error(`GLB-Version ${version} wird nicht unterstützt (erwartet: 2).`);
+  const chunkLength = view.getUint32(12, true);
+  const chunkType = view.getUint32(16, true);
+  if (chunkType !== 0x4e4f534a || 20 + chunkLength > data.byteLength) {
+    throw new Error('Der JSON-Abschnitt der GLB-Datei fehlt oder ist beschädigt.');
+  }
+  const text = new TextDecoder().decode(data.subarray(20, 20 + chunkLength));
+  return JSON.parse(text);
+}
+
+export interface CandidateFile {
+  /** Dateiname ohne Verzeichnis. */
+  name: string;
+  /** Relativer Pfad, falls bekannt (z. B. beim Ablegen eines Ordners), sonst gleich `name`. */
+  path: string;
+}
+
+/**
+ * Sucht zu einer von der glTF-Datei verlangten Begleitdatei die passende gelieferte Datei.
+ * Zuerst über den Pfad relativ zur glTF-Datei, dann über den reinen Dateinamen
+ * (Groß-/Kleinschreibung egal) – so funktioniert auch eine flache Mehrfachauswahl.
+ */
+export function resolveCompanion<T extends CandidateFile>(dependency: string, rootPath: string, candidates: readonly T[]): T | null {
+  const wanted = normalizeUri(dirName(rootPath) + dependency).toLowerCase();
+  for (const c of candidates) {
+    if (normalizeUri(c.path).toLowerCase() === wanted) return c;
+  }
+  const name = baseName(dependency).toLowerCase();
+  const byName = candidates.filter((c) => c.name.toLowerCase() === name);
+  return byName.length > 0 ? byName[0] : null;
+}
+
+// ---------------------------------------------------------------------------
+// Skelett-Einordnung
+// ---------------------------------------------------------------------------
+
+/** Gelenke, die für eine vollständige Humanoid-Zuordnung vorhanden sein müssen. */
+export const REQUIRED_HUMANOID_SLOTS: HumanoidSlot[] = [
+  'hips',
+  'spine',
+  'head',
+  'upperarm_l',
+  'forearm_l',
+  'hand_l',
+  'upperarm_r',
+  'forearm_r',
+  'hand_r',
+  'thigh_l',
+  'shin_l',
+  'foot_l',
+  'thigh_r',
+  'shin_r',
+  'foot_r',
+];
+
+export const HUMANOID_SLOT_LABELS: Record<HumanoidSlot, string> = {
+  hips: 'Becken',
+  spine: 'Wirbelsäule',
+  chest: 'Brustkorb',
+  neck: 'Hals',
+  head: 'Kopf',
+  shoulder_l: 'Schlüsselbein links',
+  upperarm_l: 'Oberarm links',
+  forearm_l: 'Unterarm links',
+  hand_l: 'Hand links',
+  shoulder_r: 'Schlüsselbein rechts',
+  upperarm_r: 'Oberarm rechts',
+  forearm_r: 'Unterarm rechts',
+  hand_r: 'Hand rechts',
+  thigh_l: 'Oberschenkel links',
+  shin_l: 'Unterschenkel links',
+  foot_l: 'Fuß links',
+  thigh_r: 'Oberschenkel rechts',
+  shin_r: 'Unterschenkel rechts',
+  foot_r: 'Fuß rechts',
+  eye_l: 'Auge links',
+  eye_r: 'Auge rechts',
+};
+
+type Side = 'l' | 'r' | '';
+
+interface ParsedBone {
+  name: string;
+  base: string;
+  side: Side;
+}
+
+function parseBoneName(name: string): ParsedBone {
+  let n = name.trim();
+  // Gängige Präfixe von Exportern entfernen.
+  n = n.replace(/^.*[|:]/, '');
+  n = n.replace(/^(mixamorig\d*|bip0*1|bip|def|org|mch|jnt|joint|bone|rig|character\d*|armature)[\s_.-]*/i, '');
+  let side: Side = '';
+  const patterns: [RegExp, Side][] = [
+    [/^(left)[\s_.-]*/i, 'l'],
+    [/^(right)[\s_.-]*/i, 'r'],
+    [/[\s_.-]*(left)$/i, 'l'],
+    [/[\s_.-]*(right)$/i, 'r'],
+    [/^l[\s_.-]+/i, 'l'],
+    [/^r[\s_.-]+/i, 'r'],
+    [/[\s_.-]+l$/i, 'l'],
+    [/[\s_.-]+r$/i, 'r'],
+    [/^L(?=[A-Z])/, 'l'],
+    [/^R(?=[A-Z])/, 'r'],
+    [/(?<=[a-z])L$/, 'l'],
+    [/(?<=[a-z])R$/, 'r'],
+  ];
+  for (const [pattern, s] of patterns) {
+    if (pattern.test(n)) {
+      n = n.replace(pattern, '');
+      side = s;
+      break;
+    }
+  }
+  const base = n.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return { name, base, side };
+}
+
+const CENTER_SYNONYMS: Record<string, string[]> = {
+  hips: ['hips', 'hip', 'pelvis'],
+  neck: ['neck', 'neck1', 'neck01'],
+  head: ['head'],
+  chest: ['upperchest', 'chest', 'ribcage', 'thorax'],
+};
+
+const SIDE_SYNONYMS: Record<string, string[]> = {
+  shoulder: ['shoulder', 'clavicle', 'collar', 'collarbone'],
+  upperarm: ['upperarm', 'arm', 'uparm', 'armupper'],
+  forearm: ['forearm', 'lowerarm', 'armlower', 'elbow'],
+  hand: ['hand', 'wrist'],
+  thigh: ['upleg', 'thigh', 'upperleg', 'legupper'],
+  shin: ['leg', 'shin', 'calf', 'lowerleg', 'leglower', 'knee'],
+  foot: ['foot', 'ankle'],
+  eye: ['eye'],
+};
+
+export interface RigClassification {
+  rigClass: RigClass;
+  humanoidMap: Partial<Record<HumanoidSlot, string>>;
+  /** Pflichtgelenke ohne Zuordnung (leer bei 'humanoid' und 'none'). */
+  missing: HumanoidSlot[];
+}
+
+/**
+ * Ordnet Knochennamen den Humanoid-Gelenken zu (Namensheuristik für gängige Rigs wie
+ * Mixamo, Unity-Humanoid/VRM, Rigify, Bip01). `boneNames` in Hierarchiereihenfolge.
+ */
+export function classifyRig(boneNames: readonly string[]): RigClassification {
+  if (boneNames.length === 0) return { rigClass: 'none', humanoidMap: {}, missing: [] };
+  const parsed = boneNames.map(parseBoneName);
+  const map: Partial<Record<HumanoidSlot, string>> = {};
+
+  for (const [slot, names] of Object.entries(CENTER_SYNONYMS)) {
+    for (const wanted of names) {
+      const hit = parsed.find((b) => b.side === '' && b.base === wanted);
+      if (hit) {
+        map[slot as HumanoidSlot] = hit.name;
+        break;
+      }
+    }
+  }
+  // Wirbelsäulenkette: erstes Glied = Wirbelsäule, letztes = Brustkorb (falls nicht eigens benannt).
+  const spines = parsed.filter((b) => b.side === '' && /^(spine|spine\d+|abdomen|waist|torso)$/.test(b.base));
+  if (spines.length > 0) {
+    map.spine = spines[0].name;
+    if (!map.chest && spines.length > 1) map.chest = spines[spines.length - 1].name;
+  } else if (map.chest) {
+    map.spine = map.chest;
+  }
+  for (const [slot, names] of Object.entries(SIDE_SYNONYMS)) {
+    for (const side of ['l', 'r'] as const) {
+      for (const wanted of names) {
+        const hit = parsed.find((b) => b.side === side && b.base === wanted);
+        if (hit) {
+          map[`${slot}_${side}` as HumanoidSlot] = hit.name;
+          break;
+        }
+      }
+    }
+  }
+  const missing = REQUIRED_HUMANOID_SLOTS.filter((slot) => !map[slot]);
+  return { rigClass: missing.length === 0 ? 'humanoid' : 'unmapped', humanoidMap: map, missing };
+}

@@ -383,3 +383,33 @@ export function animationEndTime(doc: ProjectDoc): number {
   }
   return end;
 }
+
+/**
+ * Schreibt ausgewertete Kanalwerte in eine Kopie des Dokuments. Nicht animierte Knoten
+ * bleiben dieselben Objekte (struktureller Abgleich per Referenz bleibt möglich); das
+ * Ausgangsdokument wird nie verändert.
+ */
+export function applyEvalState(doc: ProjectDoc, state: EvalState): ProjectDoc {
+  if (state.size === 0) return doc;
+  const nodes: Record<string, SceneNode> = { ...doc.nodes };
+  for (const [id, values] of state) {
+    const node = nodes[id];
+    if (!node) continue;
+    const copy = { ...node, transform: { ...node.transform } } as SceneNode;
+    for (const channel of Object.keys(values) as ChannelId[]) {
+      const value = values[channel];
+      if (value !== undefined) setBaseValue(copy, channel, value);
+    }
+    nodes[id] = copy;
+  }
+  return { ...doc, nodes };
+}
+
+/** Dokument im Zustand des Zeitpunkts `time` (inklusive noch nicht gespeicherter Änderungen). */
+export function evaluateDocument(
+  doc: ProjectDoc,
+  time: number,
+  pending?: Readonly<Record<string, ChannelValue>> | null,
+): ProjectDoc {
+  return applyEvalState(doc, evaluateTracks(doc, time, pending));
+}
