@@ -401,7 +401,7 @@ export function App() {
           <div>
             Dateien hier ablegen
             <br />
-            <span style={{ fontSize: 13, fontWeight: 400 }}>GLB · glTF mit Begleitdateien oder ganzem Ordner · Projektpaket (.previs)</span>
+            <span style={{ fontSize: 13, fontWeight: 400 }}>GLB · glTF, FBX, OBJ mit Begleitdateien oder ganzem Ordner · Projektpaket (.previs)</span>
           </div>
         </div>
       )}

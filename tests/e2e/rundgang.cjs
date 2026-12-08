@@ -1273,8 +1273,11 @@ async function modelle(page, h, check) {
   e = await ablegen([{ name: 'kaputt.glb', text: 'Das ist kein 3D-Modell.' }]);
   check('Eine beschädigte GLB-Datei wird mit einer verständlichen Meldung abgelehnt', e.assets.length === 0 && meldung(e).startsWith('Keine gültige GLB-Datei'), meldung(e));
   await berichtZu();
+  e = await ablegen([{ name: 'figur.dae', text: '<?xml version="1.0"?><COLLADA version="1.4.1"></COLLADA>' }]);
+  check('Collada (.dae) wird als noch nicht unterstützt gemeldet, statt einen Import vorzutäuschen', e.assets.length === 0 && /Collada.*noch nicht unterstützt/.test(meldung(e)), meldung(e));
+  await berichtZu();
   e = await ablegen([{ name: 'figur.fbx', text: 'Kaydara FBX Binary' }]);
-  check('FBX wird als noch nicht unterstützt gemeldet, statt einen Import vorzutäuschen', e.assets.length === 0 && /FBX.*noch nicht unterstützt/.test(meldung(e)), meldung(e));
+  check('Eine beschädigte FBX-Datei wird mit einer verständlichen Meldung abgelehnt', e.assets.length === 0 && /FBX-Datei/.test(meldung(e)) && !/noch nicht unterstützt/.test(meldung(e)), meldung(e));
   await berichtZu();
 
   // --- Ablegen mit der Maus ------------------------------------------------------------------------

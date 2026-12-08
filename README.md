@@ -65,8 +65,8 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
 | `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
 | `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
-| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo …) |
-| `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen |
+| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import …) |
+| `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen (GLB und glTF; die FBX- und OBJ-Fassungen entstehen daraus mit Blender, siehe `scripts/make-fbx-obj-beispiele.py`) |
 
 ### Prüfungen im Browser
 
@@ -94,7 +94,11 @@ Kurveneditor Keyframes in Zeit und Wert ziehen und Übergänge formen (Editor un
 gleich aus); mehrere Clips mit Gewicht und Blenden mischen, bytegleiche Bilder nach Sprüngen auf
 der Timeline; Vorschauvideo als MP4 und WebM (Aufbau, Bildzahl und Zeitstempel der Dateien, echter
 Download über den Dialog). Ist `ffmpeg` installiert, werden die Videos zusätzlich unabhängig
-dekodiert und Bild für Bild mit den PNG-Dateien verglichen. Mit
+dekodiert und Bild für Bild mit den PNG-Dateien verglichen. Der Abschnitt zu FBX und OBJ
+importiert die Beispielmodelle in beiden Formaten und vergleicht sie mit den glTF-Fassungen
+(Skelett, Clips, Gelenklagen je Frame gegen die Auswertung in Blender, Silhouette, Farben,
+Pose-Export), dazu Dateien mit fehlenden, fremd benannten oder beschädigten Texturen, eine
+FBX-Textdatei, von Hand geschriebene OBJ-Dateien und Fehlerfälle. Mit
 `PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
 
 Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
@@ -132,7 +136,7 @@ src/
   examples/    Beispielszene und Startprojekt
 tests/         Modultests (*.test.ts) und die Prüfungen im Browser (e2e/)
 scripts/       Erzeugung der Beispielmodelle
-beispiel-assets/  eigene Beispielmodelle zum Ausprobieren des Imports (GLB und glTF)
+beispiel-assets/  eigene Beispielmodelle zum Ausprobieren des Imports (GLB, glTF, FBX, OBJ)
 docs/          Anleitung und Formatbeschreibungen
 ```
 
@@ -145,17 +149,17 @@ oben, Figuren blicken in Richtung +Z.
 
 TypeScript · React · Three.js · Vite · Zustand/Immer (Zustand und Verlauf) · fflate (ZIP) ·
 Mediabunny (Vorschauvideo als MP4/WebM über die Video-Encoder des Browsers).
-Keine weiteren Laufzeit-Abhängigkeiten, keine Netzwerkzugriffe zur Laufzeit. Die Decoder für
-komprimierte glTF-Dateien (Draco, Basis/KTX2) werden unverändert aus dem installierten
-three-Paket ausgeliefert.
+Keine weiteren Laufzeit-Abhängigkeiten, keine Netzwerkzugriffe zur Laufzeit. Die Lader für glTF,
+FBX und OBJ sowie die Decoder für komprimierte glTF-Dateien (Draco, Basis/KTX2) stammen
+unverändert aus dem installierten three-Paket.
 
 ## Stand
 
 Umgesetzt sind der statische Editor (Etappe 1) sowie Animation und Sequenzexport (Etappe 2).
 Seit Version 0.2 lassen sich importierte Skelette posieren und Gelenke von Hand zuordnen; die
 Timeline hat einen Kurveneditor mit frei formbaren Übergängen, mehrere Animationsclips eines
-Modells lassen sich überblenden, und der Export schreibt auf Wunsch ein Vorschauvideo (MP4 oder
-WebM).
-Ausstehend sind unter anderem FBX/OBJ-Import, Hand- und Gesichtspunkte, Konturen/Canny und die
-direkte Verbindung zu ComfyUI. Die vollständige Liste samt bekannter Grenzen steht in
+Modells lassen sich überblenden, der Export schreibt auf Wunsch ein Vorschauvideo (MP4 oder
+WebM), und neben GLB und glTF werden FBX und OBJ importiert.
+Ausstehend sind unter anderem Hand- und Gesichtspunkte, Konturen/Canny, der Export mehrerer
+Kameras und die direkte Verbindung zu ComfyUI. Die vollständige Liste samt bekannter Grenzen steht in
 [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md).

@@ -298,7 +298,7 @@ export interface AssetClipInfo {
 export interface AssetRecord {
   id: string;
   name: string;
-  format: 'glb' | 'gltf';
+  format: 'glb' | 'gltf' | 'fbx' | 'obj';
   /** Einstiegsdatei (z. B. "modell.glb" oder "szene.gltf"). */
   rootFile: string;
   files: AssetFileRef[];

@@ -1357,7 +1357,7 @@ async function k10(c) {
     return { text, gesperrt: el.disabled, marke: !!marke };
   }));
   const markiert = eintraege.filter((e) => e.marke);
-  b.pruefe('Projektmenü: „FBX / OBJ importieren“ und „Direkt an ComfyUI senden“ tragen die Marke „ausstehend“ und sind gesperrt', markiert.length === 2 && markiert.every((e) => e.gesperrt) && markiert.some((e) => e.text.includes('FBX')) && markiert.some((e) => e.text.includes('ComfyUI')), markiert.map((e) => e.text).join(' · '));
+  b.pruefe('Projektmenü: „Direkt an ComfyUI senden“ trägt die Marke „ausstehend“ und ist gesperrt', markiert.length === 1 && markiert.every((e) => e.gesperrt) && markiert.some((e) => e.text.includes('ComfyUI')), markiert.map((e) => e.text).join(' · '));
   b.pruefe('Alle übrigen Menüeinträge sind benutzbar', eintraege.filter((e) => !e.marke).every((e) => !e.gesperrt), `${eintraege.length - markiert.length} Einträge`);
   await page.locator('.menu-list').first().screenshot({ path: path.join(AUS, 'k10-menue.png') }).catch(() => {});
   await page.keyboard.press('Escape');
@@ -1366,8 +1366,9 @@ async function k10(c) {
   // Bibliothek: weitere Formate
   await tid(page, 'library-tab-assets').click();
   const bibliothek = await tid(page, 'library').locator('.badge-pending').count();
-  const hinweis = ((await tid(page, 'library').textContent()) ?? '').includes('FBX');
-  b.pruefe('Bibliothek „Eigene“: weitere Formate (FBX, OBJ) sind als ausstehend markiert', bibliothek >= 1 && hinweis);
+  const bibliothekText = (await tid(page, 'library').textContent()) ?? '';
+  const hinweis = bibliothekText.includes('Collada') && bibliothekText.includes('USD');
+  b.pruefe('Bibliothek „Eigene“: weitere Formate (Collada, USD, VRM …) sind als ausstehend markiert', bibliothek >= 1 && hinweis);
 
   // Exportdialog
   await tid(page, 'open-export').click();
@@ -1387,12 +1388,12 @@ async function k10(c) {
   b.pruefe('Keine Schaltfläche mit der Marke „ausstehend“ ist auslösbar', ausloesbar === 0);
 
   // Ein nicht unterstütztes Format wird beim Import klar abgelehnt
-  const fbx = path.join(AUS, 'modell.fbx');
-  fs.writeFileSync(fbx, 'Kaydara FBX Binary  \x00\x1a\x00 – Platzhalter für die Abnahmeprüfung');
+  const dae = path.join(AUS, 'modell.dae');
+  fs.writeFileSync(dae, '<?xml version="1.0" encoding="utf-8"?>\n<COLLADA version="1.4.1"><!-- Platzhalter für die Abnahmeprüfung --></COLLADA>\n');
   const vorher = await page.evaluate(() => Object.keys(window.__previs.store.useStore.getState().doc.assets).length);
-  const ergebnis = await importiere(page, ueberMenue(page, 'menu-import'), [fbx]);
+  const ergebnis = await importiere(page, ueberMenue(page, 'menu-import'), [dae]);
   const nachher = await page.evaluate(() => Object.keys(window.__previs.store.useStore.getState().doc.assets).length);
-  b.pruefe('Der Import einer FBX-Datei wird mit verständlicher Meldung abgelehnt und legt nichts an', ergebnis.length === 1 && /noch nicht unterstützt/.test(ergebnis[0].fehler ?? '') && vorher === nachher, ergebnis.map((o) => o.fehler).join(' '));
+  b.pruefe('Der Import einer Collada-Datei (.dae) wird mit verständlicher Meldung abgelehnt und legt nichts an', ergebnis.length === 1 && /noch nicht unterstützt/.test(ergebnis[0].fehler ?? '') && vorher === nachher, ergebnis.map((o) => o.fehler).join(' '));
 
   // Hilfe nennt die Dokumentation
   await tid(page, 'open-help').click();

@@ -17,13 +17,19 @@ Das Projekt enthält **keine fremden 3D-Modelle, Texturen, Bilder, Schriften ode
 | `beispiel-assets/blockfigur.glb` | eigenes Erzeugnis, vollständig von `scripts/make-test-assets.mjs` berechnet | CC0 1.0 |
 | `beispiel-assets/fahne.glb` | wie oben | CC0 1.0 |
 | `beispiel-assets/kiste/` (`.gltf`, `.bin`, `.png`) | wie oben | CC0 1.0 |
+| `beispiel-assets/blockfigur.fbx`, `beispiel-assets/kiste-obj/` (`.obj`, `.mtl`, `.png`) | dieselben Modelle, mit Blender 4.0 nach FBX bzw. OBJ umgewandelt (`scripts/make-fbx-obj-beispiele.py`) | CC0 1.0 |
 | `public/favicon.svg` | eigene Zeichnung | Teil dieses Projekts |
 | Symbole der Oberfläche | Lucide (`lucide-react`) | ISC |
 
-Die drei Beispielmodelle dienen nur zum Ausprobieren des Imports. Sie tragen den Lizenzhinweis
-auch in ihren glTF-Metadaten und lassen sich mit `npm run assets:beispiele` jederzeit neu
-erzeugen. Die Knochen der Blockfigur sind nach dem verbreiteten Mixamo-Schema **benannt**, damit
-die Skelett-Erkennung geprüft werden kann; Daten von Mixamo sind nicht enthalten.
+Die Beispielmodelle dienen nur zum Ausprobieren des Imports. Die glTF-Fassungen tragen den
+Lizenzhinweis auch in ihren Metadaten und lassen sich mit `npm run assets:beispiele` jederzeit neu
+erzeugen; die FBX- und OBJ-Fassungen entstehen daraus mit Blender (Aufruf im Kopf des Skripts).
+Die Knochen der Blockfigur sind nach dem verbreiteten Mixamo-Schema **benannt**, damit die
+Skelett-Erkennung geprüft werden kann; Daten von Mixamo sind nicht enthalten.
+
+Die Testmodelle unter `tests/e2e/modelle/` sind ebenfalls Umwandlungen dieser eigenen Modelle
+(CC0 1.0); Werkzeuge und Aufrufe nennt die dortige `LIESMICH.md`. Blender (GPL) und Assimp
+(BSD-3-Clause) dienten nur als Werkzeuge zum Umwandeln und gehören nicht zum Projekt.
 
 Für den Quellcode dieses Projekts selbst ist im Repository keine Lizenz festgelegt.
 
@@ -33,7 +39,7 @@ Diese Pakete sind Teil der gebauten Anwendung.
 
 | Paket | Version | Zweck | Lizenz |
 | --- | --- | --- | --- |
-| three | 0.187 | 3D-Darstellung, glTF-Lader, Gizmo, Kamerasteuerung | MIT |
+| three | 0.187 | 3D-Darstellung, Lader für glTF, FBX, OBJ/MTL und TGA, Gizmo, Kamerasteuerung | MIT |
 | react, react-dom | 19.3 | Oberfläche | MIT |
 | zustand | 5.1 | Anwendungszustand | MIT |
 | immer | 11.2 | unveränderliche Zustandsänderungen, Verlauf | MIT |
@@ -56,6 +62,7 @@ aus `node_modules/three/examples/jsm/libs/` übernommen und nicht aus dem Netz g
 | Basis-Universal-Transcoder (Binomial) | KTX2/Basis-Texturen | Apache-2.0 |
 | meshoptimizer-Decoder (Arseny Kapoulkine) | Meshopt-komprimierte glTF-Dateien | MIT |
 | ktx-parse, zstddec (Don McCurdy) | Lesen von KTX2-Dateien | MIT; zstddec enthält Zstandard (BSD-3-Clause) |
+| fflate (Kopie im three-Paket) | Entpacken komprimierter Datenblöcke in binären FBX-Dateien | MIT |
 
 ## 3. Werkzeuge für Entwicklung und Tests
 
@@ -76,6 +83,9 @@ nicht zu den Abhängigkeiten des Projekts gehört und bei Bedarf gesondert insta
 ## 4. Formate und Bezeichnungen
 
 - **glTF** ist ein offener Standard der Khronos Group.
+- **FBX** ist ein Dateiformat von Autodesk. Gelesen wird es mit dem FBX-Lader von three.js; das
+  FBX SDK von Autodesk wird nicht verwendet und nicht mitgeliefert.
+- **OBJ** und **MTL** gehen auf Wavefront Technologies zurück; die Formate sind offen dokumentiert.
 - **OpenPose BODY_18 / COCO-18** bezeichnet die Anordnung und Farbgebung der 18 Körperpunkte, wie
   sie von OpenPose eingeführt wurde. Previs Studio schreibt Bilder und JSON in diesem Format; Code
   oder Modelle von OpenPose sind nicht enthalten.

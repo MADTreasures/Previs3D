@@ -38,7 +38,7 @@ import type { AssetRecord, LightKind, PrimitiveShape, PropKind } from '../../cor
 import { makeCamera, makeFigure, makeLight, makePrimitive, makeProp } from '../../core/defaults';
 import { PRIMITIVES, PROPS } from '../../core/shapes';
 import { lookAtQuat } from '../../core/math';
-import { HUMANOID_SLOT_LABELS, PENDING_FORMATS } from '../../core/assets/analyze';
+import { FORMAT_LABELS, HUMANOID_SLOT_LABELS, PENDING_FORMATS } from '../../core/assets/analyze';
 import { addAssetInstance, deleteAsset, getController, getImportState, subscribeImport } from '../../state/project';
 import { addNode, findFreeSpot, setDialog, useStore } from '../../state/store';
 import { Button, IconButton, PendingBadge, cx } from '../components/controls';
@@ -168,7 +168,7 @@ function AssetCard({ asset }: { asset: AssetRecord }) {
           </span>
         </div>
         <div className="asset-meta" style={{ marginTop: 3 }}>
-          <span>{asset.format.toUpperCase()}</span>
+          <span>{FORMAT_LABELS[asset.format]}</span>
           <span>{asset.stats.triangles.toLocaleString('de-DE')} Dreiecke</span>
           {asset.clips.length > 0 && <span>{asset.clips.length} Clip{asset.clips.length === 1 ? '' : 's'}</span>}
           <span>{instances}× in Szene</span>
@@ -196,16 +196,16 @@ function AssetsTab() {
             onClick={() => void chooseAndImportModels(false)}
             disabled={importState.active}
             testId="import-files"
-            title="GLB oder glTF auswählen. Bei .gltf alle Begleitdateien (.bin, Texturen) mit auswählen."
+            title="GLB, glTF, FBX oder OBJ auswählen. Begleitdateien (.bin, .mtl, Texturen) mit auswählen."
           >
             Dateien wählen
           </Button>
-          <Button icon={<FolderInput size={14} />} onClick={() => void chooseAndImportModels(true)} disabled={importState.active} title="Ganzen Modellordner importieren (glTF mit Begleitdateien)">
+          <Button icon={<FolderInput size={14} />} onClick={() => void chooseAndImportModels(true)} disabled={importState.active} title="Ganzen Modellordner importieren (Modelldatei mit Begleitdateien)">
             Ordner
           </Button>
         </div>
         <div className="note">
-          <b>GLB</b> oder <b>glTF</b> – auch per Drag-and-drop ins Fenster. Bei .gltf die Begleitdateien mit auswählen.
+          <b>GLB</b>, <b>glTF</b>, <b>FBX</b> oder <b>OBJ</b> – auch per Drag-and-drop ins Fenster. Begleitdateien (.bin, .mtl, Texturen) mit auswählen.
         </div>
         {importState.outcomes.length > 0 && (
           <button type="button" className="btn btn-ghost" onClick={() => setDialog('import')}>
@@ -227,7 +227,7 @@ function AssetsTab() {
         <div className="note">
           {[...new Set(Object.values(PENDING_FORMATS))].join(', ')} <PendingBadge />
           <br />
-          Bis dahin: Modell z. B. in Blender als GLB exportieren.
+          Bis dahin: Modell z. B. in Blender als GLB oder FBX exportieren.
         </div>
       </div>
     </>

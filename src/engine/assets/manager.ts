@@ -1,4 +1,4 @@
-import { Bone, Box3, LoadingManager, Mesh, Object3D, SkinnedMesh, Texture, Vector3, WebGLRenderer, type Material } from 'three';
+import { Bone, Box3, LoadingManager, Mesh, Object3D, SkinnedMesh, Texture, Vector3, WebGLRenderer, type AnimationClip, type Material } from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
@@ -9,19 +9,25 @@ import {
   PENDING_FORMATS,
   baseName,
   classifyRig,
+  companionKey,
   extensionOf,
+  isModelFile,
   listGltfDependencies,
+  listObjLibraries,
   mimeOf,
   normalizeUri,
   readGlbJson,
   resolveCompanion,
+  sniffFbx,
   stripExtension,
+  type ModelFormat,
 } from '../../core/assets/analyze';
 import { assetFileKey, normalizeAssetPath } from '../../core/project/package';
 import type { AssetFileStore } from '../../storage/idb';
 import type { AssetProvider, AssetTemplate } from '../nodes';
 import { DEG } from '../../core/math';
 import { describeEmbedded, replaceEmbeddedLightsAndCameras, type EmbeddedCount } from './embedded';
+import { ResourceSession, loadFbx, loadObj, type CompanionLookup, type LoadedModel, type ObjLibrary } from './formats';
 
 export type AssetStatus = 'loading' | 'ready' | 'error';
 
@@ -55,9 +61,15 @@ interface Entry {
 
 const VENDOR_BASE = `${import.meta.env.BASE_URL}vendor/`;
 
+/** Ergebnis des Einlesens einer FBX- oder OBJ-Datei samt der dabei verwendeten Begleitdateien. */
+interface ParsedModel extends LoadedModel {
+  /** Speicherpfad → Datei. */
+  used: Map<string, Blob>;
+}
+
 /**
- * Lädt GLB/glTF-Dateien aus dem lokalen Speicher, hält je Asset eine Vorlage bereit und
- * übernimmt den Import neuer Dateien (inklusive Begleitdateien wie .bin und Texturen).
+ * Lädt Modelldateien (GLB/glTF, FBX, OBJ) aus dem lokalen Speicher, hält je Asset eine Vorlage
+ * bereit und übernimmt den Import neuer Dateien (inklusive Begleitdateien wie .bin, .mtl und Texturen).
  */
 export class AssetManager implements AssetProvider {
   /** Erhöht sich, sobald ein Asset fertig geladen wurde oder fehlgeschlagen ist. */
@@ -164,8 +176,38 @@ export class AssetManager implements AssetProvider {
     }
   }
 
-  private buildTemplate(assetId: string, gltf: GLTF): { template: AssetTemplate; embedded: EmbeddedCount } {
-    const scene = gltf.scene;
+  /**
+   * Liest eine FBX- oder OBJ-Datei. Begleitdateien (Texturen, bei OBJ die Materialdatei) vermittelt
+   * `lookup`; fehlende Dateien brechen das Einlesen nicht ab, sondern stehen in den Hinweisen.
+   */
+  private async parseModel(format: 'fbx' | 'obj', root: Blob, lookup: CompanionLookup): Promise<ParsedModel> {
+    const session = new ResourceSession(lookup);
+    try {
+      let loaded: LoadedModel;
+      if (format === 'fbx') {
+        const data = await root.arrayBuffer();
+        if (!sniffFbx(new Uint8Array(data))) {
+          throw new Error('Keine gültige FBX-Datei: Der Inhalt beginnt weder mit der binären FBX-Kennung noch mit einem FBX-Textkopf.');
+        }
+        loaded = await loadFbx(data, session);
+      } else {
+        const text = await root.text();
+        const libraries: ObjLibrary[] = [];
+        for (const name of listObjLibraries(text)) {
+          const blob = session.take(name);
+          libraries.push({ name, text: blob ? await blob.text() : null });
+        }
+        loaded = await loadObj(text, libraries, session);
+      }
+      return { ...loaded, used: new Map(session.used) };
+    } finally {
+      // Die Bilder sind eingelesen; die Adressen waren nur Transportmittel.
+      session.dispose();
+    }
+  }
+
+  private buildTemplate(assetId: string, source: { scene: Object3D; animations: AnimationClip[] }): { template: AssetTemplate; embedded: EmbeddedCount } {
+    const scene = source.scene;
     // Licht und Kameras kommen allein aus der Szene, nie aus einer Modelldatei.
     const embedded = replaceEmbeddedLightsAndCameras(scene);
     scene.updateMatrixWorld(true);
@@ -178,7 +220,7 @@ export class AssetManager implements AssetProvider {
       if (box && !box.isEmpty()) bounds.union(_box.copy(box).applyMatrix4(mesh.matrixWorld));
     });
     if (bounds.isEmpty()) bounds.set(new Vector3(-0.5, 0, -0.5), new Vector3(0.5, 1, 0.5));
-    const clips = gltf.animations.map((clip, i) => {
+    const clips = source.animations.map((clip, i) => {
       if (!clip.name) clip.name = `Clip ${i + 1}`;
       return clip;
     });
@@ -210,8 +252,24 @@ export class AssetManager implements AssetProvider {
           else missing.push(file.path);
         }
         if (missing.length > 0) throw new Error(`Es fehlen Begleitdateien: ${missing.join(', ')}`);
-        const gltf = await this.parse(root, companions);
-        entry.template = this.buildTemplate(record.id, gltf).template;
+        if (record.format === 'fbx' || record.format === 'obj') {
+          // Texturen, die schon beim Import nicht geliefert wurden, fehlen auch hier – das Modell erscheint wie beim Import ohne sie.
+          const stored = new Map<string, { key: string; blob: Blob }>();
+          for (const [path, blob] of companions) {
+            stored.set(path.toLowerCase(), { key: path, blob });
+            const name = baseName(path).toLowerCase();
+            if (!stored.has(name)) stored.set(name, { key: path, blob });
+          }
+          const lookup: CompanionLookup = (requested) => {
+            const key = companionKey(requested).toLowerCase();
+            return stored.get(key) ?? stored.get(baseName(key)) ?? null;
+          };
+          const model = await this.parseModel(record.format, root, lookup);
+          entry.template = this.buildTemplate(record.id, { scene: model.scene, animations: model.clips }).template;
+        } else {
+          const gltf = await this.parse(root, companions);
+          entry.template = this.buildTemplate(record.id, gltf).template;
+        }
         entry.status = 'ready';
       } catch (e) {
         entry.status = 'error';
@@ -235,8 +293,8 @@ export class AssetManager implements AssetProvider {
   }
 
   /**
-   * Importiert Modelle aus einer Dateiauswahl. Jede .glb/.gltf-Datei ergibt ein Asset;
-   * alle übrigen Dateien gelten als mögliche Begleitdateien (.bin, Texturen).
+   * Importiert Modelle aus einer Dateiauswahl. Jede Modelldatei (.glb, .gltf, .fbx, .obj) ergibt ein
+   * Asset; alle übrigen Dateien gelten als mögliche Begleitdateien (.bin, .mtl, Texturen).
    */
   async importFiles(files: readonly File[], onProgress?: (p: ImportProgress) => void): Promise<ImportOutcome[]> {
     const sources: SourceFile[] = files.map((file) => ({
@@ -245,14 +303,14 @@ export class AssetManager implements AssetProvider {
       path: normalizeUri((file as File & { relativePath?: string }).relativePath || file.webkitRelativePath || file.name),
       file,
     }));
-    const roots = sources.filter((s) => ['glb', 'gltf'].includes(extensionOf(s.name)));
+    const roots = sources.filter((s) => isModelFile(s.name));
     const outcomes: ImportOutcome[] = [];
     if (roots.length === 0) {
-      const pending = sources.map((s) => PENDING_FORMATS[extensionOf(s.name)]).filter(Boolean);
+      const pending = [...new Set(sources.map((s) => PENDING_FORMATS[extensionOf(s.name)]).filter(Boolean))];
       const hint =
         pending.length > 0
-          ? `${[...new Set(pending)].join(', ')} wird noch nicht unterstützt. Bitte das Modell als GLB oder glTF exportieren.`
-          : 'Keine .glb- oder .gltf-Datei gefunden. Begleitdateien (.bin, Texturen) bitte zusammen mit der .gltf-Datei auswählen.';
+          ? `${pending.join(', ')} ${pending.length === 1 ? 'wird' : 'werden'} noch nicht unterstützt. Bitte das Modell als GLB, glTF, FBX oder OBJ exportieren.`
+          : 'Keine Modelldatei gefunden (.glb, .gltf, .fbx oder .obj). Begleitdateien (.bin, .mtl, Texturen) bitte zusammen mit der Modelldatei auswählen.';
       return [{ fileName: sources.map((s) => s.name).join(', ') || 'Auswahl', error: hint, warnings: [] }];
     }
     for (let i = 0; i < roots.length; i++) {
@@ -266,58 +324,95 @@ export class AssetManager implements AssetProvider {
   private async importOne(root: SourceFile, all: SourceFile[], report: (step: string) => void): Promise<ImportOutcome> {
     const warnings: string[] = [];
     const id = newId(ID_PREFIX.assetRecord);
-    const format = extensionOf(root.name) as 'glb' | 'gltf';
+    const format = extensionOf(root.name) as ModelFormat;
     try {
       report('Datei wird gelesen …');
-      const bytes = new Uint8Array(await root.file.arrayBuffer());
-      let json: unknown;
-      try {
-        json = format === 'glb' ? readGlbJson(bytes) : JSON.parse(new TextDecoder().decode(bytes));
-      } catch (e) {
-        throw new Error(
-          format === 'glb'
-            ? `Keine gültige GLB-Datei. ${describeError(e)}`
-            : 'Die .gltf-Datei enthält kein gültiges JSON. Möglicherweise ist die Datei beschädigt oder unvollständig.',
-        );
-      }
-      const version = (json as { asset?: { version?: string } })?.asset?.version;
-      if (version && !String(version).startsWith('2')) {
-        throw new Error(`glTF-Version ${version} wird nicht unterstützt. Bitte als glTF 2.0 exportieren.`);
-      }
-
-      // Begleitdateien zuordnen
-      const dependencies = listGltfDependencies(json);
-      const others = all.filter((s) => s !== root && !['glb', 'gltf'].includes(extensionOf(s.name)));
+      const others = all.filter((s) => s !== root && !isModelFile(s.name));
       const companions = new Map<string, Blob>();
-      const missing: string[] = [];
-      for (const dependency of dependencies) {
-        const match = resolveCompanion(dependency, root.path, others);
-        if (match) companions.set(dependency, match.file);
-        else missing.push(dependency);
-      }
-      if (missing.length > 0) {
-        throw new Error(
-          `Es fehlen ${missing.length === 1 ? 'eine Begleitdatei' : `${missing.length} Begleitdateien`}: ${missing.join(', ')}. ` +
-            'Bitte die .gltf-Datei zusammen mit allen zugehörigen .bin- und Texturdateien auswählen oder den ganzen Ordner ablegen.',
-        );
-      }
+      let source: { scene: Object3D; animations: AnimationClip[] };
+      let unit: { scale: number; name: string } | null = null;
 
-      report('Modell wird aufgebaut …');
-      const gltf = await this.parse(root.file, companions);
-      const { template, embedded } = this.buildTemplate(id, gltf);
+      if (format === 'glb' || format === 'gltf') {
+        const bytes = new Uint8Array(await root.file.arrayBuffer());
+        let json: unknown;
+        try {
+          json = format === 'glb' ? readGlbJson(bytes) : JSON.parse(new TextDecoder().decode(bytes));
+        } catch (e) {
+          throw new Error(
+            format === 'glb'
+              ? `Keine gültige GLB-Datei. ${describeError(e)}`
+              : 'Die .gltf-Datei enthält kein gültiges JSON. Möglicherweise ist die Datei beschädigt oder unvollständig.',
+          );
+        }
+        const version = (json as { asset?: { version?: string } })?.asset?.version;
+        if (version && !String(version).startsWith('2')) {
+          throw new Error(`glTF-Version ${version} wird nicht unterstützt. Bitte als glTF 2.0 exportieren.`);
+        }
+
+        // Begleitdateien zuordnen
+        const dependencies = listGltfDependencies(json);
+        const missing: string[] = [];
+        for (const dependency of dependencies) {
+          const match = resolveCompanion(dependency, root.path, others);
+          if (match) companions.set(dependency, match.file);
+          else missing.push(dependency);
+        }
+        if (missing.length > 0) {
+          throw new Error(
+            `Es fehlen ${missing.length === 1 ? 'eine Begleitdatei' : `${missing.length} Begleitdateien`}: ${missing.join(', ')}. ` +
+              'Bitte die .gltf-Datei zusammen mit allen zugehörigen .bin- und Texturdateien auswählen oder den ganzen Ordner ablegen.',
+          );
+        }
+
+        report('Modell wird aufgebaut …');
+        source = await this.parse(root.file, companions);
+      } else {
+        report('Modell wird aufgebaut …');
+        // FBX und OBJ: Die Lader nennen, welche Dateien sie brauchen; was fehlt, steht danach in den Hinweisen.
+        const lookup: CompanionLookup = (requested) => {
+          const key = companionKey(requested);
+          if (!key) return null;
+          const match = resolveCompanion(requested.replace(/\\/g, '/'), root.path, others);
+          return match ? { key, blob: match.file } : null;
+        };
+        const model = await this.parseModel(format, root.file, lookup);
+        for (const [path, blob] of model.used) companions.set(path, blob);
+        warnings.push(...model.notes);
+        source = { scene: model.scene, animations: model.clips };
+        if (model.unitScale !== null && model.unitName) unit = { scale: model.unitScale, name: model.unitName };
+      }
+      const { template, embedded } = this.buildTemplate(id, source);
 
       report('Modell wird analysiert …');
       const stats = collectStats(template.scene);
       const boneNames = collectBoneNames(template.scene);
       const rig = classifyRig(boneNames);
       const size = template.bounds.getSize(new Vector3());
+      if (![size.x, size.y, size.z].every((v) => Number.isFinite(v))) {
+        throw new Error('Die Abmessungen des Modells lassen sich nicht bestimmen: Die Datei enthält ungültige Zahlenwerte (etwa in Positionen oder Skalierungen).');
+      }
       let importScale = 1;
       const largest = Math.max(size.x, size.y, size.z);
-      if (largest > 40) {
-        importScale = 0.01;
+      if (unit && Math.abs(unit.scale - 1) > 1e-6) {
+        // FBX nennt seine Einheit. Manche Programme schreiben „Zentimeter“, obwohl in Metern modelliert wurde –
+        // erkennbar daran, dass das Modell nach der Umrechnung nur wenige Zentimeter groß wäre.
+        const scaled = largest * unit.scale;
+        if (unit.scale < 1 && scaled < 0.05 && largest >= 0.05) {
+          warnings.push(
+            `Die Datei nennt ${unit.name} als Einheit; danach wäre das Modell nur ${formatLength(scaled)} groß. Es wurde deshalb in Metern übernommen. ` +
+              'Der Maßstab lässt sich in den Asset-Einstellungen ändern.',
+          );
+        } else {
+          importScale = unit.scale;
+          warnings.push(`Die Datei verwendet ${unit.name} als Einheit; das Modell wurde auf ${formatPercent(unit.scale)} skaliert (Maßstab in den Asset-Einstellungen).`);
+        }
+      }
+      const effective = largest * importScale;
+      if (effective > 40) {
+        importScale *= 0.01;
         warnings.push('Das Modell ist sehr groß (vermutlich Zentimeter als Einheit) und wurde auf 1 % skaliert. Der Wert lässt sich in den Asset-Einstellungen ändern.');
-      } else if (largest < 0.02) {
-        importScale = 100;
+      } else if (effective < 0.02) {
+        importScale *= 100;
         warnings.push('Das Modell ist sehr klein und wurde um den Faktor 100 vergrößert. Der Wert lässt sich in den Asset-Einstellungen ändern.');
       }
       if (stats.meshes === 0) warnings.push('Das Modell enthält keine sichtbare Geometrie.');
@@ -398,6 +493,17 @@ export class AssetManager implements AssetProvider {
 }
 
 const _box = new Box3();
+
+function formatLength(meters: number): string {
+  const de = (v: number, digits: number) => v.toFixed(digits).replace('.', ',');
+  return meters < 0.01 ? `${de(meters * 1000, 1)} mm` : meters < 1 ? `${de(meters * 100, 1)} cm` : `${de(meters, 2)} m`;
+}
+
+function formatPercent(factor: number): string {
+  const percent = factor * 100;
+  const digits = percent >= 10 ? 0 : percent >= 1 ? 1 : 2;
+  return `${percent.toFixed(digits).replace('.', ',').replace(/,0+$/, '')} %`;
+}
 
 function describeError(e: unknown): string {
   if (e instanceof Error) return e.message;

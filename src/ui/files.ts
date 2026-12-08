@@ -1,6 +1,6 @@
 /** Dateiauswahl und Drag-and-drop – ohne Abhängigkeit von React. */
 
-export const MODEL_ACCEPT = '.glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.ktx2,.avif,.basis';
+export const MODEL_ACCEPT = '.glb,.gltf,.fbx,.obj,.mtl,.bin,.png,.jpg,.jpeg,.webp,.ktx2,.avif,.basis,.tga,.bmp,.gif';
 export const PROJECT_ACCEPT = '.previs,.zip,.json';
 
 export function pickFiles(options: { accept?: string; multiple?: boolean; directory?: boolean }): Promise<File[]> {

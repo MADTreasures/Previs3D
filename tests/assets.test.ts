@@ -3,22 +3,45 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, DirectionalLight, Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, PointLight, Vector3 } from 'three';
+import {
+  BoxGeometry,
+  DataTexture,
+  DirectionalLight,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  MeshPhongMaterial,
+  MeshStandardMaterial,
+  Object3D,
+  PerspectiveCamera,
+  PointLight,
+  Texture,
+  Vector3,
+} from 'three';
 import type { AssetRecord } from '../src/core/types';
 import {
+  FORMAT_LABELS,
   PENDING_FORMATS,
   REQUIRED_HUMANOID_SLOTS,
+  SUPPORTED_EXTENSIONS,
   baseName,
   classifyRig,
+  companionKey,
   dirName,
   extensionOf,
+  isModelFile,
   listGltfDependencies,
+  listObjLibraries,
   mimeOf,
   normalizeUri,
   readGlbJson,
   resolveCompanion,
+  sniffFbx,
   stripExtension,
 } from '../src/core/assets/analyze';
+import { convertMaterials, normalizeAsciiFbx, stripCommonClipPrefix } from '../src/engine/assets/formats';
+import { parseProject, serializeProject } from '../src/core/project/serialize';
 import { assetFileKey, normalizeAssetPath, readPackage, writePackage } from '../src/core/project/package';
 import { createEmptyProject, makeAssetInstance } from '../src/core/defaults';
 import { insertNode } from '../src/core/document';
@@ -103,9 +126,160 @@ describe('Dateinamen und Pfade beim Import', () => {
   });
 
   it('nennt verbreitete, noch nicht unterstützte Formate beim Namen', () => {
-    expect(PENDING_FORMATS.fbx).toBe('FBX');
-    expect(PENDING_FORMATS.obj).toBe('OBJ');
+    expect(PENDING_FORMATS.dae).toBe('Collada (DAE)');
+    expect(PENDING_FORMATS.vrm).toBe('VRM');
     expect(PENDING_FORMATS.glb).toBeUndefined();
+    // FBX und OBJ werden importiert und stehen deshalb nicht mehr auf der Liste
+    expect(PENDING_FORMATS.fbx).toBeUndefined();
+    expect(PENDING_FORMATS.obj).toBeUndefined();
+  });
+
+  it('erkennt Modelldateien der vier unterstützten Formate', () => {
+    expect([...SUPPORTED_EXTENSIONS]).toEqual(['glb', 'gltf', 'fbx', 'obj']);
+    expect(isModelFile('Figur.FBX')).toBe(true);
+    expect(isModelFile('kiste.obj')).toBe(true);
+    expect(isModelFile('szene.gltf')).toBe(true);
+    expect(isModelFile('kiste.mtl')).toBe(false);
+    expect(isModelFile('farbe.png')).toBe(false);
+    expect(isModelFile('modell.dae')).toBe(false);
+    expect(FORMAT_LABELS.fbx).toBe('FBX');
+    expect(FORMAT_LABELS.gltf).toBe('glTF');
+    expect(mimeOf('kiste.obj')).toBe('model/obj');
+    expect(mimeOf('kiste.mtl')).toBe('model/mtl');
+    expect(mimeOf('haut.tga')).toBe('image/x-tga');
+  });
+});
+
+describe('Begleitdateien von FBX und OBJ', () => {
+  it('liest die Materialdateien einer OBJ-Datei, auch mit Leerzeichen im Namen', () => {
+    const text = ['# Kommentar', 'mtllib kiste.mtl', 'o Kiste', 'v 0 0 0', '  mtllib  Meine Materialien.mtl  ', 'MTLLIB kiste.mtl', 'usemtl Holz', 'mtllibrary nein.mtl'].join('\r\n');
+    expect(listObjLibraries(text)).toEqual(['kiste.mtl', 'Meine Materialien.mtl']);
+    expect(listObjLibraries('v 0 0 0\nf 1 1 1\n')).toEqual([]);
+  });
+
+  it('behält von fremden Verzeichnispfaden nur den Dateinamen, saubere relative Pfade bleiben', () => {
+    expect(companionKey('C:\\Users\\anna\\Projekte\\Figur\\haut.png')).toBe('haut.png');
+    expect(companionKey('D:/Assets/tex/Haut farbig.tga')).toBe('Haut farbig.tga');
+    expect(companionKey('/home/anna/tex/haut.png')).toBe('haut.png');
+    expect(companionKey('..\\..\\tex\\haut.png')).toBe('haut.png');
+    expect(companionKey('../tex/haut.png')).toBe('haut.png');
+    expect(companionKey('file:///C:/tex/haut.png')).toBe('haut.png');
+    expect(companionKey('textures\\haut.png')).toBe('textures/haut.png');
+    expect(companionKey('kiste.fbm/kiste_farbe.png')).toBe('kiste.fbm/kiste_farbe.png');
+    expect(companionKey('./haut.png')).toBe('haut.png');
+    expect(companionKey('  haut.png ')).toBe('haut.png');
+    expect(companionKey('')).toBe('');
+  });
+
+  it('erkennt binäre und textuelle FBX-Dateien am Inhalt', () => {
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    expect(sniffFbx(bytes('Kaydara FBX Binary  \0\x1a\0'))).toBe('binary');
+    expect(sniffFbx(bytes('; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n'))).toBe('ascii');
+    expect(sniffFbx(bytes('FBXHeaderExtension:  {\n\tFBXVersion: 7400\n}'))).toBe('ascii');
+    expect(sniffFbx(bytes('Das ist kein Modell.'))).toBeNull();
+    expect(sniffFbx(bytes('glTF\x02\0\0\0'))).toBeNull();
+    expect(sniffFbx(new Uint8Array(0))).toBeNull();
+    expect(sniffFbx(sampleFile('blockfigur.fbx'))).toBe('binary');
+    expect(sniffFbx(sampleFile('blockfigur.glb'))).toBeNull();
+  });
+
+  it('kürzt Clipnamen aus Blender um den gemeinsamen Objektnamen', () => {
+    expect(stripCommonClipPrefix(['Armature|Winken', 'Armature|Kniebeuge'])).toEqual(['Winken', 'Kniebeuge']);
+    expect(stripCommonClipPrefix(['Fahnen_Rig|Wehen'])).toEqual(['Wehen']);
+    // unterschiedliche Vorsätze, kein Vorsatz oder leerer Rest: Namen bleiben
+    expect(stripCommonClipPrefix(['Armature|Gehen', 'Kamera|Fahrt'])).toEqual(['Armature|Gehen', 'Kamera|Fahrt']);
+    expect(stripCommonClipPrefix(['mixamo.com', 'Take 001'])).toEqual(['mixamo.com', 'Take 001']);
+    expect(stripCommonClipPrefix(['Armature|'])).toEqual(['Armature|']);
+    expect(stripCommonClipPrefix([])).toEqual([]);
+  });
+
+  it('bringt Zahlenlisten in FBX-Textdateien in die Schreibweise ohne Leerzeichen', () => {
+    const zeilen = [
+      '\tP: "Lcl Translation", "Lcl Translation", "", "A", 0, 0.625, 0',
+      '\t\tP: "DiffuseColor", "Color", "", "A", 0.8, 0.25, 1',
+      '\tP: "UnitScaleFactor", "double", "Number", "", 1',
+      '\tP: "DefaultCamera", "KString", "", "", "Producer Perspective"',
+      '\tP: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1',
+      '\tModel: 1000008, "Model::Deckel, links", "Mesh" {',
+      '\t\ta: 0.33, -0.025, 0.33',
+    ];
+    const erwartet = [
+      '\tP: "Lcl Translation", "Lcl Translation", "", "A",0,0.625,0',
+      '\t\tP: "DiffuseColor", "Color", "", "A",0.8,0.25,1',
+      '\tP: "UnitScaleFactor", "double", "Number", "",1',
+      // Texte, bereits passende Zeilen und alles außerhalb von Eigenschaften bleiben unverändert
+      '\tP: "DefaultCamera", "KString", "", "", "Producer Perspective"',
+      '\tP: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1',
+      '\tModel: 1000008, "Model::Deckel, links", "Mesh" {',
+      '\t\ta: 0.33, -0.025, 0.33',
+    ];
+    expect(normalizeAsciiFbx(zeilen.join('\n'))).toBe(erwartet.join('\n'));
+    // Windows-Zeilenenden bleiben erhalten
+    expect(normalizeAsciiFbx(zeilen.join('\r\n') + '\r\n')).toBe(erwartet.join('\r\n') + '\r\n');
+  });
+
+  it('wandelt Glanz-Materialien in PBR-Materialien um und löst Texturen ohne Bilddaten', () => {
+    const bild = new DataTexture(new Uint8Array([200, 120, 40, 255]), 1, 1);
+    const holz = new MeshPhongMaterial({ name: 'Holz', color: 0x4d4d4d, shininess: 25, map: bild });
+    const lack = new MeshPhongMaterial({ name: 'Lack', color: 0xcc2211, shininess: 100, map: new Texture(), normalMap: new Texture() });
+    const matt = new MeshLambertMaterial({ name: 'Matt', color: 0x336699 });
+    const szene = new Group();
+    const flaeche = new BoxGeometry(1, 1, 1);
+    szene.add(new Mesh(flaeche, holz), new Mesh(flaeche, [lack, matt]), new Mesh(flaeche, holz));
+
+    const ohneBild = convertMaterials(szene, 100, (name) => (name === 'Matt' ? { roughness: 0.3, metalness: 0.8 } : undefined));
+
+    expect(ohneBild).toBe(2); // Farb- und Normalentextur von „Lack“ tragen keine Bilddaten
+    const [a, b, c] = szene.children as Mesh[];
+    const holzNeu = a.material as MeshStandardMaterial;
+    expect(holzNeu.isMeshStandardMaterial).toBe(true);
+    expect(c.material).toBe(holzNeu); // dasselbe Material bleibt dasselbe
+    expect(holzNeu.name).toBe('Holz');
+    expect(holzNeu.map).toBe(bild);
+    expect(holzNeu.color.getHex()).toBe(0xffffff); // die Textur ersetzt die Grundfarbe
+    expect(holzNeu.roughness).toBeCloseTo(0.5, 6); // 1 − √(25 / 100)
+    expect(holzNeu.metalness).toBe(0);
+    const [lackNeu, mattNeu] = b.material as MeshStandardMaterial[];
+    expect(lackNeu.map).toBeNull();
+    expect(lackNeu.normalMap).toBeNull();
+    expect(lackNeu.color.getHex()).toBe(0xcc2211); // ohne brauchbare Textur bleibt die Grundfarbe
+    expect(lackNeu.roughness).toBeCloseTo(0.04, 6); // spiegelglatt, auf den kleinsten Wert begrenzt
+    expect(mattNeu.color.getHex()).toBe(0x336699);
+    expect(mattNeu.roughness).toBeCloseTo(0.3, 6);
+    expect(mattNeu.metalness).toBeCloseTo(0.8, 6);
+  });
+
+  it('speichert das Format FBX und OBJ im Projekt und leitet es bei fehlender Angabe aus dem Dateinamen ab', () => {
+    const doc = createEmptyProject();
+    const record = (id: string, format: AssetRecord['format'], rootFile: string): AssetRecord => ({
+      id,
+      name: id,
+      format,
+      rootFile,
+      files: [{ path: rootFile, size: 10, mime: mimeOf(rootFile) }],
+      importScale: 0.01,
+      importRotation: [0, 0, 0],
+      rigClass: 'none',
+      humanoidMap: {},
+      boneNames: [],
+      clips: [],
+      stats: { meshes: 1, triangles: 12, materials: 1, textures: 0, bones: 0 },
+      size: [1, 1, 1],
+      thumbnail: null,
+      importedAt: '2026-01-01T00:00:00.000Z',
+    });
+    doc.assets.a = record('a', 'fbx', 'Figur.fbx');
+    doc.assets.b = record('b', 'obj', 'kiste.obj');
+    const zurueck = parseProject(serializeProject(doc)).doc;
+    expect(zurueck.assets.a.format).toBe('fbx');
+    expect(zurueck.assets.b.format).toBe('obj');
+    // Unbekannte Formatangabe: aus der Endung der Hauptdatei
+    const roh = JSON.parse(serializeProject(doc));
+    roh.assets.a.format = 'unbekannt';
+    delete roh.assets.b.format;
+    const repariert = parseProject(JSON.stringify(roh)).doc;
+    expect(repariert.assets.a.format).toBe('fbx');
+    expect(repariert.assets.b.format).toBe('obj');
   });
 });
 

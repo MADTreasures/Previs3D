@@ -2,14 +2,20 @@ import type { HumanoidSlot, RigClass } from '../types';
 
 /**
  * Reine Hilfsfunktionen für den Asset-Import (ohne Browser- oder Three.js-Abhängigkeit):
- * Dateigruppen bilden, Begleitdateien einer glTF-Datei auflösen, Skelette einordnen.
+ * Dateigruppen bilden, Begleitdateien einer Modelldatei auflösen, Skelette einordnen.
  */
 
-export const SUPPORTED_EXTENSIONS = ['glb', 'gltf'] as const;
+/** Dateiendungen, die als Modell importiert werden. */
+export const SUPPORTED_EXTENSIONS = ['glb', 'gltf', 'fbx', 'obj'] as const;
+export type ModelFormat = (typeof SUPPORTED_EXTENSIONS)[number];
+export const FORMAT_LABELS: Record<ModelFormat, string> = { glb: 'GLB', gltf: 'glTF', fbx: 'FBX', obj: 'OBJ' };
+
+export function isModelFile(name: string): boolean {
+  return (SUPPORTED_EXTENSIONS as readonly string[]).includes(extensionOf(name));
+}
+
 /** Formate, die erkannt, aber (noch) nicht importiert werden. */
 export const PENDING_FORMATS: Record<string, string> = {
-  fbx: 'FBX',
-  obj: 'OBJ',
   dae: 'Collada (DAE)',
   blend: 'Blender-Dateien',
   usdz: 'USDZ',
@@ -52,6 +58,12 @@ const MIME: Record<string, string> = {
   avif: 'image/avif',
   ktx2: 'image/ktx2',
   basis: 'image/basis',
+  fbx: 'application/octet-stream',
+  obj: 'model/obj',
+  mtl: 'model/mtl',
+  tga: 'image/x-tga',
+  bmp: 'image/bmp',
+  gif: 'image/gif',
 };
 
 export function mimeOf(path: string): string {
@@ -103,6 +115,55 @@ export function listGltfDependencies(json: unknown): string[] {
     }
   }
   return out;
+}
+
+/**
+ * Materialdateien, auf die eine OBJ-Datei verweist (`mtllib …`), in Reihenfolge und ohne Duplikate.
+ * Der Rest der Zeile gilt als ein Dateiname – Namen mit Leerzeichen sind verbreitet.
+ */
+export function listObjLibraries(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!/^mtllib\s/i.test(line)) continue;
+    const name = line.slice(6).trim();
+    const key = name.toLowerCase();
+    if (name && !seen.has(key)) {
+      seen.add(key);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+/**
+ * Speicherpfad einer Begleitdatei, die FBX-, OBJ- oder MTL-Dateien verlangen.
+ * Solche Dateien nennen Texturen oft mit dem vollständigen Pfad des Rechners, auf dem sie entstanden
+ * sind („C:\\Users\\…“). Davon bleibt nur der Dateiname; ein sauberer relativer Pfad bleibt erhalten.
+ */
+export function companionKey(requested: string): string {
+  const raw = requested.trim().replace(/\\/g, '/');
+  const absolute = /^[a-z]:/i.test(raw) || raw.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(raw) || isRemoteUri(raw);
+  const path = normalizeUri(raw);
+  return absolute ? baseName(path) : path;
+}
+
+/** Erkennt FBX-Dateien am Anfang ihres Inhalts: binär („Kaydara FBX Binary“) oder Text. */
+export function sniffFbx(data: Uint8Array): 'binary' | 'ascii' | null {
+  const magic = 'Kaydara FBX Binary';
+  if (data.length >= magic.length) {
+    let binary = true;
+    for (let i = 0; i < magic.length; i++) {
+      if (data[i] !== magic.charCodeAt(i)) {
+        binary = false;
+        break;
+      }
+    }
+    if (binary) return 'binary';
+  }
+  const head = new TextDecoder().decode(data.subarray(0, Math.min(data.length, 4096)));
+  return /FBXHeaderExtension|FBXVersion|;\s*FBX\s/i.test(head) ? 'ascii' : null;
 }
 
 /** Liest den JSON-Teil einer GLB-Datei. Wirft bei ungültigem Aufbau. */

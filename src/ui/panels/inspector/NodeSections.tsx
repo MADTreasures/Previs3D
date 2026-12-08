@@ -2,7 +2,7 @@ import { Eye, Video } from 'lucide-react';
 import type { AssetNode, CameraNode, LightKind, LightNode, Vec3 } from '../../../core/types';
 import { LIGHT_KIND_LABELS } from '../../../core/defaults';
 import { focalLengthToFov, fovToFocalLength, lookAtQuat, rotateVec3 } from '../../../core/math';
-import { HUMANOID_SLOT_LABELS, REQUIRED_HUMANOID_SLOTS } from '../../../core/assets/analyze';
+import { FORMAT_LABELS, HUMANOID_SLOT_LABELS, REQUIRED_HUMANOID_SLOTS } from '../../../core/assets/analyze';
 import { getController, updateAssetSettings } from '../../../state/project';
 import { openRigMapping, setActiveCamera, setViewMode, updateNode, useStore, writeChannel, writeChannels } from '../../../state/store';
 import { Button, ColorField, NumberField, Row, Section, Segmented, Select, Slider, TextField, Toggle, Vec3Field } from '../../components/controls';
@@ -53,7 +53,7 @@ export function AssetSection({ node }: { node: AssetNode }) {
         <dl className="kv">
           <dt>Datei</dt>
           <dd title={asset.rootFile}>
-            {asset.rootFile} ({asset.format.toUpperCase()}, {asset.files.length} Datei{asset.files.length === 1 ? '' : 'en'})
+            {asset.rootFile} ({FORMAT_LABELS[asset.format]}, {asset.files.length} Datei{asset.files.length === 1 ? '' : 'en'})
           </dd>
           <dt>Geometrie</dt>
           <dd>

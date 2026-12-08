@@ -144,10 +144,11 @@ const FEATURES: { area: string; items: [Status, string, string?][] }[] = [
     area: 'Eigene Modelle',
     items: [
       ['ok', 'Import von GLB und glTF', 'mit Begleitdateien, Draco, Meshopt und KTX2; Materialien, Hierarchie, Skelett und Clips bleiben erhalten'],
+      ['ok', 'Import von FBX und OBJ', 'FBX mit Skelett, Clips und Texturen (eingebettet oder als Dateien); OBJ mit Materialdatei (.mtl) und Texturen'],
       ['ok', 'Asset-Übersicht mit Vorschaubild, mehrere Instanzen, Skalierungs-/Drehkorrektur'],
       ['ok', 'Einordnung des Skeletts', 'Humanoid erkannt · Skelett nicht zugeordnet · ohne Skelett'],
       ['pending', 'Lichter und Kameras aus Modelldateien übernehmen', 'werden beim Import ausgelassen und im Importbericht genannt'],
-      ['pending', 'FBX, OBJ, USD, VRM und weitere Formate'],
+      ['pending', 'Collada, USD, VRM und weitere Formate'],
     ],
   },
   {
@@ -316,8 +317,8 @@ export function ImportDialog() {
       </div>
       {!state.active && state.outcomes.length === 0 && <div className="note">Noch kein Import in dieser Sitzung.</div>}
       <div className="note" style={{ marginTop: 14 }}>
-        Unterstützt: <b>GLB</b> (alles in einer Datei) und <b>glTF</b> (.gltf mit .bin und Texturen – bitte alle Dateien gemeinsam auswählen oder den Ordner ablegen). FBX und OBJ sind noch nicht
-        verfügbar.
+        Unterstützt: <b>GLB</b> (alles in einer Datei), <b>glTF</b> (.gltf mit .bin und Texturen), <b>FBX</b> (Texturen eingebettet oder als eigene Dateien) und <b>OBJ</b> (mit .mtl und
+        Texturen). Begleitdateien bitte gemeinsam mit der Modelldatei auswählen oder den ganzen Ordner ablegen.
       </div>
     </Dialog>
   );

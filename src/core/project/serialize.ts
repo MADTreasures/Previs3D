@@ -41,6 +41,7 @@ import { channelsForNode } from '../animation/tracks';
 import { repairDocument } from '../document';
 import { MAX_DURATION, MAX_FPS, MIN_DURATION, MIN_FPS } from '../timeline';
 import { clamp, quatNormalize } from '../math';
+import { SUPPORTED_EXTENSIONS, extensionOf } from '../assets/analyze';
 
 /** Fehler beim Lesen einer Projektdatei – die Meldung ist für Anwender formuliert. */
 export class ProjectFormatError extends Error {
@@ -359,7 +360,7 @@ function normalizeAsset(id: string, raw: unknown): AssetRecord | null {
   return {
     id,
     name: str(raw.name, raw.rootFile),
-    format: oneOf(raw.format, ['glb', 'gltf'] as const, raw.rootFile.toLowerCase().endsWith('.gltf') ? 'gltf' : 'glb'),
+    format: oneOf(raw.format, SUPPORTED_EXTENSIONS, oneOf(extensionOf(raw.rootFile), SUPPORTED_EXTENSIONS, 'glb')),
     rootFile: raw.rootFile,
     files,
     importScale: num(raw.importScale, 1, 1e-6, 1e6),

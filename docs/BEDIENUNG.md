@@ -104,16 +104,36 @@ Figuren.
 
 ## 5. Eigene 3D-Modelle
 
-Unterstützt werden **GLB** (alles in einer Datei) und **glTF** (`.gltf` mit `.bin` und Texturen).
+Unterstützt werden **GLB** (alles in einer Datei), **glTF** (`.gltf` mit `.bin` und Texturen),
+**FBX** (Texturen eingebettet oder als eigene Dateien) und **OBJ** (mit Materialdatei `.mtl` und
+Texturen).
 
 - **Importieren:** Dateien ins Fenster ziehen oder **Projekt → 3D-Modell importieren** bzw. im
-  Reiter **Eigene** die Schaltfläche zum Auswählen. Bei `.gltf` alle Begleitdateien mit auswählen
-  oder gleich den ganzen Ordner ablegen (**glTF-Ordner importieren**).
+  Reiter **Eigene** die Schaltfläche zum Auswählen. Gehören Begleitdateien zum Modell (`.bin`,
+  `.mtl`, Texturen), alle zusammen auswählen oder gleich den ganzen Ordner ablegen
+  (**Projekt → Modellordner importieren**).
 - Ein Fortschrittsdialog zeigt jeden Schritt; Fehler (z. B. fehlende Begleitdatei) werden mit
   Dateinamen benannt. Nach dem Import steht das Modell in der Szene und die Ansicht richtet sich
   darauf aus.
 - Materialien, Texturen, Hierarchie, Skelett und Animationsclips bleiben erhalten. Komprimierte
-  Dateien (Draco, Meshopt, KTX2) werden gelesen.
+  glTF-Dateien (Draco, Meshopt, KTX2) werden gelesen.
+- **FBX:** binäre Dateien und Textdateien ab FBX 7 (in Blender, Maya, 3ds Max, Mixamo usw. der
+  übliche Export; ältere Dateien bitte als „FBX 2014“ oder neuer neu exportieren). Übernommen
+  werden Geometrie, Hierarchie, Skelett mit Gewichten und alle Clips der Datei. Die Einheit der
+  Datei (meist Zentimeter) wird automatisch in Meter umgerechnet; der Importbericht nennt den
+  Maßstab. Texturen dürfen eingebettet sein oder als eigene Dateien beiliegen – auch wenn die
+  FBX-Datei sie mit dem Pfad eines anderen Rechners nennt, genügt der gleiche Dateiname.
+- **OBJ:** die `.obj`-Datei zusammen mit ihrer `.mtl`-Datei und den Texturen auswählen. OBJ kennt
+  weder Skelett noch Animation und keine Einheit; wirkt das Modell hundertfach zu groß, wird es
+  als Zentimeter-Modell übernommen (siehe **Importkorrektur**). Linien und Punkte einer
+  OBJ-Datei werden ausgelassen.
+- FBX und OBJ beschreiben Oberflächen mit Farbe und Glanz statt mit den heute üblichen
+  PBR-Werten. Beim Import werden daraus Materialien der Anwendung: Farbe, Farb-, Normalen- und
+  Leuchttexturen sowie Transparenz bleiben, aus dem Glanzwert wird die Rauheit. Eine Farbtextur
+  ersetzt die Grundfarbe.
+- **Fehlt eine Textur oder die `.mtl`-Datei,** wird das Modell trotzdem importiert – ohne die
+  Textur bzw. mit einem neutralen Material. Der Importbericht nennt die fehlende Datei; wer das
+  Modell danach zusammen mit ihr erneut importiert, erhält es vollständig.
 - **Lichter und Kameras** aus einer Modelldatei werden nicht übernommen; der Importbericht nennt
   sie. Licht und Kameras legt man in der Szene an – so bleibt die Beleuchtung einstellbar und in
   allen Bildern gleich.
@@ -158,12 +178,14 @@ Unterstützt werden **GLB** (alles in einer Datei) und **glTF** (`.gltf` mit `.b
   als Humanoid und erscheint im Pose-Export; die Zuordnung gilt für alle Instanzen und wird im
   Projekt gespeichert.
 
-Zum Ausprobieren liegen drei eigene Modelle im Ordner `beispiel-assets/`: `blockfigur.glb` (Figur
-mit Skelett, Textur und zwei Clips), `fahne.glb` (nicht menschliches Skelett) und
-`kiste/kiste.gltf` (mit Begleitdateien).
+Zum Ausprobieren liegen eigene Modelle im Ordner `beispiel-assets/`: `blockfigur.glb` (Figur mit
+Skelett, Textur und zwei Clips) und dieselbe Figur als `blockfigur.fbx`, `fahne.glb` (nicht
+menschliches Skelett), `kiste/kiste.gltf` (mit Begleitdateien) und dieselbe Kiste als
+`kiste-obj/kiste.obj` (mit `.mtl` und Textur).
 
-Noch nicht verfügbar: FBX, OBJ und weitere Formate, das Übertragen von Posen der Standardfigur
-auf fremde Skelette (Retargeting) sowie das Übernehmen von Lichtern und Kameras aus Modelldateien.
+Noch nicht verfügbar: Collada, USD, VRM und weitere Formate, das Übertragen von Posen der
+Standardfigur auf fremde Skelette (Retargeting) sowie das Übernehmen von Lichtern und Kameras aus
+Modelldateien.
 
 ## 6. Licht, Umgebung, Darstellung
 

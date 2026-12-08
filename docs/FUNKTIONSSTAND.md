@@ -43,9 +43,21 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 
 ### Eigene 3D-Modelle
 
-- Import von **GLB** und **glTF 2.0** über Dateiauswahl, Ordnerauswahl und Drag-and-drop, mit
-  Begleitdateien (`.bin`, Texturen) und den Kompressionen Draco, Meshopt und KTX2/Basis.
+- Import von **GLB**, **glTF 2.0**, **FBX** und **OBJ** über Dateiauswahl, Ordnerauswahl und
+  Drag-and-drop, mit Begleitdateien (`.bin`, `.mtl`, Texturen); glTF auch mit den Kompressionen
+  Draco, Meshopt und KTX2/Basis.
 - Materialien, Texturen, Hierarchie, Skelett und Animationsclips bleiben erhalten.
+- **FBX** (binär und als Text, ab FBX 7): Geometrie, Hierarchie, Skelett mit Gewichten und alle
+  Clips der Datei; Texturen eingebettet oder als eigene Dateien, auch wenn die Datei sie mit dem
+  Pfad eines anderen Rechners nennt. Die Einheit der Datei wird in Meter umgerechnet; nennt eine
+  Datei Zentimeter, obwohl sie erkennbar in Metern modelliert ist, bleibt sie in Metern.
+- **OBJ** mit Materialdatei (`.mtl`) und Texturen; Vierecke und Vielecke, Dateien ohne Normalen
+  oder Texturkoordinaten, Namen mit Leerzeichen.
+- Die Glanz-Materialien beider Formate werden in PBR-Materialien umgerechnet (Farbe, Farb-,
+  Normalen- und Leuchttextur, Transparenz, Rauheit aus dem Glanzwert). Texturen in PNG, JPEG,
+  WebP, BMP, GIF und TGA.
+- Fehlt eine Textur oder die `.mtl`-Datei oder lässt sich ein Bild nicht lesen, wird das Modell
+  trotzdem importiert; der Importbericht nennt die Datei.
 - Fortschrittsanzeige, Importbericht mit verständlichen Fehlermeldungen (zum Beispiel fehlende
   Begleitdatei mit Dateinamen), Kamerafokus auf das neue Modell.
 - Asset-Übersicht mit Namen und Vorschaubild; mehrere unabhängige Instanzen je Modell.
@@ -128,7 +140,7 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 
 | Funktion | Stand heute |
 | --- | --- |
-| FBX, OBJ, USD, VRM und weitere Formate | Nur GLB und glTF. Andere Formate nennt der Importbericht beim Namen; Abhilfe: als GLB exportieren. |
+| Collada, USD, VRM und weitere Formate | Gelesen werden GLB, glTF, FBX und OBJ. Andere Formate nennt der Importbericht beim Namen; Abhilfe: als GLB oder FBX exportieren. |
 | Retargeting, IK für importierte Skelette | Posen der Standardfigur lassen sich nicht auf fremde Skelette übertragen. Importierte Skelette werden Knochen für Knochen gedreht (ohne Ziehen an Händen und Füßen). |
 | Lichter und Kameras aus Modelldateien übernehmen | Werden beim Import ausgelassen und im Importbericht genannt. |
 | Finger- und Gesichtssteuerung | Hände und Gesicht der Gliederpuppe sind starr; es gibt keine Finger- und Gesichtsgelenke. |
@@ -151,6 +163,19 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   übertragen. Je Instanz lassen sich über dem Grundclip bis zu sechs weitere Clips mischen.
 - Sehr große Modelle und Texturen sind durch den Speicher des Browsers begrenzt; es gibt keine
   automatische Vereinfachung.
+- **FBX** wird mit dem FBX-Lader von three.js gelesen, nicht mit dem FBX SDK von Autodesk. Geprüft
+  wurde mit Dateien aus Blender 4.0 (binär, FBX 7.4) und Assimp 5.3 (Text, FBX 7.5); Dateien aus
+  Maya, 3ds Max, Mixamo und anderen Programmen wurden hier nicht geprüft und können im Einzelfall
+  abweichen. Dateien vor FBX 7 werden mit einem Hinweis abgelehnt.
+- FBX und OBJ enthalten keine PBR-Werte. Rauheit entsteht aus dem Glanzwert, dessen Skala die
+  Programme verschieden schreiben; Metallanteil gibt es nur, wenn eine `.mtl`-Datei ihn als
+  Erweiterung (`Pm`) nennt. Materialien für bestimmte Renderer (z. B. Arnold) kommen nur mit
+  Farbe, Glanz, Leuchten, Transparenz und den zugehörigen Texturen an. Eine Farbtextur ersetzt
+  die Grundfarbe des Materials.
+- **OBJ** kennt weder Skelett noch Animation noch eine Einheit. Linien, Punkte und
+  Freiformflächen werden nicht übernommen.
+- Texturen in Formaten, die der Browser nicht darstellt (etwa TIFF, PSD, DDS, EXR), fehlen am
+  Modell; der Importbericht nennt sie.
 
 **Animation**
 
@@ -208,17 +233,19 @@ Alle Angaben stammen aus Läufen auf dem ausgelieferten Stand (Linux, Node 22).
 | Prüfung | Befehl | Ergebnis |
 | --- | --- | --- |
 | Typprüfung | `npm run typecheck` | ohne Meldungen |
-| Modultests | `npm test` | 146 Tests in 7 Dateien bestanden |
+| Modultests | `npm test` | 215 Tests in 10 Dateien bestanden |
 | Produktions-Build | `npm run build` | erfolgreich |
 | Abnahmeprüfung im Browser | `npm run test:abnahme` | 118 Einzelprüfungen, 0 Fehler |
 | Importprüfung im Browser | `npm run test:import` | 78 Einzelprüfungen, 0 Fehler (11 Fälle) |
-| Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 147 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
-| Dieselben drei Browser-Prüfungen gegen die gebaute Fassung | `npm run preview`, dann jeweils mit `PREVIS_URL=…` | 118, 78 und 147 Einzelprüfungen, 0 Fehler |
+| Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 148 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
+| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 168 Einzelprüfungen, 0 Fehler (5 Abschnitte) |
 
-Die drei Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
-Maus, Tastatur, Dateidialoge und Downloads und werten die erzeugten Dateien aus. Sie liefen
-einmal gegen den Entwicklungsserver und einmal gegen die gebaute Fassung. Gerendert wurde dabei
-mit Software-Rendering (SwiftShader), nicht mit einer Grafikkarte.
+Die vier Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
+Maus, Tastatur, Dateidialoge und Downloads und werten die erzeugten Dateien aus. Die genannten
+Zahlen stammen aus Läufen gegen die gebaute Fassung (`npm run build`, mit `PREVIS_URL=…`
+angesteuert); einzelne Abschnitte liefen während der Entwicklung zusätzlich gegen den
+Entwicklungsserver. Gerendert wurde dabei mit Software-Rendering (SwiftShader), nicht mit einer
+Grafikkarte.
 
 **Abnahmekriterien** (Anzahl bestandener Einzelprüfungen je Kriterium):
 
@@ -251,12 +278,25 @@ die Kriterien 6 bis 9 aufbauen, eine verlangt eine Browser-Konsole ohne Fehlerme
 | Kameras, Ansichten und Darstellung | perspektivische und orthografische Kamera, Sichtfeld und Brennweite, zweite Kamera als Ausgabekamera und im Exportdialog, Ansichten von vorn und von oben, gemerkte Ansicht, Kamera aus der Editoransicht, Bildrahmen und Kompositionshilfe, Seitenverhältnisse 16:9, 9:16, 1:1 und frei, Ton-Modus, Lichtschatten und Kontaktschatten, Ausgabevorschau in der Editoransicht, Qualitätsstufen, Hintergrundfarbe | 24/24 |
 | Animation: Keyframes bearbeiten | Keyframes setzen (manuell und Auto-Key), offene Änderung, Übergänge linear, weich, fließend und halten, Keyframes in der Timeline wählen, verschieben, kopieren, einfügen, löschen; Drehung, Skalierung, Lichtstärke, Pose, Sichtfeld und Zielpunkt der Kamera animieren; Animation entfernen | 20/20 |
 | Objekte an Figurengelenke heften | Objekt im Szenenbaum einer Figur unterordnen, an die Hand heften, Mitbewegen bei Posenwechsel, getrennte Objekte im Export, wieder lösen | 5/5 |
-| Eigene Modelle: Ablegen, Übersicht, Importkorrektur | Fehlermeldungen bei fehlenden Begleitdateien, beschädigter GLB-Datei und FBX; Drag-and-drop von glTF mit Begleitdateien und von mehreren Modellen; Einordnung der Skelette; Asset-Übersicht mit Namen und Vorschaubildern; weitere Instanzen; Importskalierung und -drehung ohne Eingriff ins Rig; Asset entfernen mit Rückfrage und Rückgängig | 21/21 |
+| Eigene Modelle: Ablegen, Übersicht, Importkorrektur | Fehlermeldungen bei fehlenden Begleitdateien, beschädigter GLB- und FBX-Datei und einem noch nicht unterstützten Format (Collada); Drag-and-drop von glTF mit Begleitdateien und von mehreren Modellen; Einordnung der Skelette; Asset-Übersicht mit Namen und Vorschaubildern; weitere Instanzen; Importskalierung und -drehung ohne Eingriff ins Rig; Asset entfernen mit Rückfrage und Rückgängig | 22/22 |
 | Exportziele: ZIP-Datei und Ordner auf dem Datenträger | Export über die Dateizugriffe von Chrome/Edge mit dem privaten Dateisystem des Browsers als Ziel: fortlaufend geschriebene ZIP-Datei, Ordner mit und ohne Unterordner, jeweils bytegleich mit dem Export in den Arbeitsspeicher; Abbruch verwirft das angefangene Archiv; eine geschlossene Dateiauswahl startet keinen Export | 9/9 |
 | Lokale Sicherung | Arbeitsstand mit importiertem Modell nach dem Neuladen der Seite: Projekt unverändert, Modell und Textur aus dem Speicher des Browsers geladen | 3/3 |
 
-Die 147. Einzelprüfung des Rundgangs verlangt eine Browser-Konsole ohne Fehlermeldungen über den
+Die 148. Einzelprüfung des Rundgangs verlangt eine Browser-Konsole ohne Fehlermeldungen über den
 ganzen Lauf.
+
+**Prüfung der Erweiterungen** – die nach der zweiten Ausbaustufe ergänzten Funktionen
+(bestandene Einzelprüfungen je Abschnitt):
+
+| Abschnitt | Geprüft | Bestanden |
+| --- | --- | --- |
+| Importierte Skelette posieren, Gelenke von Hand zuordnen | Pose-Modus für importierte Modelle (Taste P, Werkzeugleiste); Knochen per Klick und über die Liste wählen; Drehen über Zahlenfelder und Ring, lokal und global; Rückgängig und Wiederholen; einzelne Knochen und ganze Pose zurücksetzen; Knochendrehung zusätzlich zu einem laufenden Clip; Keyframes der Knochenpose mit Interpolation; Speichern und Öffnen; Gelenkzuordnung: lösen, automatisch erkennen, von Hand zuordnen bei unbekannten Knochennamen, fehlende Pflichtgelenke und doppelt vergebene Knochen; Wirkung auf den Pose-Export; Pose auf eine zweite Instanz übertragen; Skelett ohne Menschengestalt posieren | 48/48 |
+| Kurveneditor | Kurven je Komponente mit ihren Keyframes; Keyframes in Zeit und Wert ziehen; Übergänge über Anfasser frei formen; Vorlage „Überschwingen“; zurück auf linear; Kanäle und Komponenten ein- und ausblenden; Drehungen in Grad; Pose-Spuren als Verlaufskurve; jede Bearbeitung ein Schritt im Verlauf; Export wertet geformte Übergänge wie der Editor aus | 20/20 |
+| Animationsclips überblenden | zweiten Clip über den Grundclip legen; Ein- und Ausblendzeit, Gewicht und Dauer gegen berechnete Mischungen; nicht bewegte Knochen folgen dem Grundclip; Clip-Balken in der Timeline verschieben; bytegleiche Bilder nach Sprüngen auf der Timeline; Speichern und Öffnen; Clip entfernen | 18/18 |
+| Vorschauvideo exportieren | Einstellungen und Hinweise im Exportdialog; MP4 (H.264) und WebM (VP9), je Durchlauf eine Datei, zusätzlich zu den Bildern oder allein; kein Video beim Einzelbild; Angaben in `metadata.json` und `LIESMICH.txt`; Aufbau der Dateien (Bildzahl, Auflösung, Zeitstempel, Schlüsselbild); jedes mit ffmpeg dekodierte Videobild gegen das PNG desselben Frames; Bildfolgen mit und ohne Video bytegleich; Qualitätsstufen; ungerade Auflösung; Speichern und Öffnen | 32/32 |
+| Weitere Importformate: FBX und OBJ | FBX (binär aus Blender 4.0, als Text aus Assimp 5.3) mit Skelett, zwei Clips und Textur – eingebettet, beigelegt oder im Unterordner; Knochenlage beider Clips gegen eine in Blender ausgewertete Referenz und gegen dieselbe Figur als GLB; Einheiten; Posieren; OBJ mit und ohne Materialdatei, mit PNG- und TGA-Textur; fehlende und beschädigte Begleitdateien; beschädigte, veraltete und leere Dateien; Ablegen von GLB, FBX und OBJ in einem Zug; Speichern und Öffnen | 49/49 |
+
+Die 168. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen.
 
 **Importprüfung:** Jede komprimierte Fassung der beiden Beispielmodelle (Draco, Meshopt, KTX2 in
 zwei Verfahren) wird mit ihrem Original verglichen: Dreieckszahl, Skelett, Clips, geladene Textur,
@@ -273,9 +313,13 @@ Modelldatei nicht in die Szene gelangen und im Importbericht genannt werden.
   mit dem privaten Dateisystem des Browsers als Ziel. Die Auswahldialoge von Chrome/Edge selbst
   und das Schreiben in einen gewöhnlichen Ordner des Betriebssystems (Rechte, Netzlaufwerke,
   volle Datenträger) wurden nicht bedient.
-- **Fremde Modelle:** Getestet wurde mit den eigenen Beispielmodellen und deren komprimierten
-  Varianten. Dateien aus Mixamo, Blender, VRM-Werkzeugen oder Modellbörsen wurden nicht
+- **Fremde Modelle:** Getestet wurde mit den eigenen Beispielmodellen, deren komprimierten
+  Varianten und deren Umwandlungen nach FBX und OBJ (geschrieben von Blender 4.0 und
+  Assimp 5.3). Dateien aus Mixamo, Maya, 3ds Max, VRM-Werkzeugen oder Modellbörsen wurden nicht
   importiert; ihre Skelettbenennungen sind nur als Namenslisten in den Modultests abgedeckt.
+- **Videodateien in anderen Programmen:** Die exportierten Vorschauvideos wurden mit dem Browser
+  und mit ffmpeg gelesen und ausgewertet, aber nicht in Schnittprogrammen oder Videoplayern
+  anderer Systeme geöffnet.
 - **ComfyUI:** Die exportierten Dateien wurden nicht in einem ComfyUI-Workflow verwendet. Geprüft
   ist, dass sie der dokumentierten Kodierung entsprechen.
 - **Große Lasten:** Sehr lange Sequenzen, Auflösungen ab 4K und Szenen mit Hunderten Objekten

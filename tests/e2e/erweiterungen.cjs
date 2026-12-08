@@ -1190,6 +1190,512 @@ async function video(page, h, check) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// FBX und OBJ
+// ---------------------------------------------------------------------------------------------
+
+const MODELLE = path.join(__dirname, 'modelle');
+
+/** Rendert den aktuellen Frame: Farbbild und Objekt-ID-Bild (Silhouetten). */
+async function einzelbild(h, groesse = { width: 640, height: 360 }) {
+  const r = await h.exportiere({ range: { mode: 'current' }, passes: { rgb: true, depth: false, pose: false, mask: false, normal: false, objectId: true } }, groesse);
+  const namen = Object.keys(r.files);
+  const rgb = H.lesePng(r.files[namen.find((n) => n.startsWith('rgb/'))]);
+  const ids = H.lesePng(r.files[namen.find((n) => n.startsWith('object_id/'))]);
+  return { rgb, silhouette: H.maske(ids, (rr, g, b) => rr + g + b > 0) };
+}
+
+/** Mittlere Farbe eines Bildes innerhalb einer Maske. */
+function mittlereFarbe(bild, maske) {
+  const summe = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < maske.length; i++) {
+    if (!maske[i]) continue;
+    n++;
+    for (let k = 0; k < 3; k++) summe[k] += bild.data[i * 4 + k];
+  }
+  return summe.map((v) => (n ? v / n : 0));
+}
+
+/** Mittlere Abweichung zweier Bilder je Farbkanal innerhalb einer Maske (0 … 255). */
+function farbAbstand(a, b, maske) {
+  let summe = 0;
+  let n = 0;
+  for (let i = 0; i < maske.length; i++) {
+    if (!maske[i]) continue;
+    n++;
+    for (let k = 0; k < 3; k++) summe += Math.abs(a.data[i * 4 + k] - b.data[i * 4 + k]);
+  }
+  return n ? summe / (n * 3) : NaN;
+}
+
+const farbe = (c) => c.map((v) => Math.round(v)).join('/');
+
+/** Speichert das Projekt als Paket und öffnet es in einem leeren Projekt wieder. */
+async function speichernUndOeffnen(page, h, name) {
+  const paket = await h.ev(async () => {
+    const { blob } = await window.__previs.project.buildProjectPackage();
+    const u8 = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(bin);
+  });
+  await neuesProjekt(h);
+  await h.ev(async ([b64, n]) => window.__previs.project.openProjectData(Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)), n), [paket, name]);
+  await h.wait(500);
+  const status = await A(page, 'assetStatus');
+  const { unzipSync } = require('fflate');
+  return { status, dateien: Object.keys(unzipSync(new Uint8Array(Buffer.from(paket, 'base64')))).filter((n) => !n.endsWith('/')) };
+}
+
+async function formate(page, h, check) {
+  const K = (n) => 'mixamorig' + n;
+  const welt = (id, name) => A(page, 'knochenWelt', id, name);
+  const insZentrum = async (id) => {
+    await zeile(page, id).click();
+    await h.wait(150);
+    await feld(h, 'pos-0', 0);
+    await feld(h, 'pos-2', 0);
+  };
+  // Bezug aus Blender: Gelenklagen je Clip und Frame, mit denen blockfigur.fbx geschrieben wurde.
+  // three.js entfernt beim Laden den Doppelpunkt aus Knochennamen („mixamorig:Hips“ → „mixamorigHips“).
+  const blender = JSON.parse(fs.readFileSync(path.join(MODELLE, 'blockfigur-fbx-gelenke.json'), 'utf8')).clips;
+  const bezug = (clip) => Object.fromEntries(Object.entries(blender[clip]).map(([f, lagen]) => [f, Object.fromEntries(Object.entries(lagen).map(([n, p]) => [n.replace(':', ''), p]))]));
+  const KNOCHEN = Object.keys(bezug('Winken')[0]);
+  const FRAMES_WINKEN = Object.keys(blender.Winken).map(Number);
+  const FRAMES_BEUGE = Object.keys(blender.Kniebeuge).map(Number);
+  /** Gelenklagen einer Instanz zu mehreren Zeitpunkten eines Clips (Frame → Knochenname → Weltlage). */
+  const gelenkVerlauf = async (id, clip, frames) => {
+    await zeile(page, id).click();
+    await h.wait(150);
+    await h.tid('clip-select').selectOption(clip);
+    await h.wait(150);
+    const out = {};
+    for (const f of frames) {
+      await setzeFrame(h, f);
+      out[f] = {};
+      for (const n of KNOCHEN) out[f][n] = await welt(id, n);
+    }
+    return out;
+  };
+  const groessteAbweichung = (a, b, frames = Object.keys(a)) => {
+    let max = 0;
+    let wo = '';
+    for (const f of frames) {
+      for (const n of KNOCHEN) {
+        const d = a[f][n] && b[f][n] ? abstand(a[f][n], b[f][n]) : Infinity;
+        if (d > max) {
+          max = d;
+          wo = `${n.replace('mixamorig', '')} bei Frame ${f}`;
+        }
+      }
+    }
+    return { max, wo };
+  };
+  const mm = (v) => (v * 1000).toFixed(2);
+
+  // --- Bezug: die GLB-Fassung der Blockfigur -------------------------------------------------------
+  await neuesProjekt(h);
+  let e = await ablegen(page, h, [path.join(BEISPIELE, 'blockfigur.glb')]);
+  const glbId = e.instanzen[0].id;
+  await insZentrum(glbId);
+  await setzeFrame(h, 0);
+  const glbRuhe = await einzelbild(h);
+  const glbBeuge = await gelenkVerlauf(glbId, 'Kniebeuge', FRAMES_BEUGE);
+  await setzeFrame(h, 12);
+  const glbBildBeuge = await einzelbild(h);
+  const glbWinken = await gelenkVerlauf(glbId, 'Winken', FRAMES_WINKEN);
+  await setzeFrame(h, 12);
+  const glbPose = await poseExport(h);
+  const glbBildWinken = await einzelbild(h);
+
+  // --- FBX: Figur mit Skelett, eingebetteter Textur und zwei Clips (Blender-Export) ---------------
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [path.join(BEISPIELE, 'blockfigur.fbx')]);
+  let asset = e.assets[0];
+  check('FBX: Die Figur wird importiert und als FBX geführt', e.berichte.length === 1 && e.berichte[0].fehler === null && e.assets.length === 1 && asset.format === 'fbx' && asset.dateien.join() === 'blockfigur.fbx' && e.instanzen.length === 1, e.berichte[0].fehler ?? asset.dateien.join(', '));
+  check('FBX: Skelett als Humanoid erkannt, alle 22 Knochen vorhanden', asset.skelett === 'humanoid' && asset.knochen.length === 22 && asset.knochen.includes(K('Hips')) && asset.knochen.includes(K('RightHand')), `${asset.skelett}, ${asset.knochen.length} Knochen`);
+  check('FBX: beide Clips mit ihren Namen übernommen (ohne den Blender-Vorsatz „Armature|“)', asset.clips.join() === 'Winken,Kniebeuge', asset.clips.join(', '));
+  check('FBX: eingebettete Textur geladen', asset.texturen === 1, `${asset.texturen} Texturen`);
+  const fbxInfo = await h.ev(() => {
+    const a = Object.values(window.__previs.store.useStore.getState().doc.assets)[0];
+    return { scale: a.importScale, size: a.size, clips: a.clips };
+  });
+  check(
+    'FBX: Die Einheit der Datei (Zentimeter) wird umgerechnet – die Figur ist 1,77 m groß, der Bericht nennt den Maßstab',
+    Math.abs(fbxInfo.scale - 0.01) < 1e-9 && Math.abs(fbxInfo.size[1] - 1.77) < 0.02 && e.berichte[0].hinweise.some((t) => t.includes('Zentimeter') && t.includes('1 %')),
+    `Maßstab ${fbxInfo.scale}, Höhe ${fbxInfo.size[1].toFixed(3)} m – „${e.berichte[0].hinweise.join(' | ')}“`,
+  );
+  check('FBX: Clipdauern stimmen (Winken 2,0 s, Kniebeuge 1,6 s auf ganze Frames gerundet)', Math.abs(fbxInfo.clips[0].duration - 2) < 0.01 && Math.abs(fbxInfo.clips[1].duration - 1.6) < 0.05, fbxInfo.clips.map((c) => `${c.name} ${c.duration.toFixed(3)} s`).join(', '));
+  const fbxId = e.instanzen[0].id;
+  await insZentrum(fbxId);
+  await setzeFrame(h, 0);
+  const fbxRuhe = await einzelbild(h);
+  const flaeche = H.zaehle(glbRuhe.silhouette);
+  const umriss = H.unterschied(glbRuhe.silhouette, fbxRuhe.silhouette) / flaeche;
+  check('FBX: Die Silhouette der Figur deckt sich mit der GLB-Fassung', flaeche > 3000 && umriss < 0.02, `${flaeche} Bildpunkte, Abweichung ${(umriss * 100).toFixed(2)} %`);
+  const gemeinsam = glbRuhe.silhouette.map((v, i) => (v && fbxRuhe.silhouette[i] ? 1 : 0));
+  const abstandFarbe = farbAbstand(glbRuhe.rgb, fbxRuhe.rgb, gemeinsam);
+  check('FBX: Farben und Textur entsprechen der GLB-Fassung (Textur richtig herum, nicht abgedunkelt)', abstandFarbe < 14, `mittlere Abweichung ${abstandFarbe.toFixed(1)} von 255; mittlere Farbe GLB ${farbe(mittlereFarbe(glbRuhe.rgb, gemeinsam))}, FBX ${farbe(mittlereFarbe(fbxRuhe.rgb, gemeinsam))}`);
+  const fbxBeuge = await gelenkVerlauf(fbxId, 'Kniebeuge', FRAMES_BEUGE);
+  await setzeFrame(h, 12);
+  const fbxBildBeuge = await einzelbild(h);
+  const fbxWinken = await gelenkVerlauf(fbxId, 'Winken', FRAMES_WINKEN);
+  // Die Datei selbst: Blender hat jeden Frame ausgewertet und geschrieben – genau diese Lagen müssen erscheinen.
+  const dWinken = groessteAbweichung(bezug('Winken'), fbxWinken);
+  const dBeuge = groessteAbweichung(bezug('Kniebeuge'), fbxBeuge);
+  check(
+    'FBX: Beide Clips stellen alle 22 Knochen zu jedem Zeitpunkt so, wie Blender sie beim Schreiben der Datei ausgewertet hat',
+    KNOCHEN.length === 22 && FRAMES_WINKEN.length >= 8 && FRAMES_BEUGE.length >= 7 && dWinken.max < 0.0005 && dBeuge.max < 0.0005,
+    `${KNOCHEN.length} Knochen; Winken (${FRAMES_WINKEN.length} Zeitpunkte) höchstens ${mm(dWinken.max)} mm, Kniebeuge (${FRAMES_BEUGE.length} Zeitpunkte) höchstens ${mm(dBeuge.max)} mm`,
+  );
+  // Gegen die GLB-Fassung: An Stützstellen des Clips, die auf ganze Frames fallen, ist die Pose dieselbe. Dazwischen
+  // weicht sie leicht ab, weil Blender Drehungen beim Umwandeln komponentenweise interpoliert, glTF dagegen sphärisch.
+  const bewegt = abstand(fbxWinken[0][K('RightHand')], fbxWinken[12][K('RightHand')]);
+  let stuetz = groessteAbweichung(glbWinken, fbxWinken, [0, 12, 24, 36]);
+  let d = groessteAbweichung(glbWinken, fbxWinken);
+  check(
+    'FBX: Clip „Winken“ bewegt die Gelenke wie in der GLB-Fassung',
+    bewegt > 0.2 && stuetz.max < 0.001 && d.max < 0.02,
+    `Hand bewegt sich ${bewegt.toFixed(3)} m; an den Stützstellen (Frames 0, 12, 24, 36) höchstens ${mm(stuetz.max)} mm, dazwischen ${mm(d.max)} mm (${d.wo})`,
+  );
+  const senkung = fbxBeuge[0][K('Hips')][1] - fbxBeuge[12][K('Hips')][1];
+  stuetz = groessteAbweichung(glbBeuge, fbxBeuge, [0]);
+  d = groessteAbweichung(glbBeuge, fbxBeuge);
+  check(
+    'FBX: Clip „Kniebeuge“ ebenso (Becken, Beine, Arme)',
+    senkung > 0.1 && Math.abs(senkung - (glbBeuge[0][K('Hips')][1] - glbBeuge[12][K('Hips')][1])) < 0.005 && stuetz.max < 0.001 && d.max < 0.02,
+    `Becken senkt sich um ${senkung.toFixed(3)} m; an der Stützstelle (Frame 0) höchstens ${mm(stuetz.max)} mm, dazwischen ${mm(d.max)} mm (${d.wo})`,
+  );
+  await setzeFrame(h, 12);
+  const fbxPose = await poseExport(h);
+  const personGlb = glbPose.json.people[0];
+  const personFbx = fbxPose.json.people[0];
+  let poseAbstand = 0;
+  let punkte = 0;
+  if (personGlb && personFbx) {
+    for (let i = 0; i < 18; i++) {
+      if (personGlb.pose_keypoints_2d[i * 3 + 2] > 0 && personFbx.pose_keypoints_2d[i * 3 + 2] > 0) {
+        punkte++;
+        poseAbstand = Math.max(poseAbstand, Math.hypot(personGlb.pose_keypoints_2d[i * 3] - personFbx.pose_keypoints_2d[i * 3], personGlb.pose_keypoints_2d[i * 3 + 1] - personFbx.pose_keypoints_2d[i * 3 + 1]));
+      }
+    }
+  }
+  check('FBX: Die Figur erscheint im Pose-Export; ihre Körperpunkte liegen wie bei der GLB-Fassung (Frame 12 von „Winken“)', fbxPose.json.people.length === 1 && punkte >= 14 && poseAbstand < 0.5, `${punkte} gemeinsame Punkte, größter Abstand ${poseAbstand.toFixed(2)} Bildpunkte`);
+  const fbxBildWinken = await einzelbild(h);
+  const umrissWinken = H.unterschied(glbBildWinken.silhouette, fbxBildWinken.silhouette) / H.zaehle(glbBildWinken.silhouette);
+  const umrissBeuge = H.unterschied(glbBildBeuge.silhouette, fbxBildBeuge.silhouette) / H.zaehle(glbBildBeuge.silhouette);
+  check(
+    'FBX: Auch in der Bewegung deckt sich die Silhouette mit der GLB-Fassung – die Haut folgt dem Skelett',
+    H.unterschied(glbRuhe.silhouette, glbBildWinken.silhouette) / flaeche > 0.05 && umrissWinken < 0.02 && umrissBeuge < 0.04,
+    `Abweichung bei „Winken“ (Frame 12) ${(umrissWinken * 100).toFixed(2)} %, bei „Kniebeuge“ (Frame 12, zwischen zwei Stützstellen) ${(umrissBeuge * 100).toFixed(2)} %`,
+  );
+
+  // Knochen posieren wie bei jedem importierten Skelett
+  await zeile(page, fbxId).click();
+  await h.wait(150);
+  await setzeFrame(h, 0);
+  const handVor = await welt(fbxId, K('RightHand'));
+  await h.ev(([id, name]) => window.__previs.store.updateNode(id, 'Knochen drehen', (n) => void (n.bonePose[name] = [0, 0, 0.38268343, 0.92387953])), [fbxId, K('RightArm')]);
+  await h.wait(200);
+  const handNach = await welt(fbxId, K('RightHand'));
+  check('FBX: Knochen lassen sich posieren (Oberarm gedreht, Hand wandert)', abstand(handVor, handNach) > 0.2, `Hand bewegt um ${abstand(handVor, handNach).toFixed(3)} m`);
+  await h.ev(() => window.__previs.store.undo());
+  await h.wait(150);
+
+  // Speichern und Öffnen
+  await setzeFrame(h, 12);
+  const vorher = await einzelbild(h);
+  const dokVorher = await A(page, 'dokument');
+  let wieder = await speichernUndOeffnen(page, h, 'FBX-Test');
+  check('FBX: Das Projektpaket enthält die FBX-Datei; nach dem Öffnen ist das Modell wieder geladen', wieder.dateien.some((n) => n.endsWith('/blockfigur.fbx')) && wieder.status.length === 1 && wieder.status[0].status === 'ready', wieder.status.map((a) => `${a.name}: ${a.status}${a.fehler ? ' – ' + a.fehler : ''}`).join('; '));
+  let diff = H.vergleiche(dokVorher, await A(page, 'dokument'));
+  await setzeFrame(h, 12); // ein geöffnetes Projekt beginnt bei Frame 0
+  const nachher = await einzelbild(h);
+  const bildGleich = Buffer.compare(Buffer.from(vorher.rgb.data), Buffer.from(nachher.rgb.data)) === 0;
+  check('FBX: Projekt und Bild (Frame 12 des Clips) sind nach dem Öffnen unverändert', diff.length === 0 && bildGleich, diff.length ? diff.slice(0, 3).join('; ') : bildGleich ? '' : 'das Bild weicht ab');
+
+  // --- FBX mit Textur als eigener Datei ----------------------------------------------------------
+  const kisteFbx = path.join(MODELLE, 'kiste-textur.fbx');
+  const kisteTextur = path.join(MODELLE, 'kiste-textur.fbm', 'kiste_farbe.png');
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [kisteFbx]);
+  asset = e.assets[0];
+  check(
+    'FBX ohne seine Textur: Das Modell wird trotzdem importiert, der Bericht nennt die fehlende Datei',
+    e.berichte[0].fehler === null && !!asset && asset.texturen === 0 && asset.dateien.join() === 'kiste-textur.fbx' && e.berichte[0].hinweise.some((t) => t.includes('fehlt') && t.includes('kiste_farbe.png')),
+    e.berichte[0].fehler ?? e.berichte[0].hinweise.join(' | '),
+  );
+  await insZentrum(e.instanzen[0].id);
+  const ohneTextur = await einzelbild(h);
+  const farbeOhne = mittlereFarbe(ohneTextur.rgb, ohneTextur.silhouette);
+  check('FBX ohne seine Textur: Die Flächen erscheinen in der Grundfarbe, nicht schwarz', H.zaehle(ohneTextur.silhouette) > 1500 && Math.min(...farbeOhne) > 70, `mittlere Farbe ${farbe(farbeOhne)}`);
+
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [kisteFbx, kisteTextur]);
+  asset = e.assets[0];
+  check(
+    'FBX mit Textur als eigener Datei: Die Textur wird über ihren Dateinamen zugeordnet und mit dem Modell gespeichert',
+    e.berichte[0].fehler === null && asset.texturen === 1 && asset.dateien.join() === 'kiste-textur.fbx,kiste-textur.fbm/kiste_farbe.png' && !e.berichte[0].hinweise.some((t) => t.includes('fehlt')),
+    `${asset.dateien.join(', ')} – ${e.berichte[0].hinweise.join(' | ') || 'keine Hinweise außer dem Maßstab'}`,
+  );
+  check('FBX: Verzeichnisse des Rechners, auf dem die Datei entstand, gelangen nicht in die Dateiliste', asset.dateien.every((n) => !n.includes('home') && !n.startsWith('/') && !n.includes(':')), asset.dateien.join(', '));
+  const kisteId = e.instanzen[0].id;
+  await insZentrum(kisteId);
+  const mitTextur = await einzelbild(h);
+  const farbeMit = mittlereFarbe(mitTextur.rgb, mitTextur.silhouette);
+  check('FBX mit Textur: Die Kiste zeigt ihre Holztextur (deutlich mehr Rot als Blau)', farbeMit[0] > farbeMit[2] + 40 && farbeOhne[0] - farbeOhne[2] < 25, `mit Textur ${farbe(farbeMit)}, ohne ${farbe(farbeOhne)}`);
+  wieder = await speichernUndOeffnen(page, h, 'FBX-Textur');
+  const nachOeffnen = await einzelbild(h);
+  check(
+    'FBX mit Textur: Paket enthält Modell und Textur; nach dem Öffnen dasselbe Bild',
+    wieder.dateien.some((n) => n.endsWith('/kiste-textur.fbx')) && wieder.dateien.some((n) => n.endsWith('/kiste-textur.fbm/kiste_farbe.png')) && wieder.status[0].status === 'ready' && Buffer.compare(Buffer.from(mitTextur.rgb.data), Buffer.from(nachOeffnen.rgb.data)) === 0,
+    wieder.dateien.filter((n) => n.includes('kiste')).join(', '),
+  );
+
+  // Ordnerstruktur wie beim Ablegen eines ganzen Ordners
+  await neuesProjekt(h);
+  const ordner = await h.ev(
+    async (liste) => {
+      const files = liste.map((d) => {
+        const f = new File([Uint8Array.from(atob(d.b64), (c) => c.charCodeAt(0))], d.name);
+        Object.defineProperty(f, 'relativePath', { value: d.pfad, configurable: true });
+        return f;
+      });
+      const out = await window.__previs.project.importAssets(files);
+      return out.map((o) => ({ fehler: o.error ?? null, hinweise: o.warnings, dateien: o.record ? o.record.files.map((f) => f.path) : [], texturen: o.record ? o.record.stats.textures : 0 }));
+    },
+    [
+      { name: 'kiste-textur.fbx', pfad: 'export/kiste-textur.fbx', b64: fs.readFileSync(kisteFbx).toString('base64') },
+      { name: 'kiste_farbe.png', pfad: 'export/kiste-textur.fbm/kiste_farbe.png', b64: fs.readFileSync(kisteTextur).toString('base64') },
+      { name: 'kiste_farbe.png', pfad: 'export/alt/kiste_farbe.png', b64: Buffer.from('keine Bilddatei').toString('base64') },
+    ],
+  );
+  await h.wait(300);
+  if ((await zustand(h)).dialog === 'import') await h.tid('import-close').click();
+  check('FBX im Ordner: Die Textur wird über ihren Pfad relativ zur FBX-Datei gefunden, nicht über eine gleichnamige Datei nebenan', ordner.length === 1 && ordner[0].fehler === null && ordner[0].texturen === 1 && !ordner[0].hinweise.some((t) => t.includes('nicht lesen')), JSON.stringify(ordner[0]));
+
+  // --- FBX als Textdatei (aus Assimp): Zahlenlisten mit Leerzeichen, Einheit „Zentimeter“ bei Maßen in Metern ---
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [path.join(MODELLE, 'kiste-text.fbx'), kisteTextur]);
+  asset = e.assets[0];
+  const textInfo = await h.ev(() => {
+    const a = Object.values(window.__previs.store.useStore.getState().doc.assets)[0];
+    return a ? { scale: a.importScale, size: a.size } : null;
+  });
+  check(
+    'FBX als Textdatei: wird gelesen; beide Teile der Kiste stehen an ihrem Platz (0,66 × 0,65 × 0,66 m), die Textur ist zugeordnet',
+    e.berichte[0].fehler === null && !!asset && asset.format === 'fbx' && asset.texturen === 1 && asset.dateien.join() === 'kiste-text.fbx,kiste_farbe.png' && !!textInfo && abstand(textInfo.size, [0.66, 0.65, 0.66]) < 0.002,
+    e.berichte[0].fehler ?? `${asset.dateien.join(', ')}; Größe ${textInfo ? fest(textInfo.size, 3) : '–'} m`,
+  );
+  check(
+    'FBX als Textdatei: Die Datei nennt Zentimeter, ist aber in Metern modelliert – sie wird in Metern übernommen, der Bericht erklärt es',
+    !!textInfo && textInfo.scale === 1 && e.berichte[0].hinweise.some((t) => t.includes('Zentimeter') && t.includes('in Metern übernommen')),
+    `Maßstab ${textInfo ? textInfo.scale : '–'} – „${e.berichte[0].hinweise.join(' | ')}“`,
+  );
+  await insZentrum(e.instanzen[0].id);
+  const textBild = await einzelbild(h);
+  const umrissText = H.unterschied(mitTextur.silhouette, textBild.silhouette) / H.zaehle(mitTextur.silhouette);
+  const inBeiden = mitTextur.silhouette.map((v, i) => (v && textBild.silhouette[i] ? 1 : 0));
+  const abstandText = farbAbstand(mitTextur.rgb, textBild.rgb, inBeiden);
+  // Die Farben weichen etwas ab, weil beide Programme den Glanzwert des Materials verschieden schreiben.
+  check('FBX als Textdatei: Die Kiste sieht aus wie die binäre Fassung aus Blender (Umriss und Farben)', umrissText < 0.02 && abstandText < 20, `Umriss weicht um ${(umrissText * 100).toFixed(2)} % ab, Farben im Mittel um ${abstandText.toFixed(1)} von 255`);
+
+  // Skelett ohne Humanoid-Zuordnung
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [path.join(MODELLE, 'fahne.fbx')]);
+  asset = e.assets[0];
+  const fahneId = e.instanzen[0].id;
+  await zeile(page, fahneId).click();
+  await h.wait(150);
+  await setzeFrame(h, 0);
+  const spitze = asset.knochen[asset.knochen.length - 1];
+  const spitze0 = await welt(fahneId, spitze);
+  await setzeFrame(h, 12);
+  const spitze12 = await welt(fahneId, spitze);
+  check('FBX mit eigenem Skelett (Fahne): „Skelett nicht zugeordnet“, der Clip „Wehen“ bewegt die Knochen', e.berichte[0].fehler === null && asset.skelett === 'unmapped' && asset.clips.join() === 'Wehen' && abstand(spitze0, spitze12) > 0.02, `${asset.skelett}, Clips ${asset.clips.join(', ')}, Knochen „${spitze}“ bewegt um ${abstand(spitze0, spitze12).toFixed(3)} m`);
+
+  // --- OBJ ---------------------------------------------------------------------------------------
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [path.join(BEISPIELE, 'kiste', 'kiste.gltf'), path.join(BEISPIELE, 'kiste', 'kiste.bin'), path.join(BEISPIELE, 'kiste', 'kiste_farbe.png')]);
+  await insZentrum(e.instanzen[0].id);
+  const kisteGltf = await einzelbild(h);
+
+  const objOrdner = path.join(BEISPIELE, 'kiste-obj');
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [path.join(objOrdner, 'kiste.obj'), path.join(objOrdner, 'kiste.mtl'), path.join(objOrdner, 'kiste_farbe.png')]);
+  asset = e.assets[0];
+  check(
+    'OBJ: Modell mit Materialdatei und Textur wird importiert; alle drei Dateien gehören zum Asset',
+    e.berichte[0].fehler === null && asset.format === 'obj' && asset.dateien.join() === 'kiste.obj,kiste.mtl,kiste_farbe.png' && asset.texturen === 1 && asset.skelett === 'none' && e.berichte[0].hinweise.length === 0,
+    e.berichte[0].fehler ?? `${asset.dateien.join(', ')}; Hinweise: ${e.berichte[0].hinweise.join(' | ') || 'keine'}`,
+  );
+  await insZentrum(e.instanzen[0].id);
+  const kisteObj = await einzelbild(h);
+  const umrissObj = H.unterschied(kisteGltf.silhouette, kisteObj.silhouette) / H.zaehle(kisteGltf.silhouette);
+  const beide = kisteGltf.silhouette.map((v, i) => (v && kisteObj.silhouette[i] ? 1 : 0));
+  const abstandObj = farbAbstand(kisteGltf.rgb, kisteObj.rgb, beide);
+  check('OBJ: Form und Textur entsprechen der glTF-Fassung der Kiste', umrissObj < 0.02 && abstandObj < 14, `Silhouette ${(umrissObj * 100).toFixed(2)} % Abweichung, Farbe ${abstandObj.toFixed(1)} von 255`);
+  const objVorher = await einzelbild(h);
+  wieder = await speichernUndOeffnen(page, h, 'OBJ-Test');
+  const objNachher = await einzelbild(h);
+  check(
+    'OBJ: Paket enthält .obj, .mtl und Textur; nach dem Öffnen dasselbe Bild',
+    ['kiste.obj', 'kiste.mtl', 'kiste_farbe.png'].every((n) => wieder.dateien.some((d) => d.endsWith('/' + n))) && wieder.status[0].status === 'ready' && Buffer.compare(Buffer.from(objVorher.rgb.data), Buffer.from(objNachher.rgb.data)) === 0,
+    wieder.status.map((a) => `${a.name}: ${a.status}${a.fehler ? ' – ' + a.fehler : ''}`).join('; '),
+  );
+
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [path.join(objOrdner, 'kiste.obj')]);
+  check('OBJ ohne Materialdatei: Import mit neutralem Material, der Bericht nennt die fehlende .mtl-Datei', e.berichte[0].fehler === null && e.assets[0].texturen === 0 && e.berichte[0].hinweise.some((t) => t.includes('kiste.mtl') && t.includes('fehlt')), e.berichte[0].fehler ?? e.berichte[0].hinweise.join(' | '));
+  await insZentrum(e.instanzen[0].id);
+  const neutral = await einzelbild(h);
+  const farbeNeutral = mittlereFarbe(neutral.rgb, neutral.silhouette);
+  check('OBJ ohne Materialdatei: Die Kiste erscheint hell und farbneutral', Math.min(...farbeNeutral) > 90 && Math.max(...farbeNeutral) - Math.min(...farbeNeutral) < 30, `mittlere Farbe ${farbe(farbeNeutral)}`);
+
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [path.join(objOrdner, 'kiste.obj'), path.join(objOrdner, 'kiste.mtl')]);
+  check('OBJ mit Materialdatei, aber ohne Textur: Import gelingt, der Bericht nennt die fehlende Bilddatei', e.berichte[0].fehler === null && e.assets[0].dateien.join() === 'kiste.obj,kiste.mtl' && e.berichte[0].hinweise.some((t) => t.includes('kiste_farbe.png') && t.includes('fehlt')), e.berichte[0].fehler ?? e.berichte[0].hinweise.join(' | '));
+
+  // Von Hand geschriebene OBJ-Dateien: Vierecke ohne Normalen, Farben aus der .mtl, Texturpfad eines fremden Rechners
+  const wuerfel = (s) => {
+    const z = [];
+    for (const [x, y, zz] of [[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1], [-1, 2, -1], [1, 2, -1], [1, 2, 1], [-1, 2, 1]]) z.push(`v ${(x * s) / 2} ${(y * s) / 2} ${(zz * s) / 2}`);
+    return z;
+  };
+  const SEITEN = ['f 4 3 2 1', 'f 5 6 7 8', 'f 1 2 6 5', 'f 2 3 7 6', 'f 3 4 8 7', 'f 4 1 5 8'];
+  const rot = ['# rot', 'mtllib Meine Farben.mtl', 'o Block', ...wuerfel(0.8), 'usemtl Rot', 's off', ...SEITEN].join('\r\n');
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [
+    { name: 'block.obj', daten: Buffer.from(rot) },
+    { name: 'Meine Farben.mtl', daten: Buffer.from('newmtl Rot\r\nKd 0.85 0.08 0.06\r\nNs 250\r\nd 1\r\n') },
+  ]);
+  asset = e.assets[0];
+  await insZentrum(e.instanzen[0].id);
+  const rotBild = await einzelbild(h);
+  const farbeRot = mittlereFarbe(rotBild.rgb, rotBild.silhouette);
+  check('OBJ von Hand: Vierecke ohne Normalen, Materialdatei mit Leerzeichen im Namen – der Block erscheint in der Farbe aus der .mtl-Datei', e.berichte[0].fehler === null && asset.dateien.join() === 'block.obj,Meine Farben.mtl' && H.zaehle(rotBild.silhouette) > 1500 && farbeRot[0] > 2 * farbeRot[1] && farbeRot[0] > 2 * farbeRot[2] && farbeRot[0] > 90, `mittlere Farbe ${farbe(farbeRot)}, ${H.zaehle(rotBild.silhouette)} Bildpunkte`);
+
+  const mitPfad = ['mtllib block.mtl', ...wuerfel(0.8), 'vt 0 0', 'vt 1 0', 'vt 1 1', 'vt 0 1', 'usemtl Holz', 'f 4/1 3/2 2/3 1/4', 'f 5/1 6/2 7/3 8/4', 'f 1/1 2/2 6/3 5/4', 'f 2/1 3/2 7/3 6/4', 'f 3/1 4/2 8/3 7/4', 'f 4/1 1/2 5/3 8/4'].join('\n');
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [
+    { name: 'block.obj', daten: Buffer.from(mitPfad) },
+    { name: 'block.mtl', daten: Buffer.from('newmtl Holz\nKd 0.3 0.3 0.3\nmap_Kd -s 1 1 1 C:\\Users\\Anna Beispiel\\Projekte\\Kiste\\kiste_farbe.png\n') },
+    path.join(objOrdner, 'kiste_farbe.png'),
+  ]);
+  asset = e.assets[0];
+  await insZentrum(e.instanzen[0].id);
+  const pfadBild = await einzelbild(h);
+  const farbePfad = mittlereFarbe(pfadBild.rgb, pfadBild.silhouette);
+  check(
+    'OBJ von Hand: Ein Texturpfad eines fremden Rechners („C:\\Users\\…“) wird über den Dateinamen aufgelöst; gespeichert wird nur der Dateiname',
+    e.berichte[0].fehler === null && asset.texturen === 1 && asset.dateien.join() === 'block.obj,block.mtl,kiste_farbe.png' && e.berichte[0].hinweise.length === 0,
+    `${asset ? asset.dateien.join(', ') : ''}; Hinweise: ${e.berichte[0].hinweise.join(' | ') || 'keine'}`,
+  );
+  // Gegenprobe: derselbe Block mit Kd 1 1 1. Ersetzt die Textur die Grundfarbe, entsteht dasselbe Bild.
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [
+    { name: 'block.obj', daten: Buffer.from(mitPfad) },
+    { name: 'block.mtl', daten: Buffer.from('newmtl Holz\nKd 1 1 1\nmap_Kd kiste_farbe.png\n') },
+    path.join(objOrdner, 'kiste_farbe.png'),
+  ]);
+  await insZentrum(e.instanzen[0].id);
+  const hellBild = await einzelbild(h);
+  const farbeHell = mittlereFarbe(hellBild.rgb, hellBild.silhouette);
+  const abstandKd = farbAbstand(pfadBild.rgb, hellBild.rgb, pfadBild.silhouette);
+  check(
+    'OBJ von Hand: Die Textur ersetzt die Grundfarbe – „Kd 0.3“ dunkelt sie nicht ab (gleiches Bild wie mit „Kd 1“)',
+    H.zaehle(pfadBild.silhouette) > 1500 && farbePfad[0] > farbePfad[2] + 40 && abstandKd < 0.5,
+    `mittlere Farbe ${farbe(farbePfad)}, mit Kd 1: ${farbe(farbeHell)}; mittlere Abweichung ${abstandKd.toFixed(2)} von 255`,
+  );
+
+  // Texturformat TGA (liest nicht der Browser, sondern ein eigener Decoder): 4 × 4 Bildpunkte in Grün, von Hand geschrieben
+  const tgaKopf = Buffer.alloc(18);
+  tgaKopf[2] = 2; // unkomprimiert, Echtfarben
+  tgaKopf.writeUInt16LE(4, 12);
+  tgaKopf.writeUInt16LE(4, 14);
+  tgaKopf[16] = 24;
+  const tga = Buffer.concat([tgaKopf, Buffer.from(Array.from({ length: 16 }, () => [50, 210, 40]).flat())]); // Reihenfolge Blau, Grün, Rot
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [
+    { name: 'block.obj', daten: Buffer.from(mitPfad) },
+    { name: 'block.mtl', daten: Buffer.from('newmtl Holz\nKd 1 1 1\nmap_Kd gruen.tga\n') },
+    { name: 'gruen.tga', daten: tga },
+  ]);
+  asset = e.assets[0];
+  await insZentrum(e.instanzen[0].id);
+  const tgaBild = await einzelbild(h);
+  const farbeTga = mittlereFarbe(tgaBild.rgb, tgaBild.silhouette);
+  check(
+    'OBJ mit TGA-Textur: Die Textur wird gelesen und mit dem Modell gespeichert',
+    e.berichte[0].fehler === null && asset.texturen === 1 && asset.dateien.join() === 'block.obj,block.mtl,gruen.tga' && e.berichte[0].hinweise.length === 0 && farbeTga[1] > 2 * farbeTga[0] && farbeTga[1] > 2 * farbeTga[2] && farbeTga[1] > 80,
+    `${asset.dateien.join(', ')}; mittlere Farbe ${farbe(farbeTga)}; Hinweise: ${e.berichte[0].hinweise.join(' | ') || 'keine'}`,
+  );
+
+  // Beschädigte Bilddatei: Das Modell kommt trotzdem, in seiner Grundfarbe, und der Bericht nennt die Datei
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [
+    { name: 'block.obj', daten: Buffer.from(mitPfad) },
+    { name: 'block.mtl', daten: Buffer.from('newmtl Holz\nKd 0.1 0.25 0.9\nmap_Kd kaputt.png\n') },
+    { name: 'kaputt.png', daten: Buffer.from('Das ist keine Bilddatei.') },
+  ]);
+  asset = e.assets[0];
+  const kaputtOk = e.berichte[0].fehler === null && !!asset;
+  let farbeKaputt = [0, 0, 0];
+  if (kaputtOk) {
+    await insZentrum(e.instanzen[0].id);
+    const kaputtBild = await einzelbild(h);
+    farbeKaputt = mittlereFarbe(kaputtBild.rgb, kaputtBild.silhouette);
+  }
+  check(
+    'OBJ mit beschädigter Textur: Import gelingt, der Bericht nennt die unlesbare Datei, die Flächen zeigen die Grundfarbe',
+    kaputtOk && asset.texturen === 0 && e.berichte[0].hinweise.some((t) => t.includes('kaputt.png') && t.includes('nicht lesen')) && farbeKaputt[2] > 2 * farbeKaputt[0] && farbeKaputt[2] > 60,
+    `${e.berichte[0].fehler ?? e.berichte[0].hinweise.join(' | ')}; mittlere Farbe ${farbe(farbeKaputt)}`,
+  );
+
+  // Maßstab: Modell in Zentimetern
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [{ name: 'gross.obj', daten: Buffer.from([...wuerfel(180), ...SEITEN].join('\n')) }]);
+  const gross = await h.ev(() => {
+    const a = Object.values(window.__previs.store.useStore.getState().doc.assets)[0];
+    return { scale: a.importScale, size: a.size };
+  });
+  check('OBJ in Zentimetern (180 Einheiten hoch): wird auf 1 % skaliert, der Bericht sagt es', Math.abs(gross.scale - 0.01) < 1e-9 && Math.abs(gross.size[1] - 1.8) < 1e-6 && e.berichte[0].hinweise.some((t) => t.includes('1 %')), `Maßstab ${gross.scale}, Höhe ${gross.size[1].toFixed(2)} m`);
+
+  // --- Fehlerfälle -------------------------------------------------------------------------------
+  const abgelehnt = async (titel, dateien, muster) => {
+    await neuesProjekt(h);
+    const r = await ablegen(page, h, dateien);
+    const fehler = r.berichte.map((b) => b.fehler).filter(Boolean);
+    check(titel, r.assets.length === 0 && r.instanzen.length === 0 && fehler.length === 1 && muster.every((m) => fehler[0].includes(m)), fehler[0] ?? 'kein Fehler gemeldet');
+  };
+  const echtesFbx = fs.readFileSync(path.join(BEISPIELE, 'blockfigur.fbx'));
+  await abgelehnt('Eine Textdatei mit der Endung .fbx wird verständlich abgelehnt', [{ name: 'notiz.fbx', daten: Buffer.from('Das ist kein Modell.') }], ['Keine gültige FBX-Datei']);
+  await abgelehnt('Eine abgeschnittene FBX-Datei wird verständlich abgelehnt', [{ name: 'halb.fbx', daten: echtesFbx.subarray(0, 3000) }], ['FBX-Datei', 'beschädigt']);
+  await abgelehnt(
+    'Eine veraltete FBX-Textdatei (Version 6.1) wird mit Hinweis auf die Version abgelehnt',
+    [{ name: 'alt.fbx', daten: Buffer.from('; FBX 6.1.0 project file\n; ----------------------------------------------------\n\nFBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 6100\n}\n') }],
+    ['FBX-Version 6.1', 'nicht unterstützt'],
+  );
+  await abgelehnt('Eine OBJ-Datei ohne Flächen wird abgelehnt', [{ name: 'leer.obj', daten: Buffer.from('# nichts\nKein Modell, nur Text.\n') }], ['keine Flächen']);
+  await abgelehnt('Eine OBJ-Datei nur aus Linien wird abgelehnt', [{ name: 'linien.obj', daten: Buffer.from('v 0 0 0\nv 1 0 0\nv 1 1 0\nl 1 2 3\n') }], ['nur Linien oder Punkte']);
+  await abgelehnt('Eine OBJ-Datei mit unlesbaren Koordinaten wird abgelehnt, statt ein Modell ohne Größe anzulegen', [{ name: 'kaputt.obj', daten: Buffer.from('v 0 0 0\nv 1 x 0\nv 1 1 0\nf 1 2 3\n') }], ['ungültige Zahlenwerte']);
+  await abgelehnt('Collada (.dae) ist weiterhin nicht verfügbar – der Bericht nennt das Format und die unterstützten', [{ name: 'modell.dae', daten: Buffer.from('<COLLADA/>') }], ['Collada', 'noch nicht unterstützt', 'FBX', 'OBJ']);
+
+  // Mehrere Formate auf einmal
+  await neuesProjekt(h);
+  e = await ablegen(page, h, [path.join(BEISPIELE, 'blockfigur.glb'), path.join(BEISPIELE, 'blockfigur.fbx'), path.join(objOrdner, 'kiste.obj'), path.join(objOrdner, 'kiste.mtl'), path.join(objOrdner, 'kiste_farbe.png')]);
+  check('GLB, FBX und OBJ lassen sich in einem Zug ablegen: drei Modelle, drei Instanzen', e.assets.length === 3 && e.instanzen.length === 3 && e.assets.map((a) => a.format).sort().join() === 'fbx,glb,obj' && e.berichte.every((b) => b.fehler === null), e.assets.map((a) => `${a.name} (${a.format})`).join(', '));
+
+  // Oberfläche
+  await h.tid('library-tab-assets').click();
+  await h.wait(200);
+  const karten = await page.locator('.asset-card').allInnerTexts();
+  check('Die Asset-Übersicht nennt das Format jedes Modells', ['GLB', 'FBX', 'OBJ'].every((f) => karten.some((t) => t.includes(f))), karten.map((t) => t.replace(/\s+/g, ' ').slice(0, 40)).join(' | '));
+  const bibliothek = (await h.tid('library').innerText()).replace(/\s+/g, ' ');
+  check('Die Bibliothek nennt FBX und OBJ als unterstützt; als ausstehend bleiben nur andere Formate', /GLB, glTF, FBX oder OBJ/.test(bibliothek) && /Collada \(DAE\).*ausstehend/i.test(bibliothek) && !/FBX, OBJ, Collada/.test(bibliothek), bibliothek.slice(bibliothek.indexOf('Weitere Formate'), bibliothek.indexOf('Weitere Formate') + 120));
+}
+
+// ---------------------------------------------------------------------------------------------
 // Ablauf
 // ---------------------------------------------------------------------------------------------
 
@@ -1198,6 +1704,7 @@ const ABSCHNITTE = [
   { titel: 'Kurveneditor: Wertverlauf bearbeiten, Übergänge formen', lauf: kurven },
   { titel: 'Animationsclips überblenden', lauf: clips },
   { titel: 'Vorschauvideo exportieren', lauf: video },
+  { titel: 'Weitere Importformate: FBX und OBJ', lauf: formate },
 ].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
 
 async function main() {
