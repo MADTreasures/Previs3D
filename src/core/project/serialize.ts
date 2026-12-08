@@ -605,7 +605,7 @@ export function parseProject(input: string | unknown): ParsedProject {
       quality: oneOf(video.quality, ['low', 'medium', 'high'] as const, eD.video.quality),
       only: bool(video.only, eD.video.only),
     },
-    target: oneOf(e.target, ['zip', 'folder'] as const, eD.target),
+    target: oneOf(e.target, ['zip', 'folder', 'comfyui'] as const, eD.target),
     cameraId: isStr(e.cameraId) && doc.nodes[e.cameraId]?.type === 'camera' ? e.cameraId : null,
   };
 

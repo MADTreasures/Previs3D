@@ -6,3 +6,8 @@ dist/
 coverage/
 /test-results/
 /tmp/
+__pycache__/
+*.pyc
+# Custom-Node-Paket: eigene Einstellungen (können einen Zugangsschlüssel enthalten) und empfangene Referenzstände
+/comfyui/previs_bridge/config.json
+/comfyui/previs_bridge/eingang/

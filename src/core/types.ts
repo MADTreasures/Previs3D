@@ -442,6 +442,8 @@ export type ExportPassId = 'rgb' | 'depth' | 'pose' | 'mask' | 'normal' | 'objec
 export type VideoFormat = 'auto' | 'mp4' | 'webm';
 export type VideoQuality = 'low' | 'medium' | 'high';
 
+export type ExportTarget = 'zip' | 'folder' | 'comfyui';
+
 export interface ExportSettings {
   passes: Record<ExportPassId, boolean>;
   range: {
@@ -503,7 +505,12 @@ export interface ExportSettings {
     /** Nur die Videos speichern – ohne Bildfolgen. */
     only: boolean;
   };
-  target: 'zip' | 'folder';
+  /**
+   * Ziel des Exports: ZIP-Datei, Ordner oder direkte Übertragung an ComfyUI (Custom-Node-Paket
+   * „Previs Bridge“). Adresse und Kanal der Verbindung gehören zum Rechner, nicht zum Projekt,
+   * und stehen deshalb nicht hier (siehe src/bridge/settings.ts).
+   */
+  target: ExportTarget;
   /** Kamera für den Export; null = aktive Ausgabekamera. */
   cameraId: string | null;
 }

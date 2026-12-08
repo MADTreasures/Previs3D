@@ -4,16 +4,21 @@
  * Bedient die echte Anwendung in einem Browser ohne Fenster und prüft die Funktionen, die nach den
  * ersten beiden Ausbaustufen hinzugekommen sind: importierte Skelette posieren und Gelenke von Hand
  * zuordnen, Kurveneditor und Clip-Überblendung, Vorschauvideo, FBX- und OBJ-Import, Konturen,
- * Lineart und Canny, mehrere Kameras in einem Exportlauf, Finger und Gesicht.
+ * Lineart und Canny, direkte Übertragung an ComfyUI, mehrere Kameras in einem Exportlauf, Finger und Gesicht.
  *
  * Voraussetzungen und Umgebungsvariablen wie bei der Abnahmeprüfung (siehe abnahme.cjs).
  * PREVIS_NUR=<Text> beschränkt den Lauf auf Abschnitte, deren Titel den Text enthält.
+ * PREVIS_PYTHON=<Programm> nennt ein Python mit OpenCV für den Gegenversuch zu den Canny-Kanten.
+ * PREVIS_BRIDGE_PYTHON=<Programm> nennt ein Python mit numpy, Pillow und aiohttp (wie ComfyUI es
+ * mitbringt) für die Prüfung der ComfyUI-Übertragung; ohne ein solches Python entfällt dieser Teil.
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const H = require('./hilfen.cjs');
 
 const BEISPIELE = path.join(H.ROOT, 'beispiel-assets');
@@ -2049,6 +2054,497 @@ async function linien(page, h, check) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// 7. Direkte Übertragung an ComfyUI (Custom-Node-Paket „Previs Bridge“)
+// ---------------------------------------------------------------------------------------------
+
+/** Python für das Custom-Node-Paket: mit numpy, Pillow und aiohttp, wie ComfyUI sie mitbringt. */
+function pythonFuerBridge() {
+  const probe = 'import numpy, PIL, aiohttp\ntry:\n    import torch\n    print("torch", torch.__version__)\nexcept Exception:\n    print("ohne")';
+  for (const programm of [process.env.PREVIS_BRIDGE_PYTHON, process.env.PREVIS_PYTHON, 'python3', 'python'].filter(Boolean)) {
+    const r = spawnSync(programm, ['-c', probe], { encoding: 'utf8' });
+    if (r.status === 0) return { programm, torch: r.stdout.trim().startsWith('torch') ? r.stdout.trim().slice(6) : null };
+  }
+  return null;
+}
+
+/**
+ * Startet den Ersatz-Wirt comfyui/tests/mini_comfy.py: Er lädt das Paket so, wie ComfyUI es lädt,
+ * öffnet den Bridge-Server und einen zweiten Port, der sich wie der von ComfyUI verhält (eigene
+ * Herkunftsprüfung bzw. --enable-cors-header), und führt Workflows mit der Bridge-Node aus.
+ */
+function starteWirt(python, optionen = {}) {
+  const eingang = fs.mkdtempSync(path.join(os.tmpdir(), 'previs-bridge-'));
+  const args = [path.join(H.ROOT, 'comfyui', 'tests', 'mini_comfy.py'), 'serve', '--package', path.join(H.ROOT, 'comfyui', 'previs_bridge'), '--input', eingang];
+  if (optionen.cors) args.push('--cors', optionen.cors);
+  const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
+  for (const name of Object.keys(env)) if (name.startsWith('PREVIS_BRIDGE_')) delete env[name];
+  Object.assign(env, optionen.env ?? {});
+  const kind = spawn(python.programm, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let beendet = false;
+  const ende = new Promise((resolve) =>
+    kind.once('exit', () => {
+      beendet = true;
+      resolve();
+    }),
+  );
+  const stop = async () => {
+    if (!beendet) {
+      kind.stdin.end();
+      const zeit = setTimeout(() => kind.kill(), 8000);
+      await ende;
+      clearTimeout(zeit);
+    }
+    fs.rmSync(eingang, { recursive: true, force: true });
+  };
+  return new Promise((resolve, reject) => {
+    let aus = '';
+    let fehler = '';
+    const letzte = () => fehler.trim().split('\n').pop() ?? '';
+    const zeit = setTimeout(() => {
+      kind.kill();
+      reject(new Error('Der Ersatz-Wirt für ComfyUI ist nicht gestartet. ' + letzte()));
+    }, 180000);
+    kind.stderr.on('data', (d) => {
+      fehler += d;
+    });
+    kind.stdout.on('data', (d) => {
+      aus += d;
+      const umbruch = aus.indexOf('\n');
+      if (umbruch < 0) return;
+      clearTimeout(zeit);
+      try {
+        resolve({ info: JSON.parse(aus.slice(0, umbruch)), eingang, stop });
+      } catch {
+        reject(new Error('Unerwartete Ausgabe des Ersatz-Wirts: ' + aus.slice(0, 200)));
+      }
+    });
+    kind.once('exit', (code) => {
+      clearTimeout(zeit);
+      reject(new Error(`Der Ersatz-Wirt für ComfyUI hat sich beendet (${code}). ${letzte()}`));
+    });
+  });
+}
+
+/** Ausgänge der Node „Previs Bridge“ in ihrer Reihenfolge. */
+const BRIDGE_AUSGAENGE = ['rgb', 'depth', 'pose', 'mask', 'normal', 'object_id', 'contour', 'lineart', 'canny', 'fps', 'frame_count', 'width', 'height', 'info'];
+
+/** Workflow im API-Format von ComfyUI: die Bridge-Node und ein Abnehmer für die genannten Ausgänge. */
+function bridgeWorkflow(kanal, ausgaenge, eingaben = {}) {
+  const abnehmer = {};
+  ausgaenge.forEach((name, i) => {
+    abnehmer['wert' + (i + 1)] = ['1', BRIDGE_AUSGAENGE.indexOf(name)];
+  });
+  return { 1: { class_type: 'PrevisBridge', inputs: { kanal, stand: 'aktuell', maske: '', kamera: '', ...eingaben } }, 2: { class_type: 'MiniSink', inputs: abnehmer } };
+}
+
+async function wirtAnfrage(wirt, pfad, daten) {
+  const antwort = await fetch(wirt.info.comfy + pfad, daten === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(daten) });
+  return antwort.json();
+}
+
+/** Führt einen Workflow mit der Bridge-Node im Ersatz-Wirt aus und liefert die abgenommenen Ausgänge nach Namen. */
+async function fuehreAus(wirt, ausgaenge, workflow) {
+  const antwort = await wirtAnfrage(wirt, '/mini/prompt', { prompt: workflow });
+  if (!antwort.ok) return { fehler: antwort.error.message, ausgefuehrt: [], werte: {} };
+  const abgenommen = antwort.results['2'] ?? {};
+  return { fehler: null, ausgefuehrt: antwort.executed, werte: Object.fromEntries(ausgaenge.map((name, i) => [name, abgenommen['wert' + (i + 1)]])) };
+}
+
+const sha256 = (daten) => crypto.createHash('sha256').update(daten).digest('hex');
+
+/** Prüfsumme der Farbwerte (RGB, 8 Bit) einer PNG-Datei – so muss die Node das Bild als IMAGE liefern. */
+function farbSumme(png) {
+  const bild = H.lesePng(png);
+  const n = bild.width * bild.height;
+  const out = Buffer.alloc(n * 3);
+  for (let i = 0, p = 0, q = 0; i < n; i++, p += 4) {
+    out[q++] = bild.data[p];
+    out[q++] = bild.data[p + 1];
+    out[q++] = bild.data[p + 2];
+  }
+  return sha256(out);
+}
+
+/** Prüfsumme der Graustufen (8 Bit) einer PNG-Datei – so muss die Node das Bild als MASK liefern. */
+function grauSumme(png) {
+  const bild = H.lesePng(png);
+  const n = bild.width * bild.height;
+  const out = Buffer.alloc(n);
+  for (let i = 0; i < n; i++) out[i] = bild.data[i * 4];
+  return sha256(out);
+}
+
+/** Prüfsumme der Graustufen in 16 Bit (höchstwertiges Byte zuerst) – für Depth in voller Auflösung der Werte. */
+function grau16Summe(png) {
+  const { PNG } = require('pngjs');
+  const bild = PNG.sync.read(H.puffer(png), { skipRescale: true });
+  const n = bild.width * bild.height;
+  const out = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) out.writeUInt16BE(bild.data[i * 4], i * 2);
+  return sha256(out);
+}
+
+/** Ein Port auf diesem Rechner, an dem gerade nichts lauscht. */
+function freierPort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+async function bridge(page, h, check) {
+  const schalter = (id) => page.locator('label.toggle', { has: page.locator(`[data-testid="${id}"]`) });
+  const text = async (id) => (await h.tid(id).innerText()).replace(/\s+/g, ' ').trim();
+  const ALLE = ['rgb', 'depth', 'pose', 'mask', 'normal', 'objectId', 'contour', 'lineart', 'canny'];
+  const NUR = (...an) => Object.fromEntries(ALLE.map((pass) => [pass, an.includes(pass)]));
+  const bildName = (ordner, frame) => `${ordner}/frame_${String(frame).padStart(6, '0')}.png`;
+  /** Meldungen des Browsers über erwartete Fehlversuche (kein Server, abgelehnte Anfrage) sind keine Fehler der Anwendung. */
+  const erwarteteNetzfehler = () => {
+    for (let i = h.konsole.length - 1; i >= 0; i--) if (/Failed to load resource|net::ERR_|CORS policy|Access to fetch/.test(h.konsole[i])) h.konsole.splice(i, 1);
+  };
+  const verbindung = async (zustand, timeout = 30000) => {
+    await page.waitForSelector(`[data-testid="bridge-status"][data-state="${zustand}"]`, { timeout });
+    return { text: await text('bridge-status'), code: await h.tid('bridge-status').getAttribute('data-code') };
+  };
+  const sende = async (timeout = 240000) => {
+    await h.ev(() => window.__previs.exportFlow.resetExportState());
+    await h.wait(150);
+    await h.tid('export-start').click();
+    await page.waitForSelector('[data-testid="export-result"]', { timeout });
+    const e = h.tid('export-result');
+    return { status: await e.getAttribute('data-status'), art: await e.getAttribute('data-kind'), stand: await e.getAttribute('data-revision'), text: await text('export-result') };
+  };
+  const stelleEin = (patch) =>
+    h.ev((p) => {
+      const merge = (ziel, quelle) => {
+        for (const k of Object.keys(quelle)) {
+          const v = quelle[k];
+          if (v && typeof v === 'object' && !Array.isArray(v)) merge(ziel[k], v);
+          else ziel[k] = v;
+        }
+      };
+      window.__previs.exportFlow.updateExportSettings((s) => merge(s, p));
+    }, patch);
+
+  // --- Szene: eine Figur, daneben ein Würfel, der in sechs Bildern durchs Bild fährt ---------------
+  await neuesProjekt(h);
+  await h.ev(() => {
+    window.__previs.bridge.updateBridgeSettings({ address: 'http://127.0.0.1:8189', channel: 'standard', token: '', run: false });
+    window.__previs.store.commit('Auflösung', (d) => {
+      d.output.aspect = '16:9';
+      d.output.width = 640;
+      d.output.height = 360;
+    });
+    window.__previs.store.setTimelineSettings({ duration: 0.25 });
+    window.__previs.store.renameProject('Bridge Probe');
+  });
+  await h.tid('library-tab-figures').click();
+  await h.tid('add-figure-stand').click();
+  await h.wait(300);
+  await feld(h, 'pos-0', 0.7);
+  await feld(h, 'pos-2', 0);
+  const figur = (await zustand(h)).auswahl[0];
+  await h.tid('library-tab-shapes').click();
+  await h.tid('add-shape-box').click();
+  await h.wait(300);
+  await setzeFrame(h, 0);
+  await feld(h, 'pos-0', -2.2);
+  await feld(h, 'pos-2', 0);
+  await h.tid('key-position').click();
+  await setzeFrame(h, 5);
+  await feld(h, 'pos-0', -0.7);
+  await h.tid('key-position').click();
+  await setzeFrame(h, 2);
+  await h.ev(() => window.__previs.store.clearSelection());
+  await stelleEin({ passes: NUR('rgb', 'depth', 'pose', 'mask', 'contour'), range: { mode: 'all' }, depth: { bitDepth: 16 }, target: 'zip' });
+
+  // --- Menü und Dialog ----------------------------------------------------------------------------
+  await h.tid('menu-project').click();
+  await h.wait(150);
+  const eintrag = h.tid('menu-comfyui');
+  check('Projektmenü: „An ComfyUI senden …“ ist ein benutzbarer Eintrag ohne die Marke „ausstehend“', (await eintrag.count()) === 1 && (await eintrag.isEnabled()) && (await eintrag.locator('.badge-pending').count()) === 0, (await eintrag.innerText()).trim());
+  await eintrag.click();
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  check(
+    'Der Eintrag öffnet den Exportdialog mit dem Ziel „ComfyUI“ und der Schaltfläche „An ComfyUI senden“',
+    (await h.tid('export-target-comfyui').getAttribute('aria-checked')) === 'true' && (await text('export-start')) === 'An ComfyUI senden' && (await h.tid('bridge-target').count()) === 1,
+    await text('export-start'),
+  );
+  check(
+    'Vorgaben der Verbindung: Adresse http://127.0.0.1:8189, Kanal „standard“, kein Schlüssel, kein automatischer Start',
+    (await h.tid('bridge-address').inputValue()) === 'http://127.0.0.1:8189' && (await h.tid('bridge-channel').inputValue()) === 'standard' && (await h.tid('bridge-token').inputValue()) === '' && !(await h.tid('bridge-run').isChecked()),
+  );
+  check('Der Zugangsschlüssel wird verdeckt eingegeben', (await h.tid('bridge-token').getAttribute('type')) === 'password');
+  const inhalt = await text('export-files');
+  const fuss = await text('export-summary');
+  check(
+    'Der Dialog kündigt die Übertragung an: fünf Bildordner mit je sechs Bildern, Pose-JSON und Metadaten – direkt an ComfyUI',
+    ['rgb/', 'depth/', 'pose/', 'mask_figuren/', 'contour/', 'pose_keypoints/', 'metadata.json'].every((t) => inhalt.includes(t)) && /rgb\/ 6 × PNG/.test(inhalt) && fuss.includes('direkt an ComfyUI') && fuss.includes('38 Dateien'),
+    fuss,
+  );
+
+  // --- Kein Server: verständliche Meldung ---------------------------------------------------------
+  const zu = await freierPort();
+  await feld(h, 'bridge-address', `http://127.0.0.1:${zu}`);
+  let v = await verbindung('error');
+  check('Kein Server unter der Adresse: Der Status sagt das und nennt, was zu prüfen ist', v.code === 'nicht_erreichbar' && v.text.includes('antwortet kein Server') && v.text.includes('Previs Bridge') && v.text.includes('http://127.0.0.1:8189'), v.text.slice(0, 200));
+  let e = await sende(60000);
+  check('Senden ohne erreichbaren Server: „Übertragung nicht möglich“ mit derselben Meldung, es wird nichts gerendert', e.status === 'error' && e.text.includes('Übertragung nicht möglich') && e.text.includes('antwortet kein Server'), e.text.slice(0, 160));
+  await feld(h, 'bridge-address', 'ftp://127.0.0.1');
+  v = await verbindung('error');
+  check('Eine unbrauchbare Adresse wird als solche gemeldet', v.code === 'adresse' && v.text.includes('http://'), v.text.slice(0, 160));
+  erwarteteNetzfehler();
+
+  const python = pythonFuerBridge();
+  if (!python) {
+    h.log('Kein Python mit numpy, Pillow und aiohttp gefunden (PREVIS_BRIDGE_PYTHON) – die Übertragung an den Bridge-Server und die Prüfung der Node entfallen. Das Paket selbst prüft: python -m unittest discover -s comfyui/tests');
+    await page.keyboard.press('Escape');
+    return;
+  }
+  h.log(`Ersatz-Wirt für ComfyUI: ${python.programm}${python.torch ? ` mit PyTorch ${python.torch}` : ' ohne PyTorch (die Node liefert dann Zahlenfelder statt Tensoren)'}`);
+
+  const wirt = await starteWirt(python);
+  let wirtMitSchluessel = null;
+  try {
+    check(
+      'Der Ersatz-Wirt lädt das Paket wie ComfyUI: Bridge-Server und Anbindung stehen',
+      /^http:\/\/127\.0\.0\.1:\d+$/.test(wirt.info.bridge ?? '') && wirt.info.hooks && wirt.info.hooks.routes === true && wirt.info.hooks.pinning === true,
+      `${wirt.info.bridge} · ${JSON.stringify(wirt.info.hooks)}`,
+    );
+
+    // --- Verbindung -------------------------------------------------------------------------------
+    await feld(h, 'bridge-address', wirt.info.bridge.replace('http://', ''));
+    v = await verbindung('ok');
+    check('Adresse ohne „http://“ genügt: Der Status meldet „Verbunden“ samt Version des Pakets', v.text.includes('Verbunden') && /Previs Bridge \d+\.\d+\.\d+/.test(v.text) && v.text.includes('in ComfyUI'), v.text.slice(0, 160));
+    check('Ein leerer Kanal wird als solcher gemeldet', v.text.includes('Im Kanal „standard“ liegt noch kein Stand'), v.text.slice(0, 200));
+    await feld(h, 'bridge-channel', 'Szene Ä 1');
+    await h.wait(400);
+    v = await verbindung('ok');
+    check('Kanalnamen werden in die gemeinsame Schreibweise gebracht („Szene Ä 1“ → szene_ae_1)', v.text.includes('Im Kanal „szene_ae_1“') && (await text('bridge-target')).includes('szene_ae_1'), v.text.slice(0, 200));
+
+    // --- Erste Übertragung --------------------------------------------------------------------------
+    const dokVorher = JSON.stringify(await A(page, 'dokument'));
+    e = await sende();
+    check('Senden: „Übertragung abgeschlossen“ – Kanal szene_ae_1, Stand 000001', e.status === 'done' && e.art === 'comfyui' && e.stand === '000001' && e.text.includes('Kanal „szene_ae_1“ · Stand 000001') && e.text.includes(wirt.info.bridge), e.text.slice(0, 220));
+    check('Das Ergebnis nennt Bildzahl, Größe und Bildrate für den Workflow', e.text.includes('6 Bilder je Ausgang') && e.text.includes('640 × 360') && e.text.includes('24 Bilder/s'), e.text.slice(0, 320));
+    check('Das Senden verändert das Projekt nicht', JSON.stringify(await A(page, 'dokument')) === dokVorher);
+    v = await verbindung('ok');
+    check('Der Status zeigt danach den neuen Stand des Kanals', (await h.tid('bridge-channel-state').getAttribute('data-revision')) === '000001' && v.text.includes('Stand 000001') && v.text.includes('6 Frames (0–5)') && v.text.includes('640 × 360') && v.text.includes('Bridge Probe'), v.text.slice(0, 260));
+
+    // Ablage: derselbe Aufbau wie ein Ordner-Export, vollständig, nichts Halbes
+    const standOrdner = (kanal, stand) => path.join(wirt.info.ablage, kanal, stand);
+    const liste = (ordner) => (fs.existsSync(ordner) ? fs.readdirSync(ordner).sort() : []);
+    const ordner1 = standOrdner('szene_ae_1', '000001');
+    const bilder = ['rgb', 'depth', 'pose', 'mask_figuren', 'contour'];
+    check(
+      'Im Eingabeordner von ComfyUI liegt der Stand vollständig: je Durchlauf sechs Bilder, dazu Pose-JSON, Metadaten und Manifest',
+      bilder.every((o) => liste(path.join(ordner1, o)).join() === [0, 1, 2, 3, 4, 5].map((f) => `frame_00000${f}.png`).join()) && liste(path.join(ordner1, 'pose_keypoints')).length === 6 && ['LIESMICH.txt', 'manifest.json', 'metadata.json'].every((n) => liste(ordner1).includes(n)),
+      liste(ordner1).join(', '),
+    );
+    check('Es bleibt keine angefangene Übertragung liegen', liste(path.join(wirt.info.ablage, '.staging')).length === 0);
+    const manifest = JSON.parse(fs.readFileSync(path.join(ordner1, 'manifest.json'), 'utf8'));
+    check(
+      'Das Manifest nennt Frames in ihrer Reihenfolge, Bildrate, Größe, Kamera und die Durchläufe (Depth mit 16 Bit, Maske mit Ebenennamen)',
+      manifest.frames.join() === '0,1,2,3,4,5' && manifest.fps === 24 && manifest.width === 640 && manifest.height === 360 && manifest.project === 'Bridge Probe' && manifest.views.length === 1 && manifest.views[0].camera.name.length > 0 &&
+        manifest.views[0].passes.map((p) => p.id).join() === 'rgb,depth,pose,mask,contour' && manifest.views[0].passes[1].bitDepth === 16 && manifest.views[0].passes[3].layer === 'Figuren' && manifest.views[0].passes[3].folder === 'mask_figuren',
+      JSON.stringify(manifest.views[0].passes),
+    );
+    // Dieselben Bilder wie ein gewöhnlicher Export desselben Projekts
+    const vergleich = await h.exportiere({ target: 'zip' });
+    const abweichend = [];
+    for (const name of Object.keys(vergleich.files)) {
+      if (name === 'metadata.json') continue;
+      const datei = path.join(ordner1, ...name.split('/'));
+      if (!fs.existsSync(datei) || !fs.readFileSync(datei).equals(H.puffer(vergleich.files[name]))) abweichend.push(name);
+    }
+    check('Übertragen wurden Byte für Byte dieselben Dateien, die ein Export als ZIP oder Ordner schreibt', abweichend.length === 0 && Object.keys(vergleich.files).length === 38, abweichend.slice(0, 4).join(', ') || `${Object.keys(vergleich.files).length} Dateien verglichen`);
+
+    // --- Die Node in ComfyUI ------------------------------------------------------------------------
+    const lies = (ordner, datei) => fs.readFileSync(path.join(ordner, ...datei.split('/')));
+    const erwartet = (ordner, unterordner, summe) => [0, 1, 2, 3, 4, 5].map((f) => summe(lies(ordner, bildName(unterordner, f))));
+    const alleAusgaenge = ['rgb', 'depth', 'pose', 'mask', 'contour', 'fps', 'frame_count', 'width', 'height', 'info'];
+    let lauf = await fuehreAus(wirt, alleAusgaenge, bridgeWorkflow('Szene Ä 1', alleAusgaenge));
+    let w = lauf.werte;
+    check('Die Node „Previs Bridge“ läuft im Workflow und findet den Kanal unter dem eingegebenen Namen', lauf.fehler === null && lauf.ausgefuehrt.includes('1'), lauf.fehler ?? lauf.ausgefuehrt.join(','));
+    if (lauf.fehler === null) {
+      check('RGB als IMAGE: sechs Bilder 640 × 360 mit drei Kanälen, Werte 0 bis 1', w.rgb.shape.join() === '6,360,640,3' && /float32/.test(w.rgb.dtype) && w.rgb.min >= 0 && w.rgb.max <= 1, `${w.rgb.shape.join('×')} ${w.rgb.dtype}`);
+      const rgbSoll = erwartet(ordner1, 'rgb', farbSumme);
+      check('RGB: jedes Bild entspricht Bildpunkt für Bildpunkt der übertragenen Datei – in der Reihenfolge der Frames', w.rgb.sha8.join() === rgbSoll.join() && new Set(rgbSoll).size === 6, `${new Set(rgbSoll).size} verschiedene Bilder`);
+      check('Depth als IMAGE: die 16-Bit-Werte kommen unverkürzt an', w.depth.shape.join() === '6,360,640,3' && w.depth.sha16.join() === erwartet(ordner1, 'depth', grau16Summe).join() && H.pngKopf(lies(ordner1, bildName('depth', 0))).bitDepth === 16);
+      check('Pose als IMAGE: stimmt mit den übertragenen Dateien überein', w.pose.shape.join() === '6,360,640,3' && w.pose.sha8.join() === erwartet(ordner1, 'pose', farbSumme).join());
+      check('Maske als MASK: sechs Bilder 640 × 360 ohne Farbkanal, gleich den übertragenen Dateien', w.mask.shape.join() === '6,360,640' && w.mask.sha8.join() === erwartet(ordner1, 'mask_figuren', grauSumme).join() && w.mask.max === 1 && w.mask.min === 0, w.mask.shape.join('×'));
+      check('Konturen als IMAGE: Graustufen auf drei Kanälen', w.contour.shape.join() === '6,360,640,3' && w.contour.sha8.join() === erwartet(ordner1, 'contour', farbSumme).join());
+      check('Bildrate, Bildzahl und Größe stehen als eigene Ausgänge bereit', w.fps === 24 && w.frame_count === 6 && w.width === 640 && w.height === 360, `${w.fps} fps, ${w.frame_count} Bilder, ${w.width} × ${w.height}`);
+      check('Der Ausgang „info“ beschreibt den Stand', ['Bridge Probe', 'szene_ae_1', '000001', '6 Frames'].every((t) => String(w.info).includes(t)), String(w.info));
+    }
+    lauf = await fuehreAus(wirt, ['normal'], bridgeWorkflow('Szene Ä 1', ['normal']));
+    check('Ein verbundener Ausgang ohne übertragenen Durchlauf ergibt eine verständliche Fehlermeldung der Node', lauf.fehler !== null && lauf.fehler.includes('Normalen') && lauf.fehler.includes('szene_ae_1'), lauf.fehler ?? 'kein Fehler');
+    lauf = await fuehreAus(wirt, ['rgb'], bridgeWorkflow('gibt es nicht', ['rgb']));
+    check('Ein Kanal ohne Stand ergibt eine verständliche Fehlermeldung der Node', lauf.fehler !== null && lauf.fehler.includes('gibt_es_nicht'), lauf.fehler ?? 'kein Fehler');
+    let ereignisse = (await wirtAnfrage(wirt, '/mini/events')).events;
+    const gemeldet = ereignisse.filter((x) => x.event === 'previs_bridge.stand');
+    check('ComfyUI erfährt vom neuen Stand (Meldung an die Oberfläche), ohne dass ein Workflow gestartet wird', gemeldet.length === 1 && gemeldet[0].data.revision === '000001' && gemeldet[0].data.name === 'szene_ae_1' && gemeldet[0].data.run === false, JSON.stringify(gemeldet.map((x) => [x.data.revision, x.data.run])));
+
+    // --- Gezielt aktualisieren; ein Lauf behält seinen Stand -------------------------------------------
+    const eingereiht = await wirtAnfrage(wirt, '/mini/queue', { prompt: bridgeWorkflow('Szene Ä 1', ['rgb', 'mask']) });
+    check('Beim Einreihen eines Workflows wird der Stand festgeschrieben', eingereiht.ok && eingereiht.prompt['1'].inputs.stand === '000001|rgb,mask', eingereiht.prompt?.['1']?.inputs?.stand);
+    await page.keyboard.press('Escape');
+    await h.wait(250);
+    // Die Figur hat keine Keyframes: Ihr neuer Platz gilt für jedes Bild der Sequenz.
+    await zeile(page, figur).click();
+    await h.wait(200);
+    await feld(h, 'pos-0', 1.5);
+    await h.ev(() => window.__previs.store.clearSelection());
+    await h.tid('open-export').click();
+    await page.waitForSelector('[data-testid="export-dialog"]');
+    check('Verbindung und Ziel bleiben über das Schließen des Dialogs erhalten', (await h.tid('export-target-comfyui').getAttribute('aria-checked')) === 'true' && (await h.tid('bridge-channel').inputValue()) === 'Szene Ä 1' && (await h.tid('bridge-address').inputValue()) === wirt.info.bridge.replace('http://', ''));
+    e = await sende();
+    check('Nach einer Änderung der Szene ergibt erneutes Senden den Stand 000002', e.status === 'done' && e.stand === '000002', e.text.slice(0, 140));
+    const ordner2 = standOrdner('szene_ae_1', '000002');
+    const rgb1 = erwartet(ordner1, 'rgb', farbSumme);
+    const rgb2 = erwartet(ordner2, 'rgb', farbSumme);
+    lauf = await fuehreAus(wirt, ['rgb', 'mask'], eingereiht.prompt);
+    check('Der zuvor eingereihte Workflow erhält weiter Stand 000001 – vollständig und unverändert', lauf.fehler === null && lauf.werte.rgb.sha8.join() === rgb1.join() && lauf.werte.mask.sha8.join() === erwartet(ordner1, 'mask_figuren', grauSumme).join(), lauf.fehler ?? '');
+    const frisch = bridgeWorkflow('Szene Ä 1', ['rgb', 'frame_count', 'info']);
+    lauf = await fuehreAus(wirt, ['rgb', 'frame_count', 'info'], frisch);
+    check('Ein neu gestarteter Workflow erhält Stand 000002 mit den geänderten Bildern', lauf.fehler === null && lauf.ausgefuehrt.includes('1') && lauf.werte.rgb.sha8.join() === rgb2.join() && rgb2.every((s, i) => s !== rgb1[i]) && String(lauf.werte.info).includes('000002'), lauf.fehler ?? String(lauf.werte.info));
+    lauf = await fuehreAus(wirt, ['rgb', 'frame_count', 'info'], frisch);
+    check('Ohne neuen Stand rechnet ComfyUI die Node nicht erneut (das Ergebnis bleibt zwischengespeichert)', lauf.fehler === null && lauf.ausgefuehrt.length === 0 && lauf.werte.rgb.sha8.join() === rgb2.join(), `ausgeführt: ${lauf.ausgefuehrt.join(',') || 'nichts'}`);
+
+    // --- Einzelbild; automatischer Start ------------------------------------------------------------
+    await stelleEin({ passes: NUR('rgb'), range: { mode: 'current' } });
+    await h.wait(300);
+    check('Auch ein einzelnes Bild geht an ComfyUI (statt als PNG-Download gespeichert zu werden)', (await text('export-start')) === 'An ComfyUI senden' && (await text('export-summary')).includes('direkt an ComfyUI'), await text('export-summary'));
+    await schalter('bridge-run').click();
+    await h.wait(300);
+    e = await sende();
+    check('Einzelbild mit „Workflow ausführen“: Stand 000003; der Dialog sagt, dass kein ComfyUI-Fenster geöffnet ist', e.status === 'done' && e.stand === '000003' && e.text.includes('kein ComfyUI-Fenster geöffnet'), e.text.slice(0, 400));
+    lauf = await fuehreAus(wirt, ['rgb', 'frame_count', 'fps'], bridgeWorkflow('szene_ae_1', ['rgb', 'frame_count', 'fps']));
+    const ordner3 = standOrdner('szene_ae_1', '000003');
+    check('Die Node liefert das Einzelbild als Folge mit einem Bild (Frame 2)', lauf.fehler === null && lauf.werte.rgb.shape.join() === '1,360,640,3' && lauf.werte.frame_count === 1 && lauf.werte.rgb.sha8[0] === farbSumme(lies(ordner3, bildName('rgb', 2))) && liste(path.join(ordner3, 'rgb')).join() === 'frame_000002.png', lauf.fehler ?? lauf.werte.rgb.shape.join('×'));
+    ereignisse = (await wirtAnfrage(wirt, '/mini/events')).events.filter((x) => x.event === 'previs_bridge.stand');
+    check('Der Wunsch, den Workflow zu starten, erreicht ComfyUI mit dem neuen Stand', ereignisse.length === 3 && ereignisse[2].data.revision === '000003' && ereignisse[2].data.run === true && ereignisse[1].data.run === false);
+    await schalter('bridge-run').click();
+
+    // --- Abbrechen ----------------------------------------------------------------------------------
+    await h.ev(() => window.__previs.store.setTimelineSettings({ duration: 4 }));
+    await stelleEin({ passes: NUR('rgb', 'depth', 'pose'), range: { mode: 'all' } });
+    await h.wait(300);
+    await h.ev(() => window.__previs.exportFlow.resetExportState());
+    await h.tid('export-start').click();
+    await page.waitForFunction(() => /\d+ von 96 Frames fertig/.test(document.querySelector('[data-testid="export-progress"]')?.textContent ?? '') && !/ 0 von 96/.test(document.querySelector('[data-testid="export-progress"]')?.textContent ?? ''), null, { timeout: 120000 });
+    await h.tid('export-cancel').click();
+    await page.waitForSelector('[data-testid="export-result"]', { timeout: 60000 });
+    const abbruch = await text('export-result');
+    await h.wait(800);
+    const statusNachAbbruch = await (await fetch(wirt.info.bridge + '/previs_bridge/v1/status')).json();
+    check(
+      'Abbrechen während der Übertragung: Die angefangene Übertragung wird verworfen, ComfyUI behält Stand 000003',
+      (await h.tid('export-result').getAttribute('data-status')) === 'cancelled' && abbruch.includes('Übertragung abgebrochen') && abbruch.includes('bisherigen Stand') && statusNachAbbruch.uploads === 0 && statusNachAbbruch.channels[0].revision === '000003' &&
+        liste(path.join(wirt.info.ablage, '.staging')).length === 0,
+      `${abbruch.slice(0, 120)} · offene Übertragungen: ${statusNachAbbruch.uploads}`,
+    );
+    await h.ev(() => window.__previs.store.setTimelineSettings({ duration: 0.25 }));
+
+    // --- Projektdatei: Ziel ja, Verbindung nein -----------------------------------------------------
+    await page.keyboard.press('Escape');
+    await h.wait(200);
+    const paket = await speichernUndOeffnen(page, h, 'bridge.previs');
+    const nachOeffnen = await h.ev(() => ({ ziel: window.__previs.store.useStore.getState().doc.exportSettings.target, bridge: window.__previs.bridge.getBridgeSettings(), gespeichert: localStorage.getItem('previs-studio.bridge.v1') }));
+    const paketDaten = await h.ev(async () => {
+      const { blob } = await window.__previs.project.buildProjectPackage();
+      const u8 = new Uint8Array(await blob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      return btoa(bin);
+    });
+    const { unzipSync } = require('fflate');
+    const projektText = Object.values(unzipSync(new Uint8Array(Buffer.from(paketDaten, 'base64'))))
+      .map((d) => Buffer.from(d).toString('utf8'))
+      .join('\n');
+    const adresse = wirt.info.bridge.replace('http://', '');
+    check(
+      'Speichern und Öffnen erhält das Ziel „ComfyUI“; Adresse und Kanal stehen im Browser, nicht in der Projektdatei',
+      paket.dateien.length > 0 && nachOeffnen.ziel === 'comfyui' && /"target":\s*"comfyui"/.test(projektText) && nachOeffnen.bridge.channel === 'Szene Ä 1' && (nachOeffnen.gespeichert ?? '').includes(adresse) && !projektText.includes(adresse) && !projektText.includes('Szene Ä 1'),
+      `Ziel ${nachOeffnen.ziel}`,
+    );
+
+    // --- Über den Port von ComfyUI ------------------------------------------------------------------
+    await h.tid('open-export').click();
+    await page.waitForSelector('[data-testid="export-dialog"]');
+    await feld(h, 'bridge-address', wirt.info.comfy);
+    v = await verbindung('error');
+    check(
+      'Adresse von ComfyUI selbst statt der des Bridge-Servers: Der Status erklärt, dass der Browser die Antwort nicht lesen darf, und nennt beide Auswege',
+      v.code === 'gesperrt' && v.text.includes('--enable-cors-header') && v.text.includes('Startprotokoll'),
+      v.text.slice(0, 220),
+    );
+    erwarteteNetzfehler();
+
+    // --- Zugangsschlüssel; ComfyUI mit --enable-cors-header ------------------------------------------
+    wirtMitSchluessel = await starteWirt(python, { cors: '*', env: { PREVIS_BRIDGE_TOKEN: 'geheim-123' } });
+    await feld(h, 'bridge-channel', 'standard');
+    await feld(h, 'bridge-address', wirtMitSchluessel.info.bridge);
+    v = await verbindung('error');
+    check('Bridge-Server mit Zugangsschlüssel, im Editor keiner eingetragen: Die Meldung sagt, wo er einzutragen ist', v.code === 'token' && v.text.includes('verlangt einen Zugangsschlüssel'), v.text.slice(0, 160));
+    await feld(h, 'bridge-token', 'falsch');
+    v = await verbindung('error');
+    check('Falscher Zugangsschlüssel: eigene Meldung', v.code === 'token' && v.text.includes('stimmt nicht'), v.text.slice(0, 160));
+    e = await sende(60000);
+    check('Senden mit falschem Schlüssel scheitert vor dem Rendern mit derselben Meldung', e.status === 'error' && e.text.includes('stimmt nicht'), e.text.slice(0, 160));
+    await feld(h, 'bridge-token', 'geheim-123');
+    v = await verbindung('ok');
+    check('Mit dem richtigen Schlüssel steht die Verbindung', v.text.includes('Verbunden'), v.text.slice(0, 120));
+    await stelleEin({ passes: NUR('rgb', 'mask'), range: { mode: 'all' } });
+    await h.wait(300);
+    e = await sende();
+    check('… und die Übertragung gelingt (auch mit Schlüssel: Stand 000001 im Kanal „standard“)', e.status === 'done' && e.stand === '000001' && e.text.includes('Kanal „standard“'), e.text.slice(0, 140));
+    await feld(h, 'bridge-address', wirtMitSchluessel.info.comfy);
+    v = await verbindung('ok');
+    check('Über den Port von ComfyUI (mit --enable-cors-header gestartet) antwortet dasselbe Paket und zeigt denselben Stand', v.text.includes('Verbunden') && v.text.includes('Stand 000001'), v.text.slice(0, 200));
+    e = await sende();
+    const ordnerB = path.join(wirtMitSchluessel.info.ablage, 'standard', '000002');
+    lauf = await fuehreAus(wirtMitSchluessel, ['rgb', 'mask', 'fps'], bridgeWorkflow('standard', ['rgb', 'mask', 'fps']));
+    check(
+      'Übertragung über den Port von ComfyUI: Stand 000002, die Node liefert RGB und Maske daraus',
+      e.status === 'done' && e.stand === '000002' && lauf.fehler === null && lauf.werte.rgb.sha8.join() === [0, 1, 2, 3, 4, 5].map((f) => farbSumme(fs.readFileSync(path.join(ordnerB, 'rgb', `frame_00000${f}.png`)))).join() && lauf.werte.mask.shape.join() === '6,360,640' && lauf.werte.fps === 24,
+      lauf.fehler ?? e.text.slice(0, 140),
+    );
+    await feld(h, 'bridge-token', '');
+    v = await verbindung('ok');
+    const ohne = await sende(60000);
+    check(
+      'Über den Port von ComfyUI ohne Schlüssel: Der Status bleibt lesbar und warnt, das Senden wird abgelehnt',
+      v.text.includes('verlangt zum Senden einen Zugangsschlüssel') && ohne.status === 'error' && ohne.text.includes('Zugangsschlüssel'),
+      ohne.text.slice(0, 160),
+    );
+    erwarteteNetzfehler();
+
+    // --- Server fällt weg ---------------------------------------------------------------------------
+    await feld(h, 'bridge-address', wirt.info.bridge);
+    await feld(h, 'bridge-channel', 'Szene Ä 1');
+    v = await verbindung('ok');
+    await wirt.stop();
+    await h.tid('bridge-check').click();
+    v = await verbindung('error');
+    check('Wird ComfyUI beendet, meldet „Verbindung prüfen“ das', v.code === 'nicht_erreichbar' && v.text.includes('antwortet kein Server'), v.text.slice(0, 140));
+    erwarteteNetzfehler();
+  } finally {
+    await wirt.stop().catch(() => {});
+    if (wirtMitSchluessel) await wirtMitSchluessel.stop().catch(() => {});
+    erwarteteNetzfehler();
+    await h.ev(() => {
+      window.__previs.bridge.updateBridgeSettings({ address: 'http://127.0.0.1:8189', channel: 'standard', token: '', run: false });
+      window.__previs.exportFlow.resetExportState();
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 
 const ABSCHNITTE = [
   { titel: 'Importierte Skelette posieren, Gelenke von Hand zuordnen', lauf: rigs },
@@ -2057,6 +2553,7 @@ const ABSCHNITTE = [
   { titel: 'Vorschauvideo exportieren', lauf: video },
   { titel: 'Weitere Importformate: FBX und OBJ', lauf: formate },
   { titel: 'Konturen, Lineart und Canny exportieren', lauf: linien },
+  { titel: 'Direkte Übertragung an ComfyUI (Bridge-Node)', lauf: bridge },
 ].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
 
 async function main() {
@@ -2074,6 +2571,7 @@ async function main() {
     const { page, konsole, dialoge } = await H.oeffneApp(browser, server.url);
     const h = {
       dialoge,
+      konsole,
       ev: (fn, arg) => page.evaluate(fn, arg),
       tid: (id) => page.locator(`[data-testid="${id}"]`),
       log: (...a) => console.log('  ·', ...a),

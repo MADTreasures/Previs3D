@@ -1,0 +1,14 @@
+[project]
+name = "previs-bridge"
+version = "1.0.0"
+description = "Verbindet den 3D-Editor Previs Studio mit ComfyUI: Referenzbilder und Bildsequenzen (RGB, Tiefe, Pose, Masken, Konturen …) direkt als IMAGE- und MASK-Ausgänge."
+requires-python = ">=3.9"
+# Das Paket braucht nur, was ComfyUI ohnehin mitbringt (PyTorch, NumPy, Pillow, aiohttp).
+dependencies = []
+classifiers = ["Operating System :: OS Independent"]
+
+[tool.comfy]
+DisplayName = "Previs Bridge"
+# Für eine Veröffentlichung in der Comfy Registry fehlen hier noch die eigene PublisherId
+# und unter [project.urls] die Adresse des Repositorys:
+# PublisherId = ""

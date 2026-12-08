@@ -1,0 +1,23 @@
+{
+  "hinweis": "Kanalnamen und ihre gemeinsame Schreibweise. Editor (src/bridge/settings.ts), Bridge-Server (bridge/store.py) und ComfyUI-Oberfläche (web/previs_bridge.js) müssen zu denselben Ergebnissen kommen; alle drei Tests lesen diese Datei.",
+  "faelle": [
+    ["standard", "standard"],
+    ["Standard", "standard"],
+    ["", "standard"],
+    ["   ", "standard"],
+    ["Szene 2", "szene_2"],
+    ["  Tanz – Bühne  ", "tanz_buehne"],
+    ["Größe & Maß", "groesse_mass"],
+    ["Ärger Öl Übung", "aerger_oel_uebung"],
+    ["shot-010_v02", "shot-010_v02"],
+    ["__x__", "x"],
+    ["--a--", "a"],
+    ["a/b\\c", "a_b_c"],
+    ["../../etc", "etc"],
+    ["日本語", "standard"],
+    ["A.B.C", "a_b_c"],
+    ["0123456789012345678901234567890123456789XYZ", "0123456789012345678901234567890123456789"],
+    ["abcdefghijklmnopqrstuvwxyzabcdefghijklm_opq", "abcdefghijklmnopqrstuvwxyzabcdefghijklm"],
+    ["Kamera\tEins\n", "kamera_eins"]
+  ]
+}

@@ -10,16 +10,34 @@ import { Zip, ZipPassThrough } from 'fflate';
  *                   (alle Browser; der Browser darf große Blobs auf den Datenträger auslagern).
  *  - FolderSink:    schreibt einzelne Dateien in einen gewählten Ordner (Chromium-Browser).
  *  - MemorySink:    hält die Dateien im Speicher (Vorschau, Einzelbild, Tests).
+ *  - BridgeSink:    überträgt die Dateien direkt an ComfyUI (src/bridge/sink.ts).
  */
 
 export interface SinkResult {
-  kind: 'zip-file' | 'zip-download' | 'folder' | 'memory' | 'png-download' | 'video-download';
-  /** Anzeigename des Ziels (Dateiname oder Ordnername). */
+  kind: 'zip-file' | 'zip-download' | 'folder' | 'memory' | 'png-download' | 'video-download' | 'comfyui';
+  /** Anzeigename des Ziels (Dateiname, Ordnername oder Kanal und Stand). */
   name: string;
   files: number;
   bytes: number;
   /** Nur bei Downloads: das fertige Objekt zum Speichern. */
   blob?: Blob;
+  /** Nur bei der Übertragung an ComfyUI: wohin der Stand ging. */
+  bridge?: BridgeDelivery;
+}
+
+/** Ergebnis einer Übertragung an das Custom-Node-Paket „Previs Bridge“. */
+export interface BridgeDelivery {
+  /** Adresse des Bridge-Servers. */
+  address: string;
+  channel: string;
+  /** Nummer des veröffentlichten Stands, z. B. „000004“. */
+  revision: string;
+  /** Der Editor hat verlangt, den in ComfyUI geöffneten Workflow zu starten. */
+  runRequested: boolean;
+  /** Das Paket läuft in einer ComfyUI-Instanz. */
+  comfyRunning: boolean;
+  /** Zahl der geöffneten ComfyUI-Fenster; null, wenn unbekannt. */
+  clients: number | null;
 }
 
 export interface ExportSink {

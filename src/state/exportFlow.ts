@@ -14,6 +14,10 @@ import {
   type ExportSink,
   type SinkResult,
 } from '../export/sinks';
+import { BridgeClient } from '../bridge/client';
+import { buildBridgeManifest } from '../bridge/manifest';
+import { channelSlug, getBridgeSettings } from '../bridge/settings';
+import { BridgeSink } from '../bridge/sink';
 import { downloadBlob, getController } from './project';
 import { currentFrame, setPlaying, updateDoc, useStore } from './store';
 
@@ -128,10 +132,18 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
   const baseName = slugify(doc.meta.name, 'projekt');
 
   // --- Ziel wählen (solange die Benutzeraktion noch gilt) ---------------------------------
+  const abort = new AbortController();
   let sink: ExportSink;
   try {
     if (plan.singleImage || plan.singleVideo) {
       sink = new MemorySink();
+    } else if (settings.target === 'comfyui') {
+      // Erst die Verbindung, dann das Rendern: Ist der Bridge-Server nicht erreichbar, steht das sofort fest.
+      abortController = abort;
+      setRunState({ ...IDLE, status: 'running' });
+      const bridge = getBridgeSettings();
+      const client = new BridgeClient({ address: bridge.address, token: bridge.token });
+      sink = await BridgeSink.create(client, { channel: channelSlug(bridge.channel), manifest: () => buildBridgeManifest(doc, plan, settings), run: bridge.run }, abort.signal);
     } else if (settings.target === 'folder') {
       if (!canPickDirectory()) throw new Error('Dieser Browser kann nicht direkt in einen Ordner schreiben. Bitte „ZIP-Datei“ wählen.');
       const base = await pickDirectory();
@@ -142,13 +154,18 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
       sink = new ZipBlobSink(`${baseName}_referenzen.zip`);
     }
   } catch (e) {
-    if (isPickerAbort(e)) return; // Auswahldialog geschlossen: kein Export, keine Meldung.
+    abortController = null;
+    if (isPickerAbort(e)) {
+      // Auswahldialog geschlossen: kein Export, keine Meldung. Wurde der Verbindungsaufbau zu
+      // ComfyUI abgebrochen, steht der Dialog dagegen schon auf „läuft“ und braucht ein Ergebnis.
+      if (getExportState().status === 'running') setRunState({ ...IDLE, status: 'cancelled', note: 'Es wurde nichts übertragen.' });
+      return;
+    }
     setRunState({ ...IDLE, status: 'error', error: describeError(e) });
     return;
   }
 
   // --- Ausführen --------------------------------------------------------------------------
-  const abort = new AbortController();
   abortController = abort;
   setRunState({ ...IDLE, status: 'running' });
   setPlaying(false);
@@ -185,6 +202,8 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
           status: 'cancelled',
           note: plan.singleImage || plan.singleVideo
             ? 'Es wurde keine Datei gespeichert.'
+            : sink instanceof BridgeSink
+              ? 'Die angefangene Übertragung wurde verworfen. ComfyUI verwendet weiter den bisherigen Stand.'
             : sink instanceof FolderSink
               ? 'Bereits geschriebene Dateien bleiben im Zielordner liegen; die Sequenz ist unvollständig.'
               : 'Das angefangene ZIP-Archiv wurde verworfen; es wurde keine Datei gespeichert.',

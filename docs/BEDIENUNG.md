@@ -313,8 +313,8 @@ nach ihrer eigenen Zeitsteuerung mit und lassen sich überblenden (Abschnitt 5).
 
    Das Video ist verlustbehaftet komprimiert. Als Referenz für ComfyUI bleiben die Bildfolgen
    die erste Wahl; das Video dient zur Kontrolle der Bewegung und zum Zeigen.
-5. **Ziel:** ZIP-Datei oder (in Chrome und Edge) direkt in einen Ordner. Ein einzelnes Bild wird
-   unmittelbar als PNG gespeichert.
+5. **Ziel:** ZIP-Datei, (in Chrome und Edge) direkt ein Ordner – oder **ComfyUI** (siehe unten).
+   Ein einzelnes Bild wird bei ZIP und Ordner unmittelbar als PNG gespeichert.
 
 Rechts zeigt der Dialog eine Vorschau jedes Durchlaufs für einen frei wählbaren Frame und listet
 auf, welche Dateien entstehen. Während des Exports läuft eine Fortschrittsanzeige; **Abbrechen**
@@ -322,6 +322,32 @@ beendet ihn sauber. Das Projekt ist währenddessen gegen Änderungen gesperrt, d
 demselben Stand stammen.
 
 Raster, Achsen, Gizmos, Auswahlkonturen, Gelenkpunkte und Symbole erscheinen nie im Export.
+
+### Direkt an ComfyUI senden
+
+Mit dem Custom-Node-Paket **Previs Bridge** gelangen die Referenzen ohne Umweg über Dateien nach
+ComfyUI. Einmalig den Ordner `comfyui/previs_bridge` nach `ComfyUI/custom_nodes/` kopieren und
+ComfyUI neu starten (Anleitung: `comfyui/previs_bridge/LIESMICH.md`).
+
+1. **Projekt → An ComfyUI senden …** öffnet den Exportdialog mit dem Ziel **ComfyUI**.
+2. **Adresse:** die Adresse aus dem Startprotokoll von ComfyUI. Die Vorgabe
+   `http://127.0.0.1:8189` stimmt, wenn ComfyUI auf demselben Rechner läuft. **Kanal** trennt
+   mehrere Szenen (Vorgabe `standard`), **Schlüssel** ist nur nötig, wenn im Paket einer
+   festgelegt wurde.
+3. Darunter steht der **Verbindungsstatus**: „Verbunden“ mit der Version des Pakets und dem
+   Stand, der im Kanal liegt – oder eine Meldung, was fehlt. **Verbindung prüfen** fragt erneut ab.
+4. Umfang und Durchläufe wie gewohnt wählen und **An ComfyUI senden** klicken. Am Ende nennt der
+   Dialog Kanal und Nummer des neuen **Stands**.
+5. In ComfyUI liefert die Node **Previs Bridge** die Bilder als Ausgänge `rgb`, `depth`, `pose`,
+   `mask` und so weiter, dazu Bildrate, Bildzahl und Bildgröße.
+
+Nach jeder Änderung der Szene genügt erneutes Senden: Der nächste Lauf des Workflows verwendet den
+neuen Stand, ein laufender behält den, mit dem er begonnen hat. Die Option **Nach dem Senden den
+in ComfyUI geöffneten Workflow ausführen** startet den Lauf gleich mit. **Abbrechen** verwirft eine
+angefangene Übertragung; ComfyUI behält dann den bisherigen Stand.
+
+Adresse, Kanal und Schlüssel merkt sich der Browser; in der Projektdatei stehen sie nicht. Ein
+Vorschauvideo wird bei diesem Ziel nicht erzeugt. Mehr dazu in [COMFYUI.md](COMFYUI.md).
 
 ## 10. Speichern und Öffnen
 
@@ -382,6 +408,9 @@ Eine `.previs`-Datei ist ein Projekt von Previs Studio – kein ComfyUI-Workflow
   wenn ihr Skelett als Humanoid erkannt wurde.
 - **Der Export in einen Ordner ist ausgegraut:** Nur Chrome und Edge können direkt in Ordner
   schreiben; sonst die ZIP-Datei verwenden.
+- **„An ComfyUI senden“ meldet, dass kein Server antwortet:** ComfyUI läuft nicht, das Paket
+  Previs Bridge ist nicht installiert oder die Adresse stimmt nicht – sie steht im Startprotokoll
+  von ComfyUI (Vorgabe `http://127.0.0.1:8189`, nicht die Adresse der ComfyUI-Oberfläche).
 - **Die Anzeige ruckelt:** Unter **Darstellung** die Qualität auf **Entwurf** stellen. Der Export
   rendert unabhängig davon mit Kantenglättung.
 - **Diagnose** (Käfer-Symbol oben rechts) blendet technische Angaben ein: Renderer, Anzahl der

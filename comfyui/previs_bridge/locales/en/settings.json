@@ -1,0 +1,9 @@
+{
+  "PrevisBridge_Verbindung_StartErlauben": {
+    "name": "Allow the editor to start the workflow",
+    "tooltip": "After sending, Previs Studio can request that the open workflow is run."
+  },
+  "PrevisBridge_Verbindung_Meldungen": {
+    "name": "Show messages about new and loaded reference revisions"
+  }
+}

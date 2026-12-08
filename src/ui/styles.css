@@ -2015,6 +2015,31 @@ kbd {
 .callout .inline-row {
   margin-top: 7px;
 }
+.callout.ok {
+  border-color: rgba(110, 200, 140, 0.5);
+}
+.callout.ok > svg {
+  color: var(--ok);
+}
+.callout strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.bridge-target {
+  display: grid;
+  gap: 8px;
+}
+.bridge-status {
+  overflow-wrap: anywhere;
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .pass-card.is-pending {
   opacity: 0.75;
   border-style: dashed;

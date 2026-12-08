@@ -23,6 +23,7 @@ import {
   Rotate3d,
   Save,
   Scale3d,
+  Send,
   Sparkles,
   Trash2,
   Undo2,
@@ -30,6 +31,7 @@ import {
   Upload,
   Box,
 } from 'lucide-react';
+import { updateExportSettings } from '../../state/exportFlow';
 import { getController, importAssets, loadSample, newProject, openProjectFile, saveProject } from '../../state/project';
 import {
   deleteSelection,
@@ -53,6 +55,12 @@ import {
 } from '../../state/store';
 import { IconButton, Menu, NumberField, Row, Toggle, cx } from '../components/controls';
 import { MODEL_ACCEPT, PROJECT_ACCEPT, pickFiles } from '../files';
+
+/** Öffnet den Exportdialog mit dem Ziel „ComfyUI“ (direkte Übertragung an die Bridge-Node). */
+export function openComfyUiTransfer(): void {
+  if (useStore.getState().doc.exportSettings.target !== 'comfyui') updateExportSettings((s) => void (s.target = 'comfyui'));
+  setDialog('export');
+}
 
 export async function chooseAndOpenProject(): Promise<void> {
   const [file] = await pickFiles({ accept: PROJECT_ACCEPT });
@@ -161,7 +169,7 @@ export function TopBar() {
           { label: 'Modellordner importieren …', icon: <Upload size={14} />, onClick: () => void chooseAndImportModels(true), testId: 'menu-import-folder' },
           { separator: true, label: '' },
           { label: 'Referenzbilder exportieren …', icon: <Download size={14} />, shortcut: 'Strg+E', onClick: () => setDialog('export'), testId: 'menu-export' },
-          { label: 'Direkt an ComfyUI senden', icon: <Download size={14} />, pending: true },
+          { label: 'An ComfyUI senden …', icon: <Send size={14} />, onClick: openComfyUiTransfer, testId: 'menu-comfyui' },
         ]}
       />
 

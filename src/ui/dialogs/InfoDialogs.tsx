@@ -186,7 +186,7 @@ const FEATURES: { area: string; items: [Status, string, string?][] }[] = [
       ['ok', 'Vorschauvideo (MP4 oder WebM)', 'aus genau den exportierten Bildern, je Durchlauf eine Datei; auf Wunsch nur das Video'],
       ['pending', 'Mehrere Kameras in einem Exportlauf'],
       ['pending', 'Hand- und Gesichtspunkte (OpenPose)'],
-      ['pending', 'Direkte Verbindung zu ComfyUI'],
+      ['ok', 'Direkte Übertragung an ComfyUI', 'Exportziel „ComfyUI“ mit dem Custom-Node-Paket „Previs Bridge“: Bildfolgen samt Bildrate ohne Umweg über Dateien, ein fester Stand je Workflow-Lauf'],
     ],
   },
   {

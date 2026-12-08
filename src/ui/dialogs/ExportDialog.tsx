@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { CircleCheck, CircleX, Crosshair, Download, Plus, Replace, Trash2, TriangleAlert } from 'lucide-react';
-import type { DepthCurve, ExportSettings, MaskLayer, PoseOcclusionRule, ProjectDoc, VideoFormat, VideoQuality } from '../../core/types';
+import { CircleCheck, CircleX, Crosshair, Download, Plus, Replace, Send, Trash2, TriangleAlert } from 'lucide-react';
+import type { DepthCurve, ExportSettings, ExportTarget, MaskLayer, PoseOcclusionRule, ProjectDoc, VideoFormat, VideoQuality } from '../../core/types';
 import { orderedNodeIds } from '../../core/document';
 import { ID_PREFIX, newId } from '../../core/ids';
 import { formatTimecode, frameFileName, frameToTime, lastFrame } from '../../core/timeline';
@@ -23,6 +23,7 @@ import {
 import { currentFrame, discardPending, keyPending, setDialog, setFrame, toast, useStore } from '../../state/store';
 import { Button, Dialog, IconButton, Menu, NumberField, PendingBadge, Row, Segmented, Select, Slider, TextField, Toggle, cx, type MenuItem } from '../components/controls';
 import { OutputSection } from '../panels/inspector/SceneSettings';
+import { BridgeTarget } from './BridgeTarget';
 
 /** Längere Bildseite der Vorschau im Dialog (Pixel). */
 const PREVIEW_SIDE = 448;
@@ -396,11 +397,13 @@ function thumbLabel(output: PlannedOutput): string {
   return output.pass === 'mask' ? `Maske: ${output.layer?.name ?? ''}` : SHORT_LABELS[output.pass];
 }
 
-function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => void }) {
+function ResultPanel({ run, direct, onAgain }: { run: ExportRunState; direct: boolean; onAgain: () => void }) {
   if (run.status === 'done' && run.result && run.summary) {
     const { result, summary } = run;
-    const where =
-      result.kind === 'zip-file'
+    const delivery = result.kind === 'comfyui' ? result.bridge : undefined;
+    const where = delivery
+      ? `Übertragen an ComfyUI (${delivery.address}): ${result.name}.`
+      : result.kind === 'zip-file'
         ? `Gespeichert als „${result.name}“.`
         : result.kind === 'folder'
           ? `Geschrieben in den Ordner „${result.name}“.`
@@ -410,9 +413,9 @@ function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => voi
         ? summary.videos.map((v) => `${result.kind === 'video-download' ? result.name : v.file} (${VIDEO_CODEC_LABELS[v.codec as keyof typeof VIDEO_CODEC_LABELS] ?? v.codec}, ${v.width} × ${v.height}, ${formatBytes(v.bytes)})`).join(' · ')
         : null;
     return (
-      <div className="result-item is-ok" data-testid="export-result" data-status="done">
+      <div className="result-item is-ok" data-testid="export-result" data-status="done" data-kind={result.kind} data-revision={delivery?.revision}>
         <strong className="result-title">
-          <CircleCheck size={15} /> Export abgeschlossen
+          <CircleCheck size={15} /> {delivery ? 'Übertragung abgeschlossen' : 'Export abgeschlossen'}
         </strong>
         <div>
           {plural(summary.frames, 'Frame', 'Frames')} · {plural(result.files, 'Datei', 'Dateien')} · {formatBytes(result.bytes)} · {formatDuration(summary.elapsedMs)}
@@ -423,7 +426,19 @@ function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => voi
             {plural(summary.videos.length, 'Vorschauvideo', 'Vorschauvideos')}: {videoLine}
           </div>
         )}
-        {result.kind === 'video-download' || !summary.imageSequences ? (
+        {delivery ? (
+          <div className="note" data-testid="export-result-bridge">
+            Die Node <b>Previs Bridge</b> mit dem Kanal „{delivery.channel}“ liefert ab dem nächsten Lauf des Workflows diesen Stand: {plural(summary.frames, 'Bild', 'Bilder')} je Ausgang,{' '}
+            {summary.width} × {summary.height} Pixel, {de(summary.fps, summary.fps % 1 ? 2 : 0)} Bilder/s.{' '}
+            {!delivery.runRequested
+              ? 'Ein Lauf, der schon eingereiht ist, behält seinen bisherigen Stand.'
+              : !delivery.comfyRunning
+                ? 'Der Bridge-Server läuft ohne ComfyUI – ein Workflow wurde deshalb nicht gestartet.'
+                : delivery.clients === 0
+                  ? 'Der Start des Workflows war gewünscht, es ist aber kein ComfyUI-Fenster geöffnet. Bitte den Workflow dort von Hand starten.'
+                  : 'ComfyUI wurde gebeten, den geöffneten Workflow auszuführen; ob er gestartet ist, zeigt die Meldung in ComfyUI.'}
+          </div>
+        ) : result.kind === 'video-download' || !summary.imageSequences ? (
           <div className="note">
             Das Video ist zum Sichten und Weitergeben gedacht. Als Referenz für ComfyUI eignen sich die Bildfolgen besser (verlustfrei); ein Videoknoten kann die Datei aber ebenfalls laden.
           </div>
@@ -452,7 +467,7 @@ function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => voi
           </details>
         )}
         <div className="inline-row">
-          <Button onClick={onAgain}>Weiteren Export vorbereiten</Button>
+          <Button onClick={onAgain}>{delivery ? 'Weitere Übertragung vorbereiten' : 'Weiteren Export vorbereiten'}</Button>
         </div>
       </div>
     );
@@ -461,7 +476,7 @@ function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => voi
     return (
       <div className="result-item" data-testid="export-result" data-status="cancelled">
         <strong className="result-title">
-          <CircleX size={15} /> Export abgebrochen
+          <CircleX size={15} /> {direct ? 'Übertragung abgebrochen' : 'Export abgebrochen'}
         </strong>
         <div className="note">{run.note}</div>
       </div>
@@ -471,7 +486,7 @@ function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => voi
     return (
       <div className="result-item is-error" data-testid="export-result" data-status="error">
         <strong className="result-title">
-          <TriangleAlert size={15} /> Export nicht möglich
+          <TriangleAlert size={15} /> {direct ? 'Übertragung nicht möglich' : 'Export nicht möglich'}
         </strong>
         <div>{run.error}</div>
       </div>
@@ -527,6 +542,9 @@ export function ExportDialog() {
 
   const fileSaveAvailable = canPickSaveFile();
   const folderAvailable = canPickDirectory();
+  /** Gewähltes Ziel; „Ordner“ fällt auf „ZIP-Datei“ zurück, wenn der Browser nicht in Ordner schreiben kann. */
+  const target: ExportTarget = settings.target === 'comfyui' ? 'comfyui' : settings.target === 'folder' && folderAvailable ? 'folder' : 'zip';
+  const direct = target === 'comfyui';
   const sequence = plan.frames.length > 1;
   const enabledFolders = new Set(plan.outputs.map((o) => o.folder));
   const selected = previewPlan.outputs.find((o) => o.folder === selectedFolder) ?? previewPlan.outputs[0] ?? null;
@@ -538,7 +556,17 @@ export function ExportDialog() {
       ? `Nur Frame ${frame} (Zeit ${de(frameToTime(frame, timeline.fps), 3)} s) – genau das Bild, das der Editor gerade zeigt.`
       : `${plural(plan.frames.length, 'Bild', 'Bilder')} je Durchlauf · Frames ${plan.first} bis ${plan.last} · ${de(plan.frames.length / timeline.fps, 2)} s bei ${de(timeline.fps, timeline.fps % 1 ? 2 : 0)} Bildern/s`;
 
-  const startLabel = plan.singleImage ? 'Bild speichern' : plan.singleVideo ? 'Video speichern' : !plan.writeImages ? 'Videos exportieren' : sequence ? 'Sequenz exportieren' : 'Bilder exportieren';
+  const startLabel = direct
+    ? 'An ComfyUI senden'
+    : plan.singleImage
+      ? 'Bild speichern'
+      : plan.singleVideo
+        ? 'Video speichern'
+        : !plan.writeImages
+          ? 'Videos exportieren'
+          : sequence
+            ? 'Sequenz exportieren'
+            : 'Bilder exportieren';
   const videoExtension = videoSupport.target?.extension ?? (settings.video.format === 'webm' ? 'webm' : 'mp4');
   const toggleVideoPass = (pass: PassId) =>
     set((s) => {
@@ -558,13 +586,17 @@ export function ExportDialog() {
   const progress = run.progress;
   const percent = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   const progressText = !progress
-    ? 'Export wird vorbereitet …'
+    ? direct
+      ? 'Die Verbindung zu ComfyUI wird aufgebaut …'
+      : 'Export wird vorbereitet …'
     : progress.phase === 'prepare'
       ? 'Modelle und Texturen werden vorbereitet …'
       : progress.phase === 'video'
         ? 'Vorschauvideo wird fertiggestellt …'
         : progress.phase === 'finish'
-          ? 'Metadaten werden geschrieben …'
+          ? direct
+            ? 'Der Stand wird in ComfyUI veröffentlicht …'
+            : 'Metadaten werden geschrieben …'
         : [
             `Frame ${progress.frame}`,
             `${de(progress.done)} von ${de(progress.total)} Frames fertig`,
@@ -602,11 +634,11 @@ export function ExportDialog() {
                   ? `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${plural(plan.videos.length, 'Video', 'Videos')} mit je ${plural(plan.frames.length, 'Bild', 'Bildern')} · ${plan.videoSize.width} × ${plan.videoSize.height} Pixel`
                   : `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${plural(plan.outputs.length, 'Bildordner', 'Bildordner')} × ${plural(plan.frames.length, 'Frame', 'Frames')}${
                       plan.videos.length > 0 ? ` · ${plural(plan.videos.length, 'Video', 'Videos')}` : ''
-                    } · ${plan.width} × ${plan.height} Pixel`}
+                    } · ${plan.width} × ${plan.height} Pixel${direct ? ' · direkt an ComfyUI' : ''}`}
       </div>
       <span className="spacer" />
       <Button onClick={close}>Schließen</Button>
-      <Button variant="primary" icon={<Download size={14} />} disabled={plan.problems.length > 0 || videoBlocked} onClick={() => void startExport({ subfolder })} testId="export-start">
+      <Button variant="primary" icon={direct ? <Send size={14} /> : <Download size={14} />} disabled={plan.problems.length > 0 || videoBlocked} onClick={() => void startExport({ subfolder })} testId="export-start">
         {startLabel}
       </Button>
     </>
@@ -975,9 +1007,27 @@ export function ExportDialog() {
             )}
           </div>
 
-          <div className="export-group">
+          <div className="export-group" data-testid="export-target-group">
             <h3>Ziel</h3>
-            {plan.singleImage ? (
+            <Segmented<ExportTarget>
+              value={target}
+              testId="export-target"
+              options={[
+                { value: 'zip', label: 'ZIP-Datei', title: 'Ein Archiv mit einem Ordner je Durchlauf' },
+                { value: 'folder', label: 'Ordner', title: folderAvailable ? 'Dateien direkt in einen Ordner schreiben' : 'In diesem Browser nicht verfügbar' },
+                { value: 'comfyui', label: 'ComfyUI', title: 'Referenzen ohne Umweg über Dateien an ComfyUI übertragen (Custom-Node-Paket „Previs Bridge“)' },
+              ]}
+              onChange={(value) => {
+                if (value === 'folder' && !folderAvailable) {
+                  toast('info', 'Dieser Browser kann nicht direkt in Ordner schreiben. Verfügbar in Chrome und Edge.');
+                  return;
+                }
+                set((s) => void (s.target = value));
+              }}
+            />
+            {direct ? (
+              <BridgeTarget startLabel={startLabel} refreshKey={run.status === 'done' ? (run.result?.bridge?.revision ?? '') : ''} />
+            ) : plan.singleImage ? (
               <div className="note">
                 Ein einzelnes Bild wird direkt als PNG gespeichert: <code>{`${baseName}_${plan.outputs[0]?.folder ?? 'rgb'}_${frameFileName(plan.first)}.png`}</code>
               </div>
@@ -985,46 +1035,25 @@ export function ExportDialog() {
               <div className="note">
                 Das Video wird direkt als Datei gespeichert: <code>{`${baseName}_${plan.videos[0].folder}.${videoExtension}`}</code>
               </div>
-            ) : (
+            ) : target === 'folder' ? (
               <>
-                <Segmented<ExportSettings['target']>
-                  value={settings.target === 'folder' && folderAvailable ? 'folder' : 'zip'}
-                  options={[
-                    { value: 'zip', label: 'ZIP-Datei', title: 'Ein Archiv mit einem Ordner je Durchlauf' },
-                    { value: 'folder', label: 'Ordner', title: folderAvailable ? 'Dateien direkt in einen Ordner schreiben' : 'In diesem Browser nicht verfügbar' },
-                  ]}
-                  onChange={(target) => {
-                    if (target === 'folder' && !folderAvailable) {
-                      toast('info', 'Dieser Browser kann nicht direkt in Ordner schreiben. Verfügbar in Chrome und Edge.');
-                      return;
-                    }
-                    set((s) => void (s.target = target));
-                  }}
-                />
-                {settings.target === 'folder' && folderAvailable ? (
-                  <>
-                    <Toggle checked={subfolder} label={`Neuen Unterordner anlegen (${baseName}_Datum-Uhrzeit)`} onChange={setSubfolder} />
-                    <div className="note">Nach dem Klick auf „{startLabel}“ fragt der Browser nach dem Zielordner und der Schreiberlaubnis. Die Bilder werden einzeln geschrieben.</div>
-                  </>
-                ) : fileSaveAvailable ? (
-                  <div className="note">Nach dem Klick auf „{startLabel}“ fragt der Browser nach dem Speicherort. Das Archiv wird fortlaufend auf den Datenträger geschrieben.</div>
-                ) : (
-                  <div className="note">
-                    Dieser Browser kann nicht direkt auf den Datenträger schreiben: Das Archiv entsteht im Arbeitsspeicher und wird am Ende heruntergeladen. Für lange Sequenzen in hoher Auflösung
-                    eignen sich Chrome oder Edge besser.
-                  </div>
-                )}
+                <Toggle checked={subfolder} label={`Neuen Unterordner anlegen (${baseName}_Datum-Uhrzeit)`} onChange={setSubfolder} />
+                <div className="note">Nach dem Klick auf „{startLabel}“ fragt der Browser nach dem Zielordner und der Schreiberlaubnis. Die Bilder werden einzeln geschrieben.</div>
               </>
+            ) : fileSaveAvailable ? (
+              <div className="note">Nach dem Klick auf „{startLabel}“ fragt der Browser nach dem Speicherort. Das Archiv wird fortlaufend auf den Datenträger geschrieben.</div>
+            ) : (
+              <div className="note">
+                Dieser Browser kann nicht direkt auf den Datenträger schreiben: Das Archiv entsteht im Arbeitsspeicher und wird am Ende heruntergeladen. Für lange Sequenzen in hoher Auflösung
+                eignen sich Chrome oder Edge besser.
+              </div>
             )}
-            <div className="note">
-              Direkte Übergabe an einen ComfyUI-Server: <PendingBadge />
-            </div>
           </div>
         </fieldset>
 
         {/* ------------------------------------------------------------------ Vorschau */}
         <div className="export-side">
-          {run.status !== 'idle' && run.status !== 'running' && <ResultPanel run={run} onAgain={resetExportState} />}
+          {run.status !== 'idle' && run.status !== 'running' && <ResultPanel run={run} direct={direct} onAgain={resetExportState} />}
 
           <div className="export-group">
             <h3>
@@ -1098,7 +1127,7 @@ export function ExportDialog() {
           {!plan.singleImage && !plan.singleVideo && plan.problems.length === 0 && (
             <div className="export-group">
               <h3>
-                Inhalt des Pakets
+                {direct ? 'Inhalt der Übertragung' : 'Inhalt des Pakets'}
                 <span className="h3-info">{plural(plan.totalFiles, 'Datei', 'Dateien')}</span>
               </h3>
               <ul className="file-tree" data-testid="export-files">

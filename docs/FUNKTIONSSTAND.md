@@ -4,8 +4,9 @@ Stand: 8. Dezember 2026 · Projektformat Version 2 (Projekte der Version 1 werde
 
 Umgesetzt sind **Etappe 1** (statischer Editor), **Etappe 2** (Animation und Sequenzexport) und
 aus **Etappe 3** (Erweiterungen) bisher: importierte Skelette posieren und Gelenke zuordnen,
-Kurveneditor und Überblenden von Clips, Vorschauvideo, FBX- und OBJ-Import sowie Konturen,
-Lineart und Canny im Export. Was noch aussteht, steht in Abschnitt 2. Denselben Stand zeigt die
+Kurveneditor und Überblenden von Clips, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und
+Canny im Export sowie die direkte Übertragung an ComfyUI über das Custom-Node-Paket „Previs
+Bridge“. Was noch aussteht, steht in Abschnitt 2. Denselben Stand zeigt die
 Anwendung unter **Funktionsübersicht** (Listen-Symbol oben rechts); ausstehende Einträge tragen
 dort und in den Menüs die Marke „ausstehend“ und lassen sich nicht auslösen.
 
@@ -139,6 +140,31 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Kodierung und Dateiaufbau: [EXPORTFORMATE.md](EXPORTFORMATE.md); Verwendung in ComfyUI:
   [COMFYUI.md](COMFYUI.md).
 
+### Direkte Übertragung an ComfyUI
+
+- Exportziel **ComfyUI** im Exportdialog und Menüeintrag **Projekt → An ComfyUI senden …**: Der
+  Editor rendert die gewählten Durchläufe und überträgt sie an das Custom-Node-Paket **Previs
+  Bridge** (`comfyui/previs_bridge/`), ohne Export und erneutes Laden von Dateien.
+- Einstellbare Verbindung: Adresse, Kanal, Zugangsschlüssel; gespeichert im Browser, nicht im
+  Projekt. Verbindungsstatus mit Version, Kanal und dort liegendem Stand; Fehlermeldungen im
+  Klartext (kein Server, falsche Adresse, vom Browser gesperrt, Schlüssel fehlt oder ist falsch,
+  Herkunft nicht freigegeben, Versionen passen nicht zusammen).
+- Die Node **Previs Bridge** stellt RGB, Depth, Pose, Normalen, Objekt-IDs, Konturen, Lineart und
+  Canny als `IMAGE` bereit, die gewählte Maskenebene als `MASK`, dazu Bildrate (`fps`), Bildzahl,
+  Breite und Höhe. Bildfolgen kommen in der Reihenfolge der Frames an; 16-Bit-Tiefenbilder
+  behalten ihre Abstufung. Geladen wird nur, was verbunden ist.
+- Ein vollständiger, unveränderlicher **Stand** je Übertragung; ComfyUI sieht nie einen halb
+  übertragenen. Jeder eingereihte Workflow ist auf einen Stand festgelegt – was der Editor
+  währenddessen sendet, gilt für den nächsten Lauf. Ohne neuen Stand rechnet ComfyUI die Node
+  nicht erneut.
+- Auf Wunsch startet das Senden den in ComfyUI geöffneten Workflow. Abbrechen verwirft die
+  angefangene Übertragung.
+- Bridge-Server mit eigenem Port (Vorgabe `127.0.0.1:8189`) und denselben Adressen auf dem Port
+  von ComfyUI; Zugriff nur für Seiten dieses Rechners, darüber hinaus mit freigegebener Herkunft
+  und Zugangsschlüssel.
+- Drei Beispielworkflows (Vorschau, ControlNet mit Depth und Pose, Video mit Wan 2.1 VACE),
+  Hilfeseite und Hinweistexte der Node, Anleitung in `comfyui/previs_bridge/LIESMICH.md`.
+
 ### Projekt
 
 - Projektpaket `.previs` (ZIP) mit Szene und allen importierten Modelldateien samt Texturen.
@@ -156,7 +182,6 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 | Finger- und Gesichtssteuerung | Hände und Gesicht der Gliederpuppe sind starr; es gibt keine Finger- und Gesichtsgelenke. |
 | Hand- und Gesichtspunkte im Pose-Export | Nur die 18 Körperpunkte; `hand_*` und `face_keypoints_2d` bleiben leer. |
 | Mehrere Kameras in einem Exportlauf | Ein Lauf verwendet eine Kamera; für weitere Kameras erneut exportieren. |
-| Direkte Verbindung zu ComfyUI | Übergabe über Dateien, siehe [COMFYUI.md](COMFYUI.md). |
 | Schärfentiefe und weitere Bildeffekte | Nicht enthalten. |
 
 ## 3. Bekannte Grenzen
@@ -227,6 +252,25 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Die Ergebnisse in ComfyUI hängen von Modell und Workflow ab; eine Garantie für bestimmte
   Ergebnisse gibt es nicht.
 
+**ComfyUI-Anbindung**
+
+- Das Custom-Node-Paket wurde nicht in einer echten ComfyUI-Installation ausgeführt (siehe
+  Abschnitt 4). Welche Schnittstellen von ComfyUI es voraussetzt und welche es nur nutzt, wenn
+  sie vorhanden sind, steht in [COMFYUI.md](COMFYUI.md#stand-der-prüfung).
+- Eine Übertragung enthält eine Kamera; die Node hat bereits ein Feld `kamera` für Stände mit
+  mehreren.
+- Übertragen werden PNG-Folgen, keine Videos. Je Kanal bleiben die drei neuesten Stände im
+  Eingabeordner von ComfyUI liegen (einstellbar); lange Sequenzen in hoher Auflösung brauchen
+  dort entsprechend Platz.
+- Browser beschränken Verbindungen einer Seite zu anderen Rechnern: Ist der Editor über
+  `https://` geladen, erreicht er nur einen Bridge-Server auf demselben Rechner
+  (`http://127.0.0.1`), und je nach Browser erst nach einer Rückfrage zum Zugriff auf das lokale
+  Netzwerk. Für ComfyUI auf einem anderen Rechner muss der Editor über `http://` laufen (etwa
+  `npm run dev` oder `npm run preview`); wird er dabei nicht unter `localhost` aufgerufen, muss
+  seine Adresse im Paket freigegeben sein.
+- Den Workflow auf Wunsch des Editors starten kann nur ein geöffnetes ComfyUI-Fenster; gestartet
+  wird der dort gerade geöffnete Workflow.
+
 **Darstellung**
 
 - Punktlichter rechnen ihre Schatten in jeder Qualitätsstufe mit höchstens 1024 Bildpunkten je
@@ -253,12 +297,13 @@ Alle Angaben stammen aus Läufen auf dem ausgelieferten Stand (Linux, Node 22).
 | Prüfung | Befehl | Ergebnis |
 | --- | --- | --- |
 | Typprüfung | `npm run typecheck` | ohne Meldungen |
-| Modultests | `npm test` | 241 Tests in 11 Dateien bestanden |
+| Modultests | `npm test` | 270 Tests in 12 Dateien bestanden |
 | Produktions-Build | `npm run build` | erfolgreich |
-| Abnahmeprüfung im Browser | `npm run test:abnahme` | 118 Einzelprüfungen, 0 Fehler |
+| Abnahmeprüfung im Browser | `npm run test:abnahme` | 119 Einzelprüfungen, 0 Fehler |
 | Importprüfung im Browser | `npm run test:import` | 78 Einzelprüfungen, 0 Fehler (11 Fälle) |
 | Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 148 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
-| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 201 Einzelprüfungen, 0 Fehler (6 Abschnitte) |
+| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 255 Einzelprüfungen, 0 Fehler (7 Abschnitte) |
+| Custom-Node-Paket „Previs Bridge“ ohne ComfyUI | `npm run test:bridge` | 45 Python-Tests des Pakets bestanden (mit PyTorch 2.15 und ohne PyTorch), 11 Tests der Oberflächenerweiterung bestanden |
 
 Die vier Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
 Maus, Tastatur, Dateidialoge und Downloads und werten die erzeugten Dateien aus. Die genannten
@@ -280,11 +325,11 @@ Grafikkarte.
 | 7 | Fünf Sekunden bei 24 FPS ergeben genau 120 Frames pro Durchlauf | Sequenzexport über den Dialog; ZIP ausgewertet: 120 Bilder je Ordner, lückenlose Nummerierung, Auflösung, Metadaten | erfüllt (19/19) |
 | 8 | RGB, Depth und Masken zeigen dieselbe Szene zum selben Zeitpunkt mit deckungsgleichem Bildausschnitt | Masken und Depth pixelweise gegen die Objekt-IDs, Pose-Punkte gegen berechnete Bildorte – in allen 120 Frames | erfüllt (15/15) |
 | 9 | Eine vorhandene GLB-Animation wird beim Scrubben und beim Export zum richtigen Zeitpunkt ausgewertet | Knochenlage beim Scrubben, bei der Wiedergabe und in allen 120 exportierten Frames gegen die berechnete Clip-Zeit | erfüllt (8/8) |
-| 10 | Nicht verfügbare Funktionen sind klar als ausstehend gekennzeichnet | Funktionsübersicht, Menüs, Bibliothek und Exportdialog auf die Marke „ausstehend“ geprüft; nichts davon ist auslösbar | erfüllt (9/9) |
+| 10 | Nicht verfügbare Funktionen sind klar als ausstehend gekennzeichnet | Funktionsübersicht, Menüs, Bibliothek und Exportdialog auf die Marke „ausstehend“ geprüft; nichts davon ist auslösbar. Was inzwischen umgesetzt ist (direkte Übertragung an ComfyUI), trägt die Marke nicht mehr und ist benutzbar | erfüllt (10/10) |
 
 In den Zahlen der Kriterien 4 und 7 stecken drei Zusatzprüfungen: das Wiederherstellen des
 Arbeitsstands samt Modellen nach dem Neuladen der Seite und das Abbrechen eines laufenden Exports
-(keine Datei, Projekt unverändert, neuer Export sofort möglich). Die übrigen vier der 118
+(keine Datei, Projekt unverändert, neuer Export sofort möglich). Die übrigen vier der 119
 Einzelprüfungen gehören zu keinem Kriterium: drei sichern das Einrichten der Animation ab, auf der
 die Kriterien 6 bis 9 aufbauen, eine verlangt eine Browser-Konsole ohne Fehlermeldungen.
 
@@ -316,11 +361,18 @@ ganzen Lauf.
 | Vorschauvideo exportieren | Einstellungen und Hinweise im Exportdialog; MP4 (H.264) und WebM (VP9), je Durchlauf eine Datei, zusätzlich zu den Bildern oder allein; kein Video beim Einzelbild; Angaben in `metadata.json` und `LIESMICH.txt`; Aufbau der Dateien (Bildzahl, Auflösung, Zeitstempel, Schlüsselbild); jedes mit ffmpeg dekodierte Videobild gegen das PNG desselben Frames; Bildfolgen mit und ohne Video bytegleich; Qualitätsstufen; ungerade Auflösung; Speichern und Öffnen | 32/32 |
 | Weitere Importformate: FBX und OBJ | FBX (binär aus Blender 4.0, als Text aus Assimp 5.3) mit Skelett, zwei Clips und Textur – eingebettet, beigelegt oder im Unterordner; Knochenlage beider Clips gegen eine in Blender ausgewertete Referenz und gegen dieselbe Figur als GLB; Einheiten; Posieren; OBJ mit und ohne Materialdatei, mit PNG- und TGA-Textur; fehlende und beschädigte Begleitdateien; beschädigte, veraltete und leere Dateien; Ablegen von GLB, FBX und OBJ in einem Zug; Speichern und Öffnen | 49/49 |
 | Konturen, Lineart und Canny exportieren | Ordner und Bildformat; Linien nur an Objekträndern und lückenlos um jedes Objekt; keine Linie am Boden und am Horizont; innere Konturen der Figur ein und aus; Lineart enthält die Konturen und zusätzlich die Würfelkanten, die Kugel bleibt innen frei; Knickwinkel; Umkehren Bildpunkt für Bildpunkt; Linienstärke und ihr Mitwachsen mit der Auflösung; Canny Bildpunkt für Bildpunkt gegen `cv2.Canny` am exportierten RGB-Bild (zwei Schwellenpaare), ohne RGB-Durchlauf und mit transparentem RGB; Linien unabhängig von Licht, Farbe, Schatten und Hintergrund; Sequenz; `metadata.json` und `LIESMICH.txt`; Karten, Vorschaubilder und Einstellungen im Dialog, Einzelbild-Download; Speichern und Öffnen | 33/33 |
+| Direkte Übertragung an ComfyUI (Bridge-Node) | Menüeintrag und Ziel „ComfyUI“ im Exportdialog; Meldungen ohne Server und bei unbrauchbarer Adresse; Verbindungsstatus; Schreibweise der Kanäle; Übertragung einer Sequenz (fünf Bildordner mit je sechs Bildern, Pose-JSON, Metadaten): abgelegte Dateien und Manifest, bytegleich mit dem Export in den Arbeitsspeicher; Ausgänge der Node als PyTorch-Tensoren gegen die gesendeten PNG-Dateien (RGB, Pose, Konturen, 16-Bit-Tiefe, Maske), Reihenfolge der Frames, Bildrate, Bildzahl und Größe; Fehlermeldungen der Node (Kanal ohne Stand, fehlender Durchlauf); Meldung an die ComfyUI-Oberfläche; ein eingereihter Workflow behält seinen Stand, während der Editor einen neuen sendet; kein erneutes Laden ohne neuen Stand; Einzelbild; Start des Workflows auf Wunsch; Abbruch während der Übertragung; Projektdatei ohne Verbindungsdaten; Zugangsschlüssel (fehlend, falsch, richtig); Port von ComfyUI mit und ohne freigegebene Herkunft; Verhalten, wenn der Server während der Arbeit verschwindet | 54/54 |
 
-Die 201. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
+Die 255. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
 mit `cv2.Canny` braucht ein Python mit OpenCV (hier OpenCV 5.1.0, über `PREVIS_PYTHON` angegeben);
 ohne ein solches entfallen diese beiden Vergleiche, und der Lauf vermerkt das. Die Modultests
 vergleichen das Verfahren unabhängig davon mit gespeicherten OpenCV-Ergebnissen.
+
+Der Abschnitt zur direkten Übertragung lief gegen `comfyui/tests/mini_comfy.py` mit Python 3.13,
+PyTorch 2.15, NumPy 2.5, Pillow 13 und aiohttp 3.14 (über `PREVIS_BRIDGE_PYTHON` angegeben) – ein
+nachgestelltes ComfyUI, das das Paket wie ein Custom Node lädt, Workflows mit der Bridge-Node
+einreiht und ausführt und die Regeln von ComfyUI für Herkunft und `--enable-cors-header`
+nachbildet. Eine echte ComfyUI-Installation ersetzt das nicht (siehe „Nicht durchgeführt“).
 
 **Importprüfung:** Jede komprimierte Fassung der beiden Beispielmodelle (Draco, Meshopt, KTX2 in
 zwei Verfahren) wird mit ihrem Original verglichen: Dreieckszahl, Skelett, Clips, geladene Textur,
@@ -344,9 +396,13 @@ Modelldatei nicht in die Szene gelangen und im Importbericht genannt werden.
 - **Videodateien in anderen Programmen:** Die exportierten Vorschauvideos wurden mit dem Browser
   und mit ffmpeg gelesen und ausgewertet, aber nicht in Schnittprogrammen oder Videoplayern
   anderer Systeme geöffnet.
-- **ComfyUI:** Die exportierten Dateien wurden nicht in einem ComfyUI-Workflow verwendet. Geprüft
-  ist, dass sie der dokumentierten Kodierung entsprechen. Das gilt auch für die Linienbilder: Wie
-  gut ein bestimmtes Lineart- oder Canny-ControlNet ihnen folgt, wurde nicht ausprobiert.
+- **ComfyUI:** Weder die exportierten Dateien noch das Custom-Node-Paket wurden in einer echten
+  ComfyUI-Installation verwendet; in der Prüfumgebung stand keine zur Verfügung. Das Paket lief
+  in einem nachgestellten ComfyUI (`comfyui/tests/mini_comfy.py`), das es wie ein Custom Node
+  lädt und die verwendeten Schnittstellen nachbildet; die Beispielworkflows wurden mit den
+  offiziellen Workflow-Vorlagen abgeglichen, aber nicht mit Modellen ausgeführt. Ob eine
+  bestimmte ComfyUI-Version das Paket lädt, wie sich die Node in deren Oberfläche darstellt und
+  wie gut ein bestimmtes ControlNet oder Videomodell den Referenzen folgt, ist damit nicht belegt.
 - **Große Lasten:** Sehr lange Sequenzen, Auflösungen ab 4K und Szenen mit Hunderten Objekten
   wurden nicht gemessen (größter geprüfter Export: 120 Frames, 7 Bildordner, 640 × 360).
 - **Bedienbarkeit:** Es gab keine Tests mit Anwenderinnen und Anwendern.

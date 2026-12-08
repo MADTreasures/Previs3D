@@ -4,6 +4,7 @@ import * as defaults from '../core/defaults';
 import * as presets from '../core/figure/presets';
 import { orderedNodeIds } from '../core/document';
 import * as sample from '../examples/sample';
+import * as bridge from '../bridge/settings';
 import * as exportFlow from '../state/exportFlow';
 import * as project from '../state/project';
 import * as store from '../state/store';
@@ -295,7 +296,7 @@ export function App() {
 
   const onReady = useCallback((controller: ViewportController) => {
     // Zugang für Diagnose und automatische Prüfungen (keine öffentliche Schnittstelle).
-    (window as unknown as { __previs: unknown }).__previs = { store, project, exportFlow, controller, defaults, presets, sample };
+    (window as unknown as { __previs: unknown }).__previs = { store, project, exportFlow, bridge, controller, defaults, presets, sample };
     void restoreOrCreate().then(() => {
       initAutosave();
       setReady(true);

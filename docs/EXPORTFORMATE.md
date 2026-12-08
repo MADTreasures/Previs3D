@@ -39,8 +39,9 @@ Szene anpassen“ bestimmt; die Maske stammt von der Ebene „Alle Figuren“.*
 ## 2. Aufbau des Pakets
 
 Eine Sequenz (oder mehrere Durchläufe eines Einzelbilds) wird als ZIP-Datei
-`<projektname>_referenzen.zip` oder direkt in einen Ordner geschrieben. Das ZIP hat keinen
-zusätzlichen Hauptordner:
+`<projektname>_referenzen.zip` oder direkt in einen Ordner geschrieben – oder mit dem Ziel
+**ComfyUI** direkt an das Custom-Node-Paket „Previs Bridge“ gesendet (siehe unten). Das ZIP hat
+keinen zusätzlichen Hauptordner:
 
 ```
 rgb/frame_000000.png
@@ -83,6 +84,13 @@ LIESMICH.txt
   PNG-Datei `<projektname>_<ordner>_frame_<nummer>.png`.
 - **Ordner als Ziel:** In Chrome und Edge können die Dateien statt in ein ZIP direkt in einen
   Ordner geschrieben werden, auf Wunsch in einen neuen Unterordner `<projektname>_<Datum-Uhrzeit>`.
+- **ComfyUI als Ziel:** Dieselben Dateien gehen an das Custom-Node-Paket „Previs Bridge“ und
+  liegen danach unter `ComfyUI/input/previs_bridge/<kanal>/<stand>/` – mit demselben Aufbau wie
+  oben, auch bei einem einzelnen Bild, aber immer ohne `video/`. Hinzu kommt dort eine Datei
+  `manifest.json` (Projekt, Bildrate, Bildgröße, Frames in ihrer Reihenfolge, Ordner der
+  Durchläufe je Kamera), nach der die Node die Bilder lädt. `<stand>` ist eine fortlaufende
+  sechsstellige Nummer; ein veröffentlichter Stand wird nicht mehr verändert. Einzelheiten in
+  [COMFYUI.md](COMFYUI.md).
 
 Speicherbedarf: Die Bilder werden einzeln gerendert, kodiert und sofort weggeschrieben. In Chrome
 und Edge landet das ZIP fortlaufend auf dem Datenträger; in anderen Browsern entsteht es
@@ -405,4 +413,3 @@ Die folgenden Ausgaben sind geplant, aber noch nicht enthalten und in der Anwend
 
 - Hand- und Gesichtspunkte im Pose-Durchlauf
 - mehrere Kameras in einem Export
-- direkte Übergabe an einen ComfyUI-Server

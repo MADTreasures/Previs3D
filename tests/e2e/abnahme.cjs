@@ -1348,7 +1348,7 @@ async function k10(c) {
   await page.keyboard.press('Escape');
   await pause(page, 200);
 
-  // Projektmenü: ausstehende Einträge sind markiert und nicht anklickbar
+  // Projektmenü: Die direkte Übertragung an ComfyUI war früher ein gesperrter Eintrag – jetzt ist sie benutzbar.
   await tid(page, 'menu-project').click();
   await pause(page, 150);
   const eintraege = await page.locator('.menu-list .menu-item').evaluateAll((els) => els.map((el) => {
@@ -1357,8 +1357,9 @@ async function k10(c) {
     return { text, gesperrt: el.disabled, marke: !!marke };
   }));
   const markiert = eintraege.filter((e) => e.marke);
-  b.pruefe('Projektmenü: „Direkt an ComfyUI senden“ trägt die Marke „ausstehend“ und ist gesperrt', markiert.length === 1 && markiert.every((e) => e.gesperrt) && markiert.some((e) => e.text.includes('ComfyUI')), markiert.map((e) => e.text).join(' · '));
-  b.pruefe('Alle übrigen Menüeinträge sind benutzbar', eintraege.filter((e) => !e.marke).every((e) => !e.gesperrt), `${eintraege.length - markiert.length} Einträge`);
+  const comfyEintrag = eintraege.filter((e) => e.text.includes('ComfyUI'));
+  b.pruefe('Projektmenü: Kein Eintrag trägt mehr die Marke „ausstehend“; „An ComfyUI senden …“ ist benutzbar', markiert.length === 0 && comfyEintrag.length === 1 && !comfyEintrag[0].gesperrt && (await tid(page, 'menu-comfyui').count()) === 1, comfyEintrag.map((e) => e.text).join(' · '));
+  b.pruefe('Alle Menüeinträge sind benutzbar', eintraege.length > 5 && eintraege.every((e) => !e.gesperrt), `${eintraege.length} Einträge`);
   await page.locator('.menu-list').first().screenshot({ path: path.join(AUS, 'k10-menue.png') }).catch(() => {});
   await page.keyboard.press('Escape');
   await pause(page, 150);
@@ -1375,7 +1376,10 @@ async function k10(c) {
   await page.waitForSelector('[data-testid="export-dialog"]');
   const exportMarken = await tid(page, 'export-dialog').locator('.badge-pending').evaluateAll((els) => els.map((el) => (el.parentElement?.textContent ?? '').replace(/\s+/g, ' ').trim()));
   const alleTexte = exportMarken.join(' | ');
-  b.pruefe('Exportdialog: Mehrkamera-Export, Hand-/Gesichtspunkte und Direktübergabe sind als ausstehend markiert', ['Mehrere Kameras', 'Hand- und Gesichtskonturen', 'ComfyUI-Server'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
+  b.pruefe('Exportdialog: Mehrkamera-Export sowie Hand- und Gesichtspunkte sind als ausstehend markiert', ['Mehrere Kameras', 'Hand- und Gesichtskonturen'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
+  // Die Direktübergabe war früher ein ausstehender Hinweis – jetzt ist ComfyUI ein wählbares Ziel.
+  const zielComfy = tid(page, 'export-target-comfyui');
+  b.pruefe('Exportdialog: Die Direktübergabe ist nicht mehr ausstehend – „ComfyUI“ lässt sich als Ziel wählen', !alleTexte.includes('ComfyUI') && (await zielComfy.count()) === 1 && (await zielComfy.isEnabled()), `Ziele: ${(await tid(page, 'export-target').locator('button').allTextContents()).join(' · ')}`);
   // Konturen, Lineart und Canny waren früher eine ausstehende Karte – jetzt sind es einschaltbare Durchläufe.
   const ausstehendeKarten = await tid(page, 'export-dialog').locator('.pass-card.is-pending').count();
   const linienSchalter = [];

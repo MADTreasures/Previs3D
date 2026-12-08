@@ -321,16 +321,28 @@ export function Segmented<T extends string>({
   options,
   onChange,
   disabled,
+  testId,
 }: {
   value: T;
   options: readonly { value: T; label: ReactNode; title?: string }[];
   onChange: (value: T) => void;
   disabled?: boolean;
+  testId?: string;
 }) {
   return (
-    <div className={cx('segmented', disabled && 'is-disabled')} role="radiogroup">
+    <div className={cx('segmented', disabled && 'is-disabled')} role="radiogroup" data-testid={testId}>
       {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={o.value === value} className={cx(o.value === value && 'is-active')} title={o.title} disabled={disabled} onClick={() => onChange(o.value)}>
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={o.value === value}
+          className={cx(o.value === value && 'is-active')}
+          title={o.title}
+          disabled={disabled}
+          data-testid={testId ? `${testId}-${o.value}` : undefined}
+          onClick={() => onChange(o.value)}
+        >
           {o.label}
         </button>
       ))}
@@ -419,7 +431,22 @@ export function ColorField({ value, onChange, disabled, testId }: { value: strin
   );
 }
 
-export function TextField({ value, onChange, placeholder, disabled, testId }: { value: string; onChange: (v: string) => void; placeholder?: string; disabled?: boolean; testId?: string }) {
+export function TextField({
+  value,
+  onChange,
+  placeholder,
+  disabled,
+  testId,
+  secret,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  testId?: string;
+  /** Eingabe verdeckt anzeigen (Zugangsschlüssel). */
+  secret?: boolean;
+}) {
   const [text, setText] = useState<string | null>(null);
   const cancelled = useRef(false);
   const commit = () => {
@@ -430,7 +457,8 @@ export function TextField({ value, onChange, placeholder, disabled, testId }: { 
   return (
     <input
       className="text"
-      type="text"
+      type={secret ? 'password' : 'text'}
+      autoComplete={secret ? 'off' : undefined}
       spellCheck={false}
       placeholder={placeholder}
       disabled={disabled}

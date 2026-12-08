@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "host": "127.0.0.1",
+  "port": 8189,
+  "token": "",
+  "allowed_origins": [],
+  "allowed_hosts": [],
+  "keep_revisions": 3,
+  "max_file_mb": 256,
+  "max_set_gb": 16
+}

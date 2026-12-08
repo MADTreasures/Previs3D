@@ -266,12 +266,16 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFra
   if (outputs.length === 0) problems.push('Es ist kein Durchlauf ausgewählt.');
 
   // --- Vorschauvideos -------------------------------------------------------------------------
+  // Direkt an ComfyUI gehen immer die Bildfolgen samt Metadaten: kein Video, keine Einzeldatei.
+  const direct = settings.target === 'comfyui';
   const sequence = frames.length > 1;
   const videoPasses = new Set<PassId>(settings.video.passes);
   let videos: PlannedVideo[] = [];
   let writeImages = true;
   if (settings.video.enabled && outputs.length > 0) {
-    if (!sequence) {
+    if (direct) {
+      warnings.push('An ComfyUI gehen die Bildfolgen – ein Vorschauvideo wird dabei nicht erzeugt. In ComfyUI entsteht ein Video aus dem Bildausgang der Node (zum Beispiel mit „Create Video“).');
+    } else if (!sequence) {
       warnings.push('Ein Vorschauvideo entsteht nur aus mehreren Frames – für ein einzelnes Bild wird keines geschrieben.');
     } else {
       videos = outputs.filter((o) => videoPasses.has(o.pass)).map((o) => ({ pass: o.pass, folder: o.folder, base: `${VIDEO_FOLDER}/${o.folder}`, label: o.label }));
@@ -302,8 +306,8 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFra
   const poseJson = writeImages && settings.passes.pose && settings.pose.writeJson;
   const imagesPerFrame = writeImages ? outputs.length : 0;
   const totalImages = imagesPerFrame * frames.length;
-  const singleImage = writeImages && totalImages === 1 && !poseJson;
-  const singleVideo = !writeImages && videos.length === 1;
+  const singleImage = !direct && writeImages && totalImages === 1 && !poseJson;
+  const singleVideo = !direct && !writeImages && videos.length === 1;
   const totalFiles = singleImage || singleVideo ? 1 : totalImages + (poseJson ? frames.length : 0) + videos.length + 2;
 
   return {

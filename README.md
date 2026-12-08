@@ -4,7 +4,9 @@ Previs Studio ist ein 3D-Previsualisierungswerkzeug für den Browser. Man baut d
 posierbaren Figuren, einfachen Formen, Requisiten und eigenen 3D-Modellen, legt Licht und
 Ausgabekamera fest, animiert bei Bedarf mit Keyframes und exportiert daraus Referenzbilder und
 synchrone Bildfolgen – **RGB, Depth, Pose, Masken, Normalen, Objekt-IDs, Konturen, Lineart und
-Canny-Kanten** – für die spätere KI-Videogenerierung in **ComfyUI**.
+Canny-Kanten** – für die spätere KI-Videogenerierung in **ComfyUI**. Die Referenzen lassen sich
+als Dateien exportieren oder mit dem mitgelieferten Custom-Node-Paket **Previs Bridge** direkt an
+ComfyUI senden.
 
 Die Anwendung läuft vollständig lokal: kein Konto, kein Server, kein kostenpflichtiger Dienst.
 Oberfläche und Anleitung sind auf Deutsch.
@@ -42,13 +44,32 @@ Der Ordner `dist/` lässt sich von jedem einfachen Webserver ausliefern (relativ
 einem Unterordner). Direktes Öffnen der `index.html` per Doppelklick funktioniert nicht, weil
 Browser dabei keine Module laden.
 
+## Direkte Verbindung zu ComfyUI
+
+Der Editor bleibt eine eigene Anwendung; das Custom-Node-Paket **Previs Bridge** in
+[`comfyui/previs_bridge/`](comfyui/previs_bridge/) verbindet ihn mit ComfyUI:
+
+1. Den Ordner `comfyui/previs_bridge` nach `ComfyUI/custom_nodes/` kopieren und ComfyUI neu
+   starten. Im Startprotokoll steht die Adresse für den Editor (Vorgabe `http://127.0.0.1:8189`).
+2. In Previs Studio **Projekt → An ComfyUI senden …** wählen, Durchläufe und Umfang festlegen und
+   senden. Der Dialog zeigt den Verbindungsstatus und im Fehlerfall, was zu tun ist.
+3. In ComfyUI liefert die Node **Previs Bridge** die Referenzen als Ausgänge: RGB, Depth, Pose,
+   Normalen, Objekt-IDs, Konturen, Lineart und Canny als `IMAGE`, Masken als `MASK`, dazu
+   Bildrate, Bildzahl und Bildgröße. Jede Workflow-Ausführung verwendet genau einen Stand.
+
+Installation, Verbindungsarten (anderer Rechner, Zugangsschlüssel), Fehlermeldungen und drei
+Beispielworkflows beschreibt [`comfyui/previs_bridge/LIESMICH.md`](comfyui/previs_bridge/LIESMICH.md).
+Geprüft ist das Paket mit einem nachgestellten ComfyUI, nicht in einer echten Installation – siehe
+[docs/COMFYUI.md](docs/COMFYUI.md#stand-der-prüfung).
+
 ## Dokumentation
 
 | Datei | Inhalt |
 | --- | --- |
 | [docs/BEDIENUNG.md](docs/BEDIENUNG.md) | Kurzanleitung: vom leeren Projekt bis zum Export, alle Tastenkürzel |
 | [docs/EXPORTFORMATE.md](docs/EXPORTFORMATE.md) | Aufbau des Exportpakets, Kodierung von Depth, Pose, Masken usw., `metadata.json` |
-| [docs/COMFYUI.md](docs/COMFYUI.md) | Verwendung der Dateien in ComfyUI, passende Einstellungen, Grenzen |
+| [docs/COMFYUI.md](docs/COMFYUI.md) | Verwendung in ComfyUI: direkte Verbindung und Dateien, passende Einstellungen, Grenzen |
+| [comfyui/previs_bridge/LIESMICH.md](comfyui/previs_bridge/LIESMICH.md) | Custom-Node-Paket „Previs Bridge“: Installation, Verbindung, Node, Beispielworkflows, Fehlermeldungen |
 | [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md) | Was umgesetzt ist, was aussteht, bekannte Grenzen, durchgeführte Prüfungen |
 | [docs/LIZENZEN.md](docs/LIZENZEN.md) | Herkunft und Lizenzen der Beispielmodelle und Bibliotheken |
 
@@ -63,11 +84,12 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
 | `npm run preview` | gebaute Fassung lokal ausliefern |
 | `npm run typecheck` | nur die Typprüfung (`tsc --noEmit`) |
-| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Export, Linienbilder und Canny, PNG, Asset-Analyse |
+| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Export, Linienbilder und Canny, PNG, Asset-Analyse, ComfyUI-Anbindung |
 | `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
 | `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
 | `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
-| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und Canny …) |
+| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und Canny, direkte Übertragung an ComfyUI …) |
+| `npm run test:bridge` | Custom-Node-Paket „Previs Bridge“ ohne ComfyUI prüfen: Python-Tests des Pakets und Test der Erweiterung der ComfyUI-Oberfläche (braucht Python mit NumPy und Pillow) |
 | `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen (GLB und glTF; die FBX- und OBJ-Fassungen entstehen daraus mit Blender, siehe `scripts/make-fbx-obj-beispiele.py`) |
 
 ### Prüfungen im Browser
@@ -104,7 +126,13 @@ FBX-Textdatei, von Hand geschriebene OBJ-Dateien und Fehlerfälle. Der Abschnitt
 Lineart und Canny wertet die Linienbilder gegen Objekt-IDs und Masken derselben Frames aus (Linien
 nur an Objekträndern, lückenlos, unabhängig von Licht und Farbe, Linienstärke, Umkehren) und
 vergleicht die Canny-Bilder Bildpunkt für Bildpunkt mit `cv2.Canny`, sofern ein Python mit OpenCV
-vorhanden ist. Mit `PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
+vorhanden ist. Der Abschnitt zur direkten Übertragung an ComfyUI startet das Custom-Node-Paket in
+einem nachgestellten ComfyUI (`comfyui/tests/mini_comfy.py`), sendet aus dem Exportdialog und
+vergleicht die Ausgänge der Node mit den gesendeten Bildern; dazu Verbindungsstatus,
+Fehlermeldungen, Zugangsschlüssel, Abbruch und der feste Stand je Workflow-Ausführung. Er braucht
+ein Python mit NumPy, Pillow und aiohttp (mit PyTorch liefert die Node echte Tensoren); ohne ein
+solches prüft er nur Dialog und Fehlermeldungen und vermerkt, dass die Übertragung entfällt. Mit
+`PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
 
 Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
 bewusst nicht zu den Abhängigkeiten des Projekts, weil es nur für diese Prüfungen nötig ist:
@@ -126,6 +154,7 @@ npm run test:erweiterungen
 | `PREVIS_BIS=k3` | nur Abnahmeprüfung: nach dem genannten Schritt aufhören (z. B. `k1`, `k5`, `k7`) |
 | `PREVIS_NUR=Draco` | Importprüfung, Rundgang und Erweiterungen: auf Fälle bzw. Abschnitte beschränken, deren Name den Text enthält |
 | `PREVIS_PYTHON=/pfad/zu/python` | Erweiterungen: Python mit OpenCV (`cv2`) und NumPy für den Gegenversuch zu den Canny-Kanten; ohne Angabe wird `python3` versucht |
+| `PREVIS_BRIDGE_PYTHON=/pfad/zu/python` | Erweiterungen und `test:bridge`: Python für das Custom-Node-Paket (NumPy, Pillow, aiohttp, wahlweise PyTorch); ohne Angabe wird `python3` versucht |
 
 ## Aufbau des Quellcodes
 
@@ -137,12 +166,16 @@ src/
                Beleuchtung, Render-Pipeline, Daten-Durchläufe für den Export
   export/      Exportplanung, Durchläufe, Pose-Ermittlung, Linienbilder und Canny, PNG-Kodierung,
                Metadaten, Ausgabeziele
+  bridge/      Verbindung zum Custom-Node-Paket in ComfyUI: Einstellungen, Client, Manifest,
+               Übertragungsziel
   storage/     lokaler Browser-Speicher (IndexedDB) für Modelldateien und Sicherung
   state/       Anwendungszustand (Zustand-Store), Projekt- und Exportabläufe
   ui/          Oberfläche in React: Leisten, Viewport, Timeline, Dialoge
   examples/    Beispielszene und Startprojekt
 tests/         Modultests (*.test.ts) und die Prüfungen im Browser (e2e/)
-scripts/       Erzeugung der Beispielmodelle
+scripts/       Erzeugung der Beispielmodelle, Start der Paketprüfung
+comfyui/       Custom-Node-Paket „Previs Bridge“ für ComfyUI (previs_bridge/), seine Tests und
+               das Skript, das die Beispielworkflows erzeugt
 beispiel-assets/  eigene Beispielmodelle zum Ausprobieren des Imports (GLB, glTF, FBX, OBJ)
 docs/          Anleitung und Formatbeschreibungen
 ```
@@ -156,7 +189,9 @@ oben, Figuren blicken in Richtung +Z.
 
 TypeScript · React · Three.js · Vite · Zustand/Immer (Zustand und Verlauf) · fflate (ZIP) ·
 Mediabunny (Vorschauvideo als MP4/WebM über die Video-Encoder des Browsers).
-Keine weiteren Laufzeit-Abhängigkeiten, keine Netzwerkzugriffe zur Laufzeit. Die Lader für glTF,
+Keine weiteren Laufzeit-Abhängigkeiten. Netzwerkzugriffe gibt es zur Laufzeit nur zur
+eingetragenen ComfyUI-Adresse, und nur solange im Exportdialog das Ziel „ComfyUI“ gewählt ist. Das
+Custom-Node-Paket ist reines Python und verwendet nur, was ComfyUI mitbringt. Die Lader für glTF,
 FBX und OBJ sowie die Decoder für komprimierte glTF-Dateien (Draco, Basis/KTX2) stammen
 unverändert aus dem installierten three-Paket.
 
@@ -166,8 +201,9 @@ Umgesetzt sind der statische Editor (Etappe 1) sowie Animation und Sequenzexport
 Seit Version 0.2 lassen sich importierte Skelette posieren und Gelenke von Hand zuordnen; die
 Timeline hat einen Kurveneditor mit frei formbaren Übergängen, mehrere Animationsclips eines
 Modells lassen sich überblenden, der Export schreibt auf Wunsch ein Vorschauvideo (MP4 oder
-WebM), neben GLB und glTF werden FBX und OBJ importiert, und der Export liefert zusätzlich
-Konturen, Lineart und Canny-Kanten.
-Ausstehend sind unter anderem Finger- und Gesichtssteuerung mit Hand- und Gesichtspunkten, der
-Export mehrerer Kameras und die direkte Verbindung zu ComfyUI. Die vollständige Liste samt bekannter Grenzen steht in
+WebM), neben GLB und glTF werden FBX und OBJ importiert, der Export liefert zusätzlich
+Konturen, Lineart und Canny-Kanten, und das Custom-Node-Paket „Previs Bridge“ überträgt die
+Referenzen direkt an ComfyUI.
+Ausstehend sind unter anderem Finger- und Gesichtssteuerung mit Hand- und Gesichtspunkten und der
+Export mehrerer Kameras. Die vollständige Liste samt bekannter Grenzen steht in
 [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md).

@@ -15,6 +15,7 @@
     "test:import": "node tests/e2e/import.cjs",
     "test:rundgang": "node tests/e2e/rundgang.cjs",
     "test:erweiterungen": "node tests/e2e/erweiterungen.cjs",
+    "test:bridge": "node scripts/pruefe-bridge.mjs",
     "assets:beispiele": "node scripts/make-test-assets.mjs"
   },
   "dependencies": {

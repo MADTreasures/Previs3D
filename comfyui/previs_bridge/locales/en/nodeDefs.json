@@ -1,0 +1,82 @@
+{
+  "PrevisBridge": {
+    "display_name": "Previs Bridge (Previs Studio)",
+    "description": "Provides the reference images last sent by the 3D editor Previs Studio: RGB, depth, pose, normals, object IDs, contours, line art and Canny as IMAGE, masks as MASK – as an image sequence in frame order, plus frame rate, frame count and image size. Every run uses exactly one revision.",
+    "inputs": {
+      "kanal": {
+        "name": "channel",
+        "tooltip": "Channel the editor sends to. Several channels keep several scenes or projects apart."
+      },
+      "stand": {
+        "name": "revision",
+        "tooltip": "\"aktuell\" uses the most recently sent revision. A number such as 000012 keeps a specific revision."
+      },
+      "maske": {
+        "name": "mask layer",
+        "tooltip": "Name of the mask layer for the \"mask\" output. Empty: the first layer of the revision."
+      },
+      "kamera": {
+        "name": "camera",
+        "tooltip": "Name of the camera if the revision contains several. Empty: the first camera."
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "rgb",
+        "tooltip": "RGB images of the scene (beauty)."
+      },
+      "1": {
+        "name": "depth",
+        "tooltip": "Depth images; 16-bit files keep their full precision."
+      },
+      "2": {
+        "name": "pose",
+        "tooltip": "Pose images in the OpenPose colour scheme."
+      },
+      "3": {
+        "name": "mask",
+        "tooltip": "Mask of the chosen layer (white = object)."
+      },
+      "4": {
+        "name": "normal",
+        "tooltip": "Normal images."
+      },
+      "5": {
+        "name": "object_id",
+        "tooltip": "Object ID images (one colour per object)."
+      },
+      "6": {
+        "name": "contour",
+        "tooltip": "Contours from the 3D geometry."
+      },
+      "7": {
+        "name": "lineart",
+        "tooltip": "Line art from the 3D geometry."
+      },
+      "8": {
+        "name": "canny",
+        "tooltip": "Canny edges of the RGB image."
+      },
+      "9": {
+        "name": "fps",
+        "tooltip": "Frame rate of the sequence, e.g. for \"Create Video\"."
+      },
+      "10": {
+        "name": "frame_count",
+        "tooltip": "Number of frames, e.g. for the length of a video model."
+      },
+      "11": {
+        "name": "width",
+        "tooltip": "Image width in pixels."
+      },
+      "12": {
+        "name": "height",
+        "tooltip": "Image height in pixels."
+      },
+      "13": {
+        "name": "info",
+        "tooltip": "Short description of the loaded revision."
+      }
+    }
+  }
+}
