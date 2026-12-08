@@ -269,7 +269,20 @@ nach ihrer eigenen Zeitsteuerung mit und lassen sich überblenden (Abschnitt 5).
    - **Masken** – je Ebene ein Schwarz-Weiß-Bild; Ebenen aus der Auswahl oder aus allen Figuren
      anlegen.
    - **Normalen** und **Objekt-IDs**.
-4. **Ziel:** ZIP-Datei oder (in Chrome und Edge) direkt in einen Ordner. Ein einzelnes Bild wird
+4. **Vorschauvideo** (nur für Sequenzen): **Aus den Bildern zusätzlich ein Video erzeugen**
+   schreibt je gewähltem Durchlauf eine Videodatei in den Ordner `video/` – aus genau den
+   exportierten Bildern, Bild für Bild, mit der Bildrate der Timeline.
+   - **Format:** *Automatisch* nimmt MP4 (H.264) und weicht auf WebM (VP9) aus, wenn der Browser
+     kein H.264 kodieren kann. Unter dem Schalter steht, womit der Browser tatsächlich kodiert.
+   - **Qualität:** klein, mittel oder hoch – bestimmt die Dateigröße.
+   - **Video aus:** die Durchläufe, aus denen ein Video entstehen soll (vorgewählt: RGB).
+   - **Nur das Video speichern** lässt die Bildfolgen weg. Mit genau einem Durchlauf entsteht
+     dann eine einzelne Videodatei statt eines Pakets – praktisch zum schnellen Ansehen und
+     Weitergeben.
+
+   Das Video ist verlustbehaftet komprimiert. Als Referenz für ComfyUI bleiben die Bildfolgen
+   die erste Wahl; das Video dient zur Kontrolle der Bewegung und zum Zeigen.
+5. **Ziel:** ZIP-Datei oder (in Chrome und Edge) direkt in einen Ordner. Ein einzelnes Bild wird
    unmittelbar als PNG gespeichert.
 
 Rechts zeigt der Dialog eine Vorschau jedes Durchlaufs für einen frei wählbaren Frame und listet

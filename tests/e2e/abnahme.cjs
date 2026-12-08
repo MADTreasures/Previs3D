@@ -1376,7 +1376,7 @@ async function k10(c) {
   const karte = tid(page, 'export-dialog').locator('.pass-card.is-pending');
   const karteOhneSchalter = (await karte.count()) === 1 && (await karte.locator('input:not([disabled])').count()) === 0;
   const alleTexte = exportMarken.join(' | ');
-  b.pruefe('Exportdialog: Mehrkamera-Export, Hand-/Gesichtspunkte, Konturen/Canny, Vorschauvideo und Direktübergabe sind als ausstehend markiert', ['Mehrere Kameras', 'Hand- und Gesichtskonturen', 'Canny', 'Vorschauvideo', 'ComfyUI-Server'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
+  b.pruefe('Exportdialog: Mehrkamera-Export, Hand-/Gesichtspunkte, Konturen/Canny und Direktübergabe sind als ausstehend markiert', ['Mehrere Kameras', 'Hand- und Gesichtskonturen', 'Canny', 'ComfyUI-Server'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
   b.pruefe('Die ausstehende Durchlauf-Karte hat keinen einschaltbaren Schalter', karteOhneSchalter);
   await page.keyboard.press('Escape');
   await pause(page, 200);

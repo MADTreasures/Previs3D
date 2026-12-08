@@ -13,7 +13,7 @@ import { Zip, ZipPassThrough } from 'fflate';
  */
 
 export interface SinkResult {
-  kind: 'zip-file' | 'zip-download' | 'folder' | 'memory' | 'png-download';
+  kind: 'zip-file' | 'zip-download' | 'folder' | 'memory' | 'png-download' | 'video-download';
   /** Anzeigename des Ziels (Dateiname oder Ordnername). */
   name: string;
   files: number;

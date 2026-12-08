@@ -130,7 +130,7 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
   // --- Ziel wählen (solange die Benutzeraktion noch gilt) ---------------------------------
   let sink: ExportSink;
   try {
-    if (plan.singleImage) {
+    if (plan.singleImage || plan.singleVideo) {
       sink = new MemorySink();
     } else if (settings.target === 'folder') {
       if (!canPickDirectory()) throw new Error('Dieser Browser kann nicht direkt in einen Ordner schreiben. Bitte „ZIP-Datei“ wählen.');
@@ -157,7 +157,7 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
     try {
       const summary = await runExport(
         controller.engine,
-        { doc, settings, plan, pending: state.pending, writeInfoFiles: !plan.singleImage },
+        { doc, settings, plan, pending: state.pending, writeInfoFiles: !plan.singleImage && !plan.singleVideo },
         sink,
         { signal: abort.signal, onProgress: (progress) => setRunState({ progress }) },
       );
@@ -167,6 +167,14 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
         const name = `${baseName}_${path.replace('/', '_')}`;
         const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'image/png' });
         result = { kind: 'png-download', name, files: 1, bytes: data.length, blob };
+      } else if (plan.singleVideo && sink instanceof MemorySink) {
+        // Reiner Video-Export mit genau einem Video: direkt als Videodatei speichern.
+        const video = summary.videos[0];
+        const data = video ? sink.entries.get(video.file) : undefined;
+        if (!video || !data) throw new Error('Das Video wurde nicht erzeugt.');
+        const name = `${baseName}_${video.folder}.${video.container}`;
+        const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: video.container === 'mp4' ? 'video/mp4' : 'video/webm' });
+        result = { kind: 'video-download', name, files: 1, bytes: data.length, blob };
       }
       if (result.blob) downloadBlob(result.blob, result.name);
       setRunState({ status: 'done', summary, result: { ...result, blob: undefined } });
@@ -175,7 +183,7 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
       if (e instanceof ExportCancelled) {
         setRunState({
           status: 'cancelled',
-          note: plan.singleImage
+          note: plan.singleImage || plan.singleVideo
             ? 'Es wurde keine Datei gespeichert.'
             : sink instanceof FolderSink
               ? 'Bereits geschriebene Dateien bleiben im Zielordner liegen; die Sequenz ist unvollständig.'

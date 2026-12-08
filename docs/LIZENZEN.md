@@ -39,6 +39,13 @@ Diese Pakete sind Teil der gebauten Anwendung.
 | immer | 11.2 | unveränderliche Zustandsänderungen, Verlauf | MIT |
 | fflate | 0.8 | ZIP lesen und schreiben (Projektpaket, Export) | MIT |
 | lucide-react | 1.88 | Symbole | ISC |
+| mediabunny | 1.66 | Vorschauvideo: Bilder mit den Encodern des Browsers kodieren und als MP4 oder WebM verpacken | MPL-2.0 |
+
+Mediabunny steht unter der Mozilla Public License 2.0 und wird unverändert verwendet; der
+Quelltext liegt im Paket unter `node_modules/mediabunny/` und unter
+<https://github.com/Vanilagy/mediabunny>. Die Bibliothek wird erst geladen, wenn ein Export mit
+Video startet oder der Dialog die Encoder des Browsers abfragt. Die Video-Encoder selbst (H.264,
+VP9, VP8) gehören zum Browser bzw. Betriebssystem und sind nicht Teil dieses Projekts.
 
 Mit three.js werden folgende Hilfsbibliotheken aus dessen Paket verwendet. Sie werden unverändert
 aus `node_modules/three/examples/jsm/libs/` übernommen und nicht aus dem Netz geladen:

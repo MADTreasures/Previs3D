@@ -52,6 +52,10 @@ das Referenzbild wie ein Foto behandeln und daraus erneut – und schlechter –
   Alle Ordner enthalten dieselben Frame-Nummern – lädt man sie mit denselben Einstellungen (Start,
   Anzahl, Schrittweite), gehören die Bilder gleicher Position zusammen.
 - **Masken** lädt man als Maske bzw. wandelt das Graustufenbild in eine Maske um (Weiß = Bereich).
+- **Vorschauvideo:** Ist im Exportdialog „Vorschauvideo“ eingeschaltet, liegt unter `video/` je
+  gewähltem Durchlauf eine MP4- oder WebM-Datei mit denselben Bildern und derselben Bildrate. Ein
+  Knoten zum Laden von Videos kann sie verwenden; weil das Video verlustbehaftet komprimiert ist,
+  sind für Depth, Pose, Masken und Objekt-IDs die PNG-Bildfolgen die bessere Wahl.
 
 ## 3. Einstellungen, die zusammenpassen müssen
 

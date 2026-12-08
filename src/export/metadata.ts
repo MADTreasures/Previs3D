@@ -38,10 +38,30 @@ export interface PosePersonInfo {
   faceEstimated: boolean;
 }
 
+/** Eine geschriebene Videodatei des Exports. */
+export interface VideoFileInfo {
+  /** Pfad im Paket, z. B. "video/rgb.mp4". */
+  file: string;
+  /** Durchlauf und Ordner der Bildfolge, aus der das Video entstanden ist. */
+  pass: string;
+  folder: string;
+  container: 'mp4' | 'webm';
+  /** Kurzname des Codecs: avc (H.264), vp9 oder vp8. */
+  codec: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  fps: number;
+  frames: number;
+  bytes: number;
+}
+
 export interface MetadataInput {
   doc: ProjectDoc;
   settings: ExportSettings;
   plan: ExportPlan;
+  /** Geschriebene Vorschauvideos (leer, wenn keine verlangt waren). */
+  videos?: VideoFileInfo[];
   camera: CameraNode;
   cameraFrames: CameraFrameState[];
   objectIds: ObjectIdEntry[];
@@ -73,7 +93,9 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
   const first = frames[0] ?? 0;
   const last = frames[frames.length - 1] ?? 0;
   const maxDepth = settings.depth.bitDepth === 16 ? 65535 : 255;
-  const pattern = (folder: string, ext = 'png') => `${folder}/frame_%06d.${ext}`;
+  // Beim reinen Video-Export gibt es keine Bildfolgen; die Beschreibung der Durchläufe gilt dann für die Videobilder.
+  const pattern = (folder: string, ext = 'png'): string | null => (plan.writeImages ? `${folder}/frame_%06d.${ext}` : null);
+  const videos = input.videos ?? [];
   const enabled = new Set(plan.outputs.map((o) => o.pass));
   const passes: Record<string, unknown> = {};
 
@@ -160,7 +182,7 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
       },
       handsAndFace: 'Hand- und Gesichtspunkte (Finger, Gesichtskontur) werden nicht ausgegeben – die Figuren besitzen dafür keine Gelenke.',
       people: input.posePeople,
-      json: settings.pose.writeJson
+      json: plan.poseJson
         ? {
             folder: PASS_FOLDERS.poseJson,
             files: pattern(PASS_FOLDERS.poseJson, 'json'),
@@ -257,6 +279,29 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
       })),
     },
     passes,
+    imageSequences: plan.writeImages,
+    videos:
+      videos.length > 0
+        ? {
+            note: 'Vorschauvideos sind verlustbehaftet komprimiert und für Sichtung und Weitergabe gedacht. Maßgebliche Referenz sind die Bildfolgen (PNG).',
+            timing: 'Bild i der Sequenz (in Exportreihenfolge) liegt im Video bei i / fps Sekunden; das Video beginnt immer bei 0.',
+            transparency: 'Videos haben keinen Alphakanal; transparente Bereiche erscheinen schwarz.',
+            files: videos.map((v) => ({
+              file: v.file,
+              pass: v.pass,
+              sourceFolder: v.folder,
+              container: v.container,
+              codec: v.codec,
+              mimeType: v.mimeType,
+              width: v.width,
+              height: v.height,
+              fps: v.fps,
+              frames: v.frames,
+              durationSeconds: r(v.frames / v.fps),
+              bytes: v.bytes,
+            })),
+          }
+        : null,
     objects: orderedNodeIds(doc).map((id) => {
       const node = doc.nodes[id];
       return { id, name: node.name, type: node.type, parentId: node.parentId, visible: node.visible };
@@ -280,8 +325,9 @@ function groundNote(doc: ProjectDoc, includeGround: boolean): string {
 }
 
 /** Kurze Erklärung, die dem Paket als Textdatei beiliegt. */
-export function buildReadme(input: Pick<MetadataInput, 'doc' | 'plan' | 'settings'>): string {
+export function buildReadme(input: Pick<MetadataInput, 'doc' | 'plan' | 'settings' | 'videos'>): string {
   const { doc, plan, settings } = input;
+  const videos = input.videos ?? [];
   const lines: string[] = [];
   const first = plan.frames[0] ?? 0;
   const last = plan.frames[plan.frames.length - 1] ?? 0;
@@ -290,8 +336,8 @@ export function buildReadme(input: Pick<MetadataInput, 'doc' | 'plan' | 'setting
   lines.push(`Auflösung: ${plan.width} × ${plan.height} Pixel · ${plan.fps} Bilder/s · ${plan.frames.length} Frame(s), Nummern ${first} bis ${last}`);
   lines.push('Dateiname = Frame-Nummer der Timeline; Zeitpunkt in Sekunden = Frame / Bilder pro Sekunde.');
   lines.push('');
-  lines.push('Ordner:');
-  for (const output of plan.outputs) {
+  lines.push(plan.writeImages ? 'Ordner:' : 'Inhalt:');
+  for (const output of plan.writeImages ? plan.outputs : []) {
     let text = '';
     if (output.pass === 'rgb') text = 'Farbbild (sRGB) mit Materialien, Licht und Schatten';
     else if (output.pass === 'depth')
@@ -305,7 +351,15 @@ export function buildReadme(input: Pick<MetadataInput, 'doc' | 'plan' | 'setting
     lines.push(`  ${output.folder}/`.padEnd(24) + text);
   }
   if (plan.poseJson) lines.push(`  ${PASS_FOLDERS.poseJson}/`.padEnd(24) + 'Pose-Keypoints je Frame als JSON (OpenPose-Format mit Zusatzangaben)');
+  for (const video of videos) {
+    const codec = video.codec === 'avc' ? 'H.264' : video.codec.toUpperCase();
+    lines.push(`  ${video.file}`.padEnd(24) + `Vorschauvideo (${codec}, ${video.width} × ${video.height}, ${video.frames} Bilder)${plan.writeImages ? ` aus den Bildern in ${video.folder}/` : ` des Durchlaufs „${video.pass}“`}`);
+  }
   lines.push(`  ${METADATA_FILE}`.padEnd(24) + 'alle technischen Angaben maschinenlesbar');
+  if (videos.length > 0) {
+    lines.push('');
+    lines.push('Vorschauvideos sind verlustbehaftet komprimiert: zum Sichten und Weitergeben gedacht.' + (plan.writeImages ? ' Maßgeblich sind die Bildfolgen.' : ''));
+  }
   lines.push('');
   lines.push('Verwendung in ComfyUI: Bildfolgen ordnerweise laden (z. B. mit einem Knoten zum Laden von Bildsequenzen),');
   lines.push('Auflösung, Bildanzahl und Bildrate im Workflow auf die Werte oben einstellen. Welche Referenzarten ein');

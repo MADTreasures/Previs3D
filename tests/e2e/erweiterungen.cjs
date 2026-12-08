@@ -11,7 +11,9 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const H = require('./hilfen.cjs');
 
 const BEISPIELE = path.join(H.ROOT, 'beispiel-assets');
@@ -913,6 +915,281 @@ async function clips(page, h, check) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Vorschauvideo
+// ---------------------------------------------------------------------------------------------
+
+/** Liest eine Videodatei aus, ohne sie zu dekodieren: Container, Codec, Größe und die Zeitstempel aller Bilder. */
+async function leseVideo(daten) {
+  const mb = require('mediabunny');
+  const input = new mb.Input({ source: new mb.BufferSource(H.puffer(daten)), formats: mb.ALL_FORMATS });
+  try {
+    const spuren = await input.getVideoTracks();
+    const spur = spuren[0];
+    const pakete = [];
+    for await (const p of new mb.EncodedPacketSink(spur).packets()) pakete.push({ zeit: p.timestamp, dauer: p.duration, art: p.type });
+    return { mime: await input.getMimeType(), spuren: spuren.length, codec: await spur.getCodec(), breite: await spur.getCodedWidth(), hoehe: await spur.getCodedHeight(), pakete };
+  } finally {
+    input.dispose();
+  }
+}
+
+const hatFfmpeg = () => spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0;
+
+/** Dekodiert alle Bilder eines Videos mit ffmpeg (unabhängig vom Browser) zu RGBA-Bildern. */
+function dekodiere(daten, endung) {
+  const ordner = fs.mkdtempSync(path.join(os.tmpdir(), 'previs-video-'));
+  try {
+    const datei = path.join(ordner, 'video.' + endung);
+    fs.writeFileSync(datei, H.puffer(daten));
+    const ziel = path.join(ordner, 'bild_%04d.png');
+    let r = spawnSync('ffmpeg', ['-v', 'error', '-i', datei, '-fps_mode', 'passthrough', ziel], { encoding: 'utf8' });
+    if (r.status !== 0) r = spawnSync('ffmpeg', ['-v', 'error', '-i', datei, '-vsync', '0', ziel], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error('ffmpeg: ' + String(r.stderr).trim().split('\n')[0]);
+    return fs
+      .readdirSync(ordner)
+      .filter((n) => n.startsWith('bild_'))
+      .sort()
+      .map((n) => H.lesePng(fs.readFileSync(path.join(ordner, n))));
+  } finally {
+    fs.rmSync(ordner, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Abweichung zweier Bilder: Wurzel der mittleren quadratischen Abweichung je Farbkanal (0 … 255).
+ * Das Maß gewichtet örtlich große Unterschiede (verschobene Kanten) stärker als das gleichmäßige Rauschen der Kompression.
+ * `b` darf rechts und unten größer sein.
+ */
+function bildAbstand(a, b) {
+  if (a.width > b.width || a.height > b.height) return NaN;
+  let summe = 0;
+  for (let y = 0; y < a.height; y++) {
+    for (let x = 0; x < a.width; x++) {
+      const i = (y * a.width + x) * 4;
+      const k = (y * b.width + x) * 4;
+      const r = a.data[i] - b.data[k];
+      const g = a.data[i + 1] - b.data[k + 1];
+      const bl = a.data[i + 2] - b.data[k + 2];
+      summe += r * r + g * g + bl * bl;
+    }
+  }
+  return Math.sqrt(summe / (a.width * a.height * 3));
+}
+
+const bildName = (ordner, f) => `${ordner}/frame_${String(f).padStart(6, '0')}.png`;
+
+async function video(page, h, check) {
+  const schalter = (id) => page.locator('label.toggle', { has: page.locator(`[data-testid="${id}"]`) });
+  const text = async (id) => (await h.tid(id).innerText()).replace(/\s+/g, ' ').trim();
+  const FRAMES = 24;
+  const GROESSE = { width: 640, height: 360 };
+
+  // Szene: ein großer Würfel, der in einer Sekunde quer durchs Bild fährt und sich dabei dreht – benachbarte Bilder unterscheiden sich deutlich.
+  await neuesProjekt(h);
+  await h.tid('library-tab-shapes').click();
+  await h.tid('add-shape-box').click();
+  await h.wait(300);
+  for (const achse of [0, 1, 2]) await feld(h, 'scale-' + achse, 2);
+  await h.ev(() => window.__previs.store.setTimelineSettings({ duration: 1 }));
+  await setzeFrame(h, 0);
+  await feld(h, 'pos-0', -1.8);
+  await feld(h, 'rot-1', 0);
+  await h.tid('key-position').click();
+  await h.tid('key-rotation').click();
+  await setzeFrame(h, FRAMES - 1);
+  await feld(h, 'pos-0', 1.8);
+  await feld(h, 'rot-1', 170);
+  await h.tid('key-position').click();
+  await h.tid('key-rotation').click();
+  await setzeFrame(h, 5);
+  const fps = await h.ev(() => window.__previs.store.useStore.getState().doc.timeline.fps);
+  check('Vorbereitung: Sequenz mit 24 Bildern bei 24 Bildern/s', fps === 24 && (await h.ev(() => Math.round(window.__previs.store.useStore.getState().doc.timeline.duration * 24))) === FRAMES);
+
+  // --- Dialog -------------------------------------------------------------------------------------
+  await h.tid('open-export').click();
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  await h.tid('export-video').scrollIntoViewIfNeeded();
+  check('Der Exportdialog hat eine Gruppe „Vorschauvideo“, zunächst ausgeschaltet', (await h.tid('video-enabled').isChecked()) === false && (await h.tid('video-format').count()) === 0 && !(await text('export-files')).includes('video'));
+  await schalter('video-enabled').click();
+  await page.waitForSelector('[data-testid="video-support"][data-state="ok"]', { timeout: 20000 });
+  const hinweis = await text('video-support');
+  check('Nach dem Einschalten meldet der Dialog, womit der Browser kodiert, samt Größe, Bildrate und Dauer', /kodiert (MP4 \(H\.264\)|WebM \((VP9|VP8)\))/.test(hinweis) && hinweis.includes('1280 × 720') && hinweis.includes('24 Bilder/s') && hinweis.includes('1,00 s'), hinweis);
+  const autoEndung = hinweis.includes('MP4') ? 'mp4' : 'webm';
+  let dateien = await text('export-files');
+  check('Die Paketvorschau führt das Video unter video/ auf, die Bildfolgen bleiben', dateien.includes('video/rgb.' + autoEndung) && dateien.includes('Vorschauvideo') && /rgb\/ 24 × PNG/.test(dateien), dateien.slice(0, 260));
+  check('Vorgewählt ist ein Video aus dem RGB-Durchlauf', (await h.tid('video-pass-rgb').getAttribute('aria-pressed')) === 'true' && (await h.tid('video-pass-depth').getAttribute('aria-pressed')) === 'false');
+  await h.tid('video-pass-depth').click();
+  await h.wait(200);
+  dateien = await text('export-files');
+  check('Ein weiterer gewählter Durchlauf ergibt eine weitere Videodatei', dateien.includes('depth.' + autoEndung) && (await text('export-summary')).includes('2 Videos'), await text('export-summary'));
+  await h.tid('video-pass-depth').click();
+  await h.tid('video-format').selectOption('webm');
+  await page.waitForFunction(() => /WebM/.test(document.querySelector('[data-testid="video-support"]')?.textContent ?? ''), null, { timeout: 20000 });
+  dateien = await text('export-files');
+  check('Format „WebM“ stellt Dateiendung und Hinweis um', dateien.includes('rgb.webm') && !dateien.includes('rgb.mp4') && /WebM \((VP9|VP8)\)/.test(await text('video-support')), await text('video-support'));
+
+  // Einzelbild: kein Video
+  await page.locator('[data-testid="export-dialog"] button', { hasText: 'Aktueller Frame' }).click();
+  await h.wait(250);
+  check('Für einen einzelnen Frame entsteht kein Video – der Dialog sagt das', (await text('video-support')).includes('nur aus mehreren Frames') && !(await text('export-files')).includes('rgb.webm'), await text('video-support'));
+  await page.locator('[data-testid="export-dialog"] button', { hasText: 'Gesamte Timeline' }).click();
+  await h.wait(250);
+
+  // Nur Video: eine einzelne Datei über den echten Download
+  await h.ev(() =>
+    window.__previs.store.commit('Auflösung', (d) => {
+      d.output.width = 640;
+      d.output.height = 360;
+    }),
+  );
+  await schalter('video-only').click();
+  await page.waitForSelector('[data-testid="video-support"][data-state="ok"]', { timeout: 20000 });
+  const fuss = await text('export-summary');
+  check('„Nur das Video speichern“: der Dialog kündigt genau eine Videodatei an', fuss.includes('Eine Videodatei') && fuss.includes('24 Bilder') && fuss.includes('640 × 360') && (await text('export-start')) === 'Video speichern', `${fuss} | Knopf „${await text('export-start')}“`);
+  const vorher = JSON.stringify(await A(page, 'dokument'));
+  const download = page.waitForEvent('download', { timeout: 120000 });
+  await h.tid('export-start').click();
+  const datei = await download;
+  const ablage = fs.mkdtempSync(path.join(os.tmpdir(), 'previs-download-'));
+  let geladen;
+  try {
+    const pfad = path.join(ablage, datei.suggestedFilename());
+    await datei.saveAs(pfad);
+    geladen = fs.readFileSync(pfad);
+  } finally {
+    fs.rmSync(ablage, { recursive: true, force: true });
+  }
+  await page.waitForSelector('[data-testid="export-result"]', { timeout: 60000 });
+  const ergebnis = await text('export-result');
+  const direkt = await leseVideo(geladen);
+  check(
+    'Der Export über den Dialog liefert eine WebM-Datei als Download – ohne ZIP',
+    (await h.tid('export-result').getAttribute('data-status')) === 'done' && /_rgb\.webm$/.test(datei.suggestedFilename()) && direkt.mime.startsWith('video/webm') && direkt.pakete.length === FRAMES && direkt.breite === 640 && direkt.hoehe === 360,
+    `${datei.suggestedFilename()}, ${(geladen.length / 1024).toFixed(0)} KB, ${direkt.codec}, ${direkt.breite} × ${direkt.hoehe}, ${direkt.pakete.length} Bilder`,
+  );
+  check('Die Erfolgsmeldung nennt das Video mit Codec und Größe', ergebnis.includes('Export abgeschlossen') && /Vorschauvideo: .*_rgb\.webm \((VP9|VP8), 640 × 360/.test(ergebnis), ergebnis.slice(0, 220));
+  const danach = await zustand(h);
+  check('Der Export lässt Projekt und Zeitpunkt unverändert', JSON.stringify(await A(page, 'dokument')) === vorher && danach.frame === 5);
+  await page.keyboard.press('Escape');
+  await h.wait(200);
+  if ((await zustand(h)).dialog) await h.ev(() => window.__previs.store.setDialog(null));
+
+  // --- Inhalt der Dateien ------------------------------------------------------------------------
+  const basis = { range: { mode: 'all' }, passes: { rgb: true, depth: true, pose: false, mask: false, normal: false, objectId: false } };
+  const pruefeVideo = async (name, format, erwartet) => {
+    const r = await h.exportiere({ ...basis, video: { enabled: true, format, passes: ['rgb', 'depth'], quality: 'high', only: false } }, GROESSE);
+    const namen = Object.keys(r.files);
+    const videos = namen.filter((n) => n.startsWith('video/')).sort();
+    const meta = JSON.parse(H.puffer(r.files['metadata.json']).toString('utf8'));
+    check(
+      `${name}: das Paket enthält die Bildfolgen und je gewähltem Durchlauf ein Video`,
+      videos.join(',') === `video/depth.${erwartet.endung},video/rgb.${erwartet.endung}` && namen.filter((n) => n.startsWith('rgb/')).length === FRAMES && namen.filter((n) => n.startsWith('depth/')).length === FRAMES,
+      videos.join(', '),
+    );
+    const eintraege = meta.videos ? meta.videos.files : [];
+    const eintrag = eintraege.find((v) => v.file === `video/rgb.${erwartet.endung}`);
+    check(
+      `${name}: metadata.json beschreibt die Videos (Datei, Codec, Größe, Bildrate, Bildzahl)`,
+      eintraege.length === 2 && !!eintrag && eintrag.container === erwartet.endung && erwartet.codecs.includes(eintrag.codec) && eintrag.width === 640 && eintrag.height === 360 && eintrag.fps === 24 && eintrag.frames === FRAMES && eintrag.sourceFolder === 'rgb' && eintrag.bytes === H.puffer(r.files[eintrag.file]).length && meta.imageSequences === true,
+      eintrag ? `${eintrag.file}: ${eintrag.codec}, ${eintrag.width} × ${eintrag.height}, ${eintrag.frames} Bilder, ${eintrag.bytes} Bytes` : 'kein Eintrag',
+    );
+    const liesmich = H.puffer(r.files['LIESMICH.txt']).toString('utf8');
+    check(`${name}: LIESMICH.txt führt die Videodateien auf`, liesmich.includes(`video/rgb.${erwartet.endung}`) && liesmich.includes(`video/depth.${erwartet.endung}`));
+    for (const ordner of ['rgb', 'depth']) {
+      const daten = r.files[`video/${ordner}.${erwartet.endung}`];
+      const v = await leseVideo(daten);
+      const zeitFehler = Math.max(...v.pakete.map((p, i) => Math.abs(p.zeit - i / 24)));
+      check(
+        `${name}, ${ordner}: gültige Datei mit ${FRAMES} Bildern in 640 × 360, Bild i bei i/24 s, erstes Bild ist ein Schlüsselbild`,
+        v.mime.startsWith(erwartet.mime) && v.spuren === 1 && erwartet.codecs.includes(v.codec) && v.breite === 640 && v.hoehe === 360 && v.pakete.length === FRAMES && zeitFehler < 0.00101 && v.pakete[0].art === 'key',
+        `${v.mime}, ${v.codec}, ${v.pakete.length} Bilder, größte Zeitabweichung ${(zeitFehler * 1000).toFixed(2)} ms`,
+      );
+    }
+    return r;
+  };
+  const mp4Moeglich = autoEndung === 'mp4';
+  if (!mp4Moeglich) h.log('Dieser Browser kodiert kein H.264 – „Automatisch“ weicht auf WebM aus; die MP4-Prüfungen entfallen.');
+  const auto = await pruefeVideo('Automatisch', 'auto', mp4Moeglich ? { endung: 'mp4', mime: 'video/mp4', codecs: ['avc'] } : { endung: 'webm', mime: 'video/webm', codecs: ['vp9', 'vp8'] });
+  const webm = await pruefeVideo('WebM', 'webm', { endung: 'webm', mime: 'video/webm', codecs: ['vp9', 'vp8'] });
+
+  // Bildinhalt und Reihenfolge: unabhängig mit ffmpeg dekodieren und mit den PNG-Bildern vergleichen
+  if (hatFfmpeg()) {
+    for (const [name, r, endung] of [
+      ['Automatisch', auto, autoEndung],
+      ['WebM', webm, 'webm'],
+    ]) {
+      for (const ordner of ['rgb', 'depth']) {
+        const bilder = dekodiere(r.files[`video/${ordner}.${endung}`], endung);
+        const png = [];
+        for (let f = 0; f < FRAMES; f++) png.push(H.lesePng(r.files[bildName(ordner, f)]));
+        let groesste = 0;
+        let knapp = Infinity;
+        let falsch = 0;
+        if (bilder.length === FRAMES) {
+          for (let f = 0; f < FRAMES; f++) {
+            const eigen = bildAbstand(bilder[f], png[f]);
+            const nachbarn = [f - 1, f + 1].filter((k) => k >= 0 && k < FRAMES).map((k) => bildAbstand(bilder[f], png[k]));
+            groesste = Math.max(groesste, eigen);
+            knapp = Math.min(knapp, Math.min(...nachbarn) / Math.max(eigen, 1e-6));
+            if (!(eigen < Math.min(...nachbarn))) falsch++;
+          }
+        }
+        check(
+          `${name}, ${ordner}: jedes dekodierte Videobild entspricht dem PNG desselben Frames (Reihenfolge und Farben stimmen)`,
+          bilder.length === FRAMES && falsch === 0 && groesste < 6 && knapp > 2,
+          `${bilder.length} Bilder dekodiert, größte Abweichung ${groesste.toFixed(2)} von 255 (quadratisches Mittel), Nachbarbilder mindestens ${knapp.toFixed(1)}-mal weiter entfernt${falsch ? `, ${falsch} Bilder näher an einem Nachbarbild` : ''}`,
+        );
+      }
+    }
+  } else {
+    h.log('ffmpeg ist nicht installiert – der Bildvergleich der dekodierten Videos entfällt (Aufbau und Zeitstempel sind oben geprüft).');
+  }
+
+  // Bildfolgen bleiben unverändert, ob mit oder ohne Video
+  const ohne = await h.exportiere({ ...basis, video: { enabled: false, format: 'auto', passes: ['rgb'], quality: 'medium', only: false } }, GROESSE);
+  const bildDateien = (r) => Object.fromEntries(Object.entries(r.files).filter(([n]) => n.endsWith('.png')));
+  const abweichend = H.abweichendeDateien(bildDateien(ohne), bildDateien(webm));
+  check('Die PNG-Bildfolgen sind mit und ohne Video Byte für Byte gleich', abweichend.length === 0 && Object.keys(bildDateien(ohne)).length === 2 * FRAMES && !Object.keys(ohne.files).some((n) => n.startsWith('video/')), abweichend.slice(0, 3).join(', '));
+  check('Ohne Video nennt metadata.json keine Videos', JSON.parse(H.puffer(ohne.files['metadata.json']).toString('utf8')).videos === null);
+
+  // Nur Video (mehrere Durchläufe): Videos und Begleitdateien, aber keine Bilder
+  const nur = await h.exportiere({ ...basis, video: { enabled: true, format: 'webm', passes: ['rgb', 'depth'], quality: 'low', only: true } }, GROESSE);
+  const nurNamen = Object.keys(nur.files).sort();
+  const nurMeta = JSON.parse(H.puffer(nur.files['metadata.json']).toString('utf8'));
+  check('„Nur Video“ mit zwei Durchläufen: zwei Videos, metadata.json und LIESMICH.txt – keine PNG-Dateien', nurNamen.join(',') === 'LIESMICH.txt,metadata.json,video/depth.webm,video/rgb.webm' && nurMeta.imageSequences === false && nurMeta.videos.files.length === 2, nurNamen.join(', '));
+  const klein = H.puffer(nur.files['video/rgb.webm']).length;
+  const gross = H.puffer(webm.files['video/rgb.webm']).length;
+  check('Qualität „Klein“ ergibt eine kleinere Datei als „Hoch“', klein < gross * 0.8, `${(klein / 1024).toFixed(0)} KB gegenüber ${(gross / 1024).toFixed(0)} KB`);
+
+  // Ungerade Auflösung: Video wird auf gerade Pixelzahlen beschnitten, die Bilder bleiben unbeschnitten
+  const ungerade = await h.exportiere({ ...basis, passes: { ...basis.passes, depth: false }, video: { enabled: true, format: 'auto', passes: ['rgb'], quality: 'medium', only: false } }, { width: 641, height: 361 });
+  const uVideo = await leseVideo(ungerade.files[`video/rgb.${autoEndung}`]);
+  const uBild = H.pngKopf(ungerade.files[bildName('rgb', 0)]);
+  check('Ungerade Auflösung 641 × 361: das Video hat 640 × 360, die Bilder behalten 641 × 361', uVideo.breite === 640 && uVideo.hoehe === 360 && uVideo.pakete.length === FRAMES && uBild.width === 641 && uBild.height === 361, `Video ${uVideo.breite} × ${uVideo.hoehe}, Bild ${uBild.width} × ${uBild.height}`);
+
+  // Einstellungen im Projekt
+  await h.ev(() =>
+    window.__previs.exportFlow.updateExportSettings((s) => {
+      s.video = { enabled: true, format: 'webm', passes: ['rgb', 'pose'], quality: 'high', only: false };
+    }),
+  );
+  const gespeichert = await A(page, 'dokument');
+  const paket = await h.ev(async () => {
+    const { blob } = await window.__previs.project.buildProjectPackage();
+    const u8 = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(bin);
+  });
+  await neuesProjekt(h);
+  await h.ev(async (b64) => window.__previs.project.openProjectData(Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)), 'Video-Test'), paket);
+  await h.wait(500);
+  const geoeffnet = await A(page, 'dokument');
+  const diff = H.vergleiche(gespeichert, geoeffnet);
+  check('Speichern und Öffnen erhält die Videoeinstellungen', diff.length === 0 && geoeffnet.exportSettings.video.format === 'webm' && geoeffnet.exportSettings.video.passes.join(',') === 'rgb,pose', diff.slice(0, 3).join('; '));
+}
+
+// ---------------------------------------------------------------------------------------------
 // Ablauf
 // ---------------------------------------------------------------------------------------------
 
@@ -920,6 +1197,7 @@ const ABSCHNITTE = [
   { titel: 'Importierte Skelette posieren, Gelenke von Hand zuordnen', lauf: rigs },
   { titel: 'Kurveneditor: Wertverlauf bearbeiten, Übergänge formen', lauf: kurven },
   { titel: 'Animationsclips überblenden', lauf: clips },
+  { titel: 'Vorschauvideo exportieren', lauf: video },
 ].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
 
 async function main() {

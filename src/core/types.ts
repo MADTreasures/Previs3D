@@ -435,15 +435,15 @@ export interface MaskLayer {
 export type PoseOcclusionRule = 'none' | 'face' | 'all';
 export type DepthCurve = 'linear' | 'inverse';
 
+/** Durchläufe, die der Export als Bildfolge erzeugt. */
+export type ExportPassId = 'rgb' | 'depth' | 'pose' | 'mask' | 'normal' | 'objectId';
+
+/** Dateiformat des Vorschauvideos; 'auto' = MP4 (H.264), wenn der Browser es kodieren kann, sonst WebM. */
+export type VideoFormat = 'auto' | 'mp4' | 'webm';
+export type VideoQuality = 'low' | 'medium' | 'high';
+
 export interface ExportSettings {
-  passes: {
-    rgb: boolean;
-    depth: boolean;
-    pose: boolean;
-    mask: boolean;
-    normal: boolean;
-    objectId: boolean;
-  };
+  passes: Record<ExportPassId, boolean>;
   range: {
     mode: 'all' | 'custom' | 'current';
     /** Erster und letzter Frame (beide einschließlich) bei mode = 'custom'. */
@@ -476,6 +476,16 @@ export interface ExportSettings {
   mask: {
     layers: MaskLayer[];
     antialias: boolean;
+  };
+  /** Vorschauvideo: je gewähltem Durchlauf eine Videodatei aus genau den exportierten Bildern. */
+  video: {
+    enabled: boolean;
+    format: VideoFormat;
+    /** Durchläufe, aus denen ein Video entsteht (soweit sie eingeschaltet sind). */
+    passes: ExportPassId[];
+    quality: VideoQuality;
+    /** Nur die Videos speichern – ohne Bildfolgen. */
+    only: boolean;
   };
   target: 'zip' | 'folder';
   /** Kamera für den Export; null = aktive Ausgabekamera. */

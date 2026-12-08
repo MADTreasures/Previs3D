@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { CircleCheck, CircleX, Crosshair, Download, Plus, Replace, Trash2, TriangleAlert } from 'lucide-react';
-import type { DepthCurve, ExportSettings, MaskLayer, PoseOcclusionRule, ProjectDoc } from '../../core/types';
+import type { DepthCurve, ExportSettings, MaskLayer, PoseOcclusionRule, ProjectDoc, VideoFormat, VideoQuality } from '../../core/types';
 import { orderedNodeIds } from '../../core/document';
 import { ID_PREFIX, newId } from '../../core/ids';
 import { formatTimecode, frameFileName, frameToTime, lastFrame } from '../../core/timeline';
 import { METADATA_FILE, PASS_FOLDERS, README_FILE, isRenderableNode, planExport, slugify, type ExportPlan, type PassId, type PlannedOutput } from '../../export/plan';
 import { canPickDirectory, canPickSaveFile } from '../../export/sinks';
+import { VIDEO_CODEC_LABELS, VIDEO_QUALITY_LABELS, resolveVideoTarget, videoUnavailableMessage, type VideoTarget } from '../../export/video';
 import {
   cancelExport,
   fitDepthRange,
@@ -26,6 +27,9 @@ import { OutputSection } from '../panels/inspector/SceneSettings';
 const PREVIEW_SIDE = 448;
 
 const ALL_PASSES: ExportSettings['passes'] = { rgb: true, depth: true, pose: true, mask: true, normal: true, objectId: true };
+
+/** Kurznamen aller Durchläufe (Auswahl für das Vorschauvideo). */
+const PASS_NAMES: Record<PassId, string> = { rgb: 'RGB', depth: 'Depth', pose: 'Pose', mask: 'Masken', normal: 'Normalen', objectId: 'Objekt-IDs' };
 
 const SHORT_LABELS: Record<Exclude<PassId, 'mask'>, string> = {
   rgb: 'RGB',
@@ -122,6 +126,42 @@ function useExportPreview(enabled: boolean): { images: PreviewImage[]; busy: boo
   }, []);
 
   return { images, busy };
+}
+
+// ---------------------------------------------------------------------------
+// Vorschauvideo
+// ---------------------------------------------------------------------------
+
+interface VideoSupport {
+  state: 'off' | 'checking' | 'ok' | 'unsupported';
+  target: VideoTarget | null;
+  /** Meldung, wenn der Browser das Video nicht kodieren kann. */
+  message: string;
+}
+
+/** Fragt den Browser, in welchem Format er das Vorschauvideo in dieser Größe kodieren kann. */
+function useVideoSupport(enabled: boolean, format: VideoFormat, width: number, height: number, fps: number, quality: VideoQuality): VideoSupport {
+  const [support, setSupport] = useState<VideoSupport>({ state: enabled ? 'checking' : 'off', target: null, message: '' });
+  useEffect(() => {
+    if (!enabled) {
+      setSupport({ state: 'off', target: null, message: '' });
+      return;
+    }
+    let stale = false;
+    setSupport({ state: 'checking', target: null, message: '' });
+    resolveVideoTarget(format, width, height, fps, quality)
+      .then((target) => {
+        if (stale) return;
+        setSupport(target ? { state: 'ok', target, message: '' } : { state: 'unsupported', target: null, message: videoUnavailableMessage(format, width, height) });
+      })
+      .catch((e: unknown) => {
+        if (!stale) setSupport({ state: 'unsupported', target: null, message: `Die Videokodierung konnte nicht geladen werden (${e instanceof Error ? e.message : String(e)}).` });
+      });
+    return () => {
+      stale = true;
+    };
+  }, [enabled, format, width, height, fps, quality]);
+  return support;
 }
 
 // ---------------------------------------------------------------------------
@@ -296,11 +336,17 @@ interface TreeLine {
 }
 
 /** Beschreibt Ordner und Dateien, die der Export schreibt. */
-function describeFiles(plan: ExportPlan): TreeLine[] {
+function describeFiles(plan: ExportPlan, video: VideoTarget | null): TreeLine[] {
   const count = plan.frames.length;
   const range = count === 1 ? frameFileName(plan.first) : `${frameFileName(plan.first)} … ${frameFileName(plan.last)}`;
-  const lines: TreeLine[] = plan.outputs.map((output) => ({ path: `${output.folder}/`, detail: `${de(count)} × PNG · ${range}` }));
+  const lines: TreeLine[] = plan.writeImages ? plan.outputs.map((output) => ({ path: `${output.folder}/`, detail: `${de(count)} × PNG · ${range}` })) : [];
   if (plan.poseJson) lines.push({ path: `${PASS_FOLDERS.poseJson}/`, detail: `${de(count)} × JSON · ${range}` });
+  for (const v of plan.videos) {
+    lines.push({
+      path: `${v.base}.${video ? video.extension : '…'}`,
+      detail: `Vorschauvideo${video ? ` · ${VIDEO_CODEC_LABELS[video.codec]}` : ''} · ${de(count)} Bilder · ${plan.videoSize.width} × ${plan.videoSize.height}`,
+    });
+  }
   lines.push({ path: METADATA_FILE, detail: 'Auflösung, Bildrate, Kamera, Kodierungen, IDs' });
   lines.push({ path: README_FILE, detail: 'Kurzbeschreibung des Pakets' });
   return lines;
@@ -319,6 +365,10 @@ function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => voi
         : result.kind === 'folder'
           ? `Geschrieben in den Ordner „${result.name}“.`
           : `Als Download „${result.name}“ übergeben – die Datei liegt im Download-Ordner des Browsers.`;
+    const videoLine =
+      summary.videos.length > 0
+        ? summary.videos.map((v) => `${result.kind === 'video-download' ? result.name : v.file} (${VIDEO_CODEC_LABELS[v.codec as keyof typeof VIDEO_CODEC_LABELS] ?? v.codec}, ${v.width} × ${v.height}, ${formatBytes(v.bytes)})`).join(' · ')
+        : null;
     return (
       <div className="result-item is-ok" data-testid="export-result" data-status="done">
         <strong className="result-title">
@@ -328,7 +378,16 @@ function ResultPanel({ run, onAgain }: { run: ExportRunState; onAgain: () => voi
           {plural(summary.frames, 'Frame', 'Frames')} · {plural(result.files, 'Datei', 'Dateien')} · {formatBytes(result.bytes)} · {formatDuration(summary.elapsedMs)}
         </div>
         <div className="note">{where}</div>
-        {result.kind === 'png-download' ? (
+        {videoLine && (
+          <div className="note" data-testid="export-result-videos">
+            {plural(summary.videos.length, 'Vorschauvideo', 'Vorschauvideos')}: {videoLine}
+          </div>
+        )}
+        {result.kind === 'video-download' || !summary.imageSequences ? (
+          <div className="note">
+            Das Video ist zum Sichten und Weitergeben gedacht. Als Referenz für ComfyUI eignen sich die Bildfolgen besser (verlustfrei); ein Videoknoten kann die Datei aber ebenfalls laden.
+          </div>
+        ) : result.kind === 'png-download' ? (
           <div className="note">
             Das Bild lässt sich in ComfyUI mit einem Bild-Ladeknoten verwenden. Für Pakete mit Metadaten mehrere Durchläufe oder eine Sequenz exportieren; Einzelheiten in{' '}
             <code>docs/COMFYUI.md</code>.
@@ -400,6 +459,9 @@ export function ExportDialog() {
   const plan = useMemo(() => planExport(doc, settings, frame), [doc, settings, frame]);
   const previewPlan = useMemo(() => planExport(doc, { ...settings, passes: ALL_PASSES, range: { ...settings.range, mode: 'current' } }, frame), [doc, settings, frame]);
   const { images, busy } = useExportPreview(!running);
+  const videoSupport = useVideoSupport(plan.videos.length > 0, settings.video.format, plan.videoSize.width, plan.videoSize.height, plan.fps, settings.video.quality);
+  /** Der Browser kann das verlangte Video nicht kodieren: Der Export würde scheitern. */
+  const videoBlocked = plan.videos.length > 0 && videoSupport.state === 'unsupported';
 
   // Beim Öffnen und Schließen steht kein altes Ergebnis mehr im Dialog.
   useEffect(() => {
@@ -436,7 +498,12 @@ export function ExportDialog() {
       ? `Nur Frame ${frame} (Zeit ${de(frameToTime(frame, timeline.fps), 3)} s) – genau das Bild, das der Editor gerade zeigt.`
       : `${plural(plan.frames.length, 'Bild', 'Bilder')} je Durchlauf · Frames ${plan.first} bis ${plan.last} · ${de(plan.frames.length / timeline.fps, 2)} s bei ${de(timeline.fps, timeline.fps % 1 ? 2 : 0)} Bildern/s`;
 
-  const startLabel = plan.singleImage ? 'Bild speichern' : sequence ? 'Sequenz exportieren' : 'Bilder exportieren';
+  const startLabel = plan.singleImage ? 'Bild speichern' : plan.singleVideo ? 'Video speichern' : !plan.writeImages ? 'Videos exportieren' : sequence ? 'Sequenz exportieren' : 'Bilder exportieren';
+  const videoExtension = videoSupport.target?.extension ?? (settings.video.format === 'webm' ? 'webm' : 'mp4');
+  const toggleVideoPass = (pass: PassId) =>
+    set((s) => {
+      s.video.passes = s.video.passes.includes(pass) ? s.video.passes.filter((p) => p !== pass) : [...s.video.passes, pass];
+    });
 
   const fit = async () => {
     setFitting(true);
@@ -454,8 +521,10 @@ export function ExportDialog() {
     ? 'Export wird vorbereitet …'
     : progress.phase === 'prepare'
       ? 'Modelle und Texturen werden vorbereitet …'
-      : progress.phase === 'finish'
-        ? 'Metadaten werden geschrieben …'
+      : progress.phase === 'video'
+        ? 'Vorschauvideo wird fertiggestellt …'
+        : progress.phase === 'finish'
+          ? 'Metadaten werden geschrieben …'
         : [
             `Frame ${progress.frame}`,
             `${de(progress.done)} von ${de(progress.total)} Frames fertig`,
@@ -483,13 +552,21 @@ export function ExportDialog() {
       <div className="note export-foot-note" data-testid="export-summary">
         {plan.problems.length > 0
           ? plan.problems[0]
-          : plan.singleImage
-            ? `Eine PNG-Datei · ${plan.width} × ${plan.height} Pixel`
-            : `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${plural(plan.outputs.length, 'Bildordner', 'Bildordner')} × ${plural(plan.frames.length, 'Frame', 'Frames')} · ${plan.width} × ${plan.height} Pixel`}
+          : videoBlocked
+            ? videoSupport.message
+            : plan.singleImage
+              ? `Eine PNG-Datei · ${plan.width} × ${plan.height} Pixel`
+              : plan.singleVideo
+                ? `Eine Videodatei · ${plural(plan.frames.length, 'Bild', 'Bilder')} · ${plan.videoSize.width} × ${plan.videoSize.height} Pixel`
+                : !plan.writeImages
+                  ? `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${plural(plan.videos.length, 'Video', 'Videos')} mit je ${plural(plan.frames.length, 'Bild', 'Bildern')} · ${plan.videoSize.width} × ${plan.videoSize.height} Pixel`
+                  : `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${plural(plan.outputs.length, 'Bildordner', 'Bildordner')} × ${plural(plan.frames.length, 'Frame', 'Frames')}${
+                      plan.videos.length > 0 ? ` · ${plural(plan.videos.length, 'Video', 'Videos')}` : ''
+                    } · ${plan.width} × ${plan.height} Pixel`}
       </div>
       <span className="spacer" />
       <Button onClick={close}>Schließen</Button>
-      <Button variant="primary" icon={<Download size={14} />} disabled={plan.problems.length > 0} onClick={() => void startExport({ subfolder })} testId="export-start">
+      <Button variant="primary" icon={<Download size={14} />} disabled={plan.problems.length > 0 || videoBlocked} onClick={() => void startExport({ subfolder })} testId="export-start">
         {startLabel}
       </Button>
     </>
@@ -746,11 +823,88 @@ export function ExportDialog() {
             </div>
           </div>
 
+          <div className="export-group" data-testid="export-video">
+            <h3>Vorschauvideo</h3>
+            <Toggle
+              checked={settings.video.enabled}
+              label="Aus den Bildern zusätzlich ein Video erzeugen"
+              title="Das Video entsteht aus genau den exportierten Bildern – Bild für Bild, mit der Bildrate der Timeline."
+              testId="video-enabled"
+              onChange={(v) => set((s) => void (s.video.enabled = v))}
+            />
+            {settings.video.enabled && (
+              <>
+                <Row label="Format">
+                  <Select<VideoFormat>
+                    value={settings.video.format}
+                    testId="video-format"
+                    options={[
+                      { value: 'auto', label: 'Automatisch (MP4, ersatzweise WebM)' },
+                      { value: 'mp4', label: 'MP4 (H.264)' },
+                      { value: 'webm', label: 'WebM (VP9)' },
+                    ]}
+                    onChange={(v) => set((s) => void (s.video.format = v))}
+                  />
+                </Row>
+                <Row label="Qualität">
+                  <Select<VideoQuality>
+                    value={settings.video.quality}
+                    testId="video-quality"
+                    options={(Object.keys(VIDEO_QUALITY_LABELS) as VideoQuality[]).map((q) => ({ value: q, label: VIDEO_QUALITY_LABELS[q] }))}
+                    onChange={(v) => set((s) => void (s.video.quality = v))}
+                  />
+                </Row>
+                <Row label="Video aus" title="Je gewähltem Durchlauf entsteht eine Videodatei. Ausgeschaltete Durchläufe ergeben kein Video.">
+                  <div className="video-passes">
+                    {(Object.keys(PASS_NAMES) as PassId[]).map((pass) => {
+                      const chosen = settings.video.passes.includes(pass);
+                      return (
+                        <button
+                          type="button"
+                          key={pass}
+                          className={cx('video-pass', chosen && 'is-on', !settings.passes[pass] && 'is-off')}
+                          aria-pressed={chosen}
+                          title={settings.passes[pass] ? undefined : 'Dieser Durchlauf ist ausgeschaltet – es entsteht kein Video.'}
+                          data-testid={`video-pass-${pass}`}
+                          onClick={() => toggleVideoPass(pass)}
+                        >
+                          {PASS_NAMES[pass]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Row>
+                <Toggle
+                  checked={settings.video.only}
+                  label="Nur das Video speichern (ohne Bildfolgen)"
+                  title="Für eine schnelle Vorschau zum Ansehen und Weitergeben. Die Durchläufe werden wie gewohnt gerendert, aber nicht als PNG geschrieben."
+                  testId="video-only"
+                  onChange={(v) => set((s) => void (s.video.only = v))}
+                />
+                <div className={cx('note', videoBlocked && 'warn')} data-testid="video-support" data-state={videoSupport.state}>
+                  {!sequence
+                    ? 'Ein Video entsteht nur aus mehreren Frames – bitte unter „Umfang“ die Timeline oder einen Bereich wählen.'
+                    : plan.videos.length === 0
+                      ? 'Kein Durchlauf für das Video gewählt.'
+                      : videoSupport.state === 'checking'
+                        ? 'Der Browser wird nach seinen Video-Encodern gefragt …'
+                        : videoSupport.state === 'unsupported'
+                          ? videoSupport.message
+                          : `Dieser Browser kodiert ${videoSupport.target?.label ?? ''} · ${plan.videoSize.width} × ${plan.videoSize.height} Pixel · ${de(plan.fps, plan.fps % 1 ? 2 : 0)} Bilder/s · ${de(plan.frames.length / plan.fps, 2)} s. Das Video ist verlustbehaftet; maßgebliche Referenz bleiben die Bildfolgen.`}
+                </div>
+              </>
+            )}
+          </div>
+
           <div className="export-group">
             <h3>Ziel</h3>
             {plan.singleImage ? (
               <div className="note">
                 Ein einzelnes Bild wird direkt als PNG gespeichert: <code>{`${baseName}_${plan.outputs[0]?.folder ?? 'rgb'}_${frameFileName(plan.first)}.png`}</code>
+              </div>
+            ) : plan.singleVideo ? (
+              <div className="note">
+                Das Video wird direkt als Datei gespeichert: <code>{`${baseName}_${plan.videos[0].folder}.${videoExtension}`}</code>
               </div>
             ) : (
               <>
@@ -784,7 +938,7 @@ export function ExportDialog() {
               </>
             )}
             <div className="note">
-              Vorschauvideo (WebM/MP4): <PendingBadge /> · Direkte Übergabe an einen ComfyUI-Server: <PendingBadge />
+              Direkte Übergabe an einen ComfyUI-Server: <PendingBadge />
             </div>
           </div>
         </fieldset>
@@ -855,14 +1009,21 @@ export function ExportDialog() {
             </div>
           ))}
 
-          {!plan.singleImage && plan.problems.length === 0 && (
+          {videoBlocked && (
+            <div className="callout error" data-testid="export-problem">
+              <TriangleAlert size={14} />
+              <div>{videoSupport.message}</div>
+            </div>
+          )}
+
+          {!plan.singleImage && !plan.singleVideo && plan.problems.length === 0 && (
             <div className="export-group">
               <h3>
                 Inhalt des Pakets
                 <span className="h3-info">{plural(plan.totalFiles, 'Datei', 'Dateien')}</span>
               </h3>
               <ul className="file-tree" data-testid="export-files">
-                {describeFiles(plan).map((line) => (
+                {describeFiles(plan, videoSupport.target).map((line) => (
                   <li key={line.path}>
                     <code>{line.path}</code>
                     <span>{line.detail}</span>

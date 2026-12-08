@@ -4,12 +4,13 @@ import { evaluateDocument } from '../core/animation/tracks';
 import { frameToTime } from '../core/timeline';
 import type { Engine } from '../engine/engine';
 import { createByteTarget } from '../engine/pipeline';
-import { buildMetadata, buildReadme, type CameraFrameState, type PosePersonInfo } from './metadata';
+import { buildMetadata, buildReadme, type CameraFrameState, type PosePersonInfo, type VideoFileInfo } from './metadata';
 import { drawPose, toOpenPoseJson } from './openpose';
-import { METADATA_FILE, PASS_FOLDERS, README_FILE, buildObjectIdMap, outputPath, type ExportPlan, type PassId } from './plan';
+import { METADATA_FILE, PASS_FOLDERS, README_FILE, buildObjectIdMap, outputPath, type ExportPlan, type PassId, type PlannedVideo } from './plan';
 import { collectPoseSubjects, createDepthSampler, createProjection, projectSubjects, type DepthSampler } from './poseExtract';
 import { encodePng, type PngImage, type PngOptions } from './png';
 import type { ExportSink } from './sinks';
+import { VideoWriter, imageToVideoRgba, resolveVideoTarget, videoUnavailableMessage, type VideoTarget } from './video';
 
 /**
  * Führt einen Export aus.
@@ -22,6 +23,8 @@ import type { ExportSink } from './sinks';
  *    aus genau diesem Zustand, mit derselben Kamera, Projektion und Auflösung.
  *  - Erst wenn alle Bilder eines Frames ausgelesen sind, wird kodiert und geschrieben.
  *  - Es liegt immer nur ein Frame im Arbeitsspeicher; die Dateien gehen sofort an das Ziel.
+ *  - Vorschauvideos entstehen aus genau den Pixeln, die auch als PNG geschrieben werden; Bild i
+ *    der Sequenz liegt im Video bei i ÷ Bilder pro Sekunde.
  */
 
 export interface ExportRequest {
@@ -43,7 +46,7 @@ export interface ExportRequest {
 }
 
 export interface ExportProgress {
-  phase: 'prepare' | 'render' | 'finish';
+  phase: 'prepare' | 'render' | 'video' | 'finish';
   /** Anzahl vollständig geschriebener Frames. */
   done: number;
   total: number;
@@ -61,6 +64,10 @@ export interface ExportSummary {
   firstFrame: number;
   lastFrame: number;
   outputs: { pass: PassId; folder: string; label: string }[];
+  /** Geschriebene Vorschauvideos. */
+  videos: VideoFileInfo[];
+  /** false beim reinen Video-Export: Es wurden keine Bildfolgen geschrieben. */
+  imageSequences: boolean;
   files: number;
   bytes: number;
   elapsedMs: number;
@@ -94,6 +101,8 @@ function yieldToBrowser(): Promise<void> {
 }
 
 interface RawImage {
+  /** Ausgabeordner des Durchlaufs (bei Masken der Ordner der Ebene). */
+  folder: string;
   path: string;
   image: PngImage;
   options: PngOptions;
@@ -252,7 +261,25 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
   let posePeople: PosePersonInfo[] = [];
   let cameraNode: CameraNode | null = null;
 
+  // Vorschauvideos: je Ordner ein Encoder. Ob und in welchem Format der Browser kodieren kann,
+  // wird geklärt, bevor das erste Bild entsteht.
+  const videoWidth = width - (width % 2);
+  const videoHeight = height - (height % 2);
+  const videoJobs = new Map<string, { video: PlannedVideo; writer: VideoWriter }>();
+  const videoFiles: VideoFileInfo[] = [];
+  let videoTarget: VideoTarget | null = null;
+
   try {
+    if (plan.videos.length > 0) {
+      videoTarget = await resolveVideoTarget(settings.video.format, videoWidth, videoHeight, plan.fps, settings.video.quality);
+      if (!videoTarget) throw new Error(videoUnavailableMessage(settings.video.format, videoWidth, videoHeight));
+      for (const video of plan.videos) {
+        const writer = await VideoWriter.create({ target: videoTarget, width: videoWidth, height: videoHeight, fps: plan.fps, quality: settings.video.quality });
+        videoJobs.set(video.folder, { video, writer });
+      }
+      checkCancelled();
+    }
+
     for (let index = 0; index < frames.length; index++) {
       checkCancelled();
       const frame = frames[index];
@@ -279,6 +306,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
         engine.readTarget(beautyTarget, pixels);
         const channels = settings.rgb.transparentBackground ? 4 : 3;
         images.push({
+          folder: PASS_FOLDERS.rgb,
           path: outputPath(PASS_FOLDERS.rgb, frame),
           image: { width, height, channels, bitDepth: 8, data: extractChannels(pixels, width, height, channels) },
           options: { level, filter: 'adaptive', srgb: true },
@@ -289,6 +317,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
         engine.renderDepth(camera, dataTarget, settings.depth.near, settings.depth.far, settings.depth.includeGround);
         engine.readTarget(dataTarget, pixels);
         images.push({
+          folder: PASS_FOLDERS.depth,
           path: outputPath(PASS_FOLDERS.depth, frame),
           image: { width, height, channels: 1, bitDepth: settings.depth.bitDepth, data: encodeDepthValues(pixels, width, height, settings.depth) },
           options: { level, filter: 'up' },
@@ -309,6 +338,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
         const ctx = getPoseContext(width, height);
         drawPose(ctx, projected.draw, projection, { lineScale: settings.pose.lineScale });
         images.push({
+          folder: PASS_FOLDERS.pose,
           path: outputPath(PASS_FOLDERS.pose, frame),
           image: { width, height, channels: 3, bitDepth: 8, data: rgbaToRgb(ctx.getImageData(0, 0, width, height).data, width, height) },
           options: { level, filter: 'up' },
@@ -325,6 +355,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
           engine.renderMask(camera, target, maskSets[i]);
           engine.readTarget(target, pixels);
           images.push({
+            folder: layer.folder,
             path: outputPath(layer.folder, frame),
             image: { width, height, channels: 1, bitDepth: 8, data: extractChannels(pixels, width, height, 1) },
             options: { level, filter: 'up' },
@@ -336,6 +367,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
         engine.renderNormal(camera, smoothTarget, settings.depth.includeGround);
         engine.readTarget(smoothTarget, pixels);
         images.push({
+          folder: PASS_FOLDERS.normal,
           path: outputPath(PASS_FOLDERS.normal, frame),
           image: { width, height, channels: 3, bitDepth: 8, data: extractChannels(pixels, width, height, 3) },
           options: { level, filter: 'sub' },
@@ -346,6 +378,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
         engine.renderObjectId(camera, dataTarget, (id) => idColors.get(id) ?? null);
         engine.readTarget(dataTarget, pixels);
         images.push({
+          folder: PASS_FOLDERS.objectId,
           path: outputPath(PASS_FOLDERS.objectId, frame),
           image: { width, height, channels: 3, bitDepth: 8, data: extractChannels(pixels, width, height, 3) },
           options: { level, filter: 'up' },
@@ -354,18 +387,44 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
 
       // --- 3. Kodieren und schreiben ------------------------------------------------------
       for (const raw of images) {
-        await sink.write(raw.path, encodePng(raw.image, raw.options));
+        if (plan.writeImages) await sink.write(raw.path, encodePng(raw.image, raw.options));
+        const job = videoJobs.get(raw.folder);
+        if (job) await job.writer.add(imageToVideoRgba(raw.image, videoWidth, videoHeight));
         await yieldToBrowser();
         checkCancelled();
       }
-      if (poseJson !== null) await sink.write(outputPath(PASS_FOLDERS.poseJson, frame, 'json'), new TextEncoder().encode(poseJson));
+      if (poseJson !== null && plan.poseJson) await sink.write(outputPath(PASS_FOLDERS.poseJson, frame, 'json'), new TextEncoder().encode(poseJson));
       report('render', index + 1, frame);
+    }
+
+    // --- 4. Videos abschließen und schreiben ---------------------------------------------
+    if (videoJobs.size > 0 && videoTarget) {
+      report('video', frames.length, frames[frames.length - 1] ?? 0);
+      for (const { video, writer } of videoJobs.values()) {
+        const finished = await writer.finish();
+        const file = `${video.base}.${videoTarget.extension}`;
+        await sink.write(file, finished.data);
+        videoFiles.push({
+          file,
+          pass: video.pass,
+          folder: video.folder,
+          container: videoTarget.container,
+          codec: videoTarget.codec,
+          mimeType: finished.mimeType,
+          width: videoWidth,
+          height: videoHeight,
+          fps: plan.fps,
+          frames: finished.frames,
+          bytes: finished.data.length,
+        });
+        checkCancelled();
+      }
     }
 
     report('finish', frames.length, frames[frames.length - 1] ?? 0);
     if (request.writeInfoFiles !== false && cameraNode) {
       const encoder = new TextEncoder();
-      await sink.write(README_FILE, encoder.encode(buildReadme({ doc, plan, settings })));
+      await sink.write(README_FILE, encoder.encode(buildReadme({ doc, plan, settings, videos: videoFiles })));
       const metadata = buildMetadata({
         doc,
         settings,
@@ -374,12 +433,15 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
         cameraFrames,
         objectIds,
         posePeople,
+        videos: videoFiles,
         createdAt: new Date().toISOString(),
         files: { count: sink.files, bytes: sink.bytes },
       });
       await sink.write(METADATA_FILE, encoder.encode(JSON.stringify(metadata, null, 2)));
     }
   } finally {
+    // Nach einem Abbruch oder Fehler offene Encoder schließen (nach `finish` ohne Wirkung).
+    for (const { writer } of videoJobs.values()) await writer.cancel();
     for (const target of targets) target.dispose();
     engine.pipeline.releaseSlot('export');
     engine.renderer.setRenderTarget(null);
@@ -390,6 +452,8 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
     firstFrame: frames[0] ?? 0,
     lastFrame: frames[frames.length - 1] ?? 0,
     outputs: plan.outputs.map((o) => ({ pass: o.pass, folder: o.folder, label: o.label })),
+    videos: videoFiles,
+    imageSequences: plan.writeImages,
     files: sink.files,
     bytes: sink.bytes,
     elapsedMs: performance.now() - started,

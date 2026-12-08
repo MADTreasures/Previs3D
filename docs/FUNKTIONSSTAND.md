@@ -110,6 +110,9 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   einen Ordner; je Durchlauf ein eigener Unterordner, dazu `metadata.json` und `LIESMICH.txt`.
 - Alle Durchläufe eines Frames stammen aus demselben Szenenzustand mit derselben Kamera und
   Auflösung; Daten-Durchläufe enthalten weder Raster, Gizmos, Auswahlrahmen noch Tone-Mapping.
+- **Vorschauvideo:** Für Sequenzen entsteht auf Wunsch je Durchlauf eine Videodatei (MP4 mit
+  H.264 oder WebM mit VP9) aus genau den exportierten Bildern, mit der Bildrate der Timeline;
+  wahlweise zusätzlich zu den Bildfolgen oder allein als einzelne Datei.
 - Fortschrittsanzeige, Abbrechen, Vorschau im Exportdialog, Warnungen vor dem Start.
 - Kodierung und Dateiaufbau: [EXPORTFORMATE.md](EXPORTFORMATE.md); Verwendung in ComfyUI:
   [COMFYUI.md](COMFYUI.md).
@@ -132,7 +135,6 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 | Hand- und Gesichtspunkte im Pose-Export | Nur die 18 Körperpunkte; `hand_*` und `face_keypoints_2d` bleiben leer. |
 | Konturen/Lineart, Canny | Nicht enthalten; lässt sich in ComfyUI aus dem RGB- oder Normalenbild ableiten. |
 | Mehrere Kameras in einem Exportlauf | Ein Lauf verwendet eine Kamera; für weitere Kameras erneut exportieren. |
-| Vorschauvideo (WebM/MP4) | Nur PNG-Folgen. |
 | Direkte Verbindung zu ComfyUI | Übergabe über Dateien, siehe [COMFYUI.md](COMFYUI.md). |
 | Schärfentiefe und weitere Bildeffekte | Nicht enthalten. |
 
@@ -145,8 +147,8 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   im Pose-Export.
 - Bei erkannten Humanoid-Modellen sind die Gesichtspunkte (Nase, Augen, Ohren) aus der Lage des
   Kopfknochens geschätzt, sofern keine Augenknochen vorhanden sind.
-- Je Instanz läuft ein Clip; Clips lassen sich nicht mischen und nicht mit eigenen Gelenkposen
-  überlagern.
+- Clips gehören zu ihrem Modell: Animationen lassen sich nicht von einem Modell auf ein anderes
+  übertragen. Je Instanz lassen sich über dem Grundclip bis zu sechs weitere Clips mischen.
 - Sehr große Modelle und Texturen sind durch den Speicher des Browsers begrenzt; es gibt keine
   automatische Vereinfachung.
 
@@ -169,6 +171,11 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   das weniger als einen halben Bildpunkt ins Bild ragt, kann deshalb im RGB-Bild schwach sichtbar
   sein und in Depth und Objekt-IDs fehlen.
 - Höchstens 8192 Bildpunkte je Seite.
+- Das Vorschauvideo wird mit den Video-Encodern des Browsers kodiert (WebCodecs). Welche Formate
+  und Bildgrößen möglich sind, hängt von Browser und Rechner ab; der Dialog zeigt es vor dem Start
+  an. H.264 steht nicht überall und oft nicht für sehr große Bilder zur Verfügung – „Automatisch“
+  weicht dann auf WebM aus. Das Video ist verlustbehaftet, hat keine Transparenz und 8 Bit je
+  Kanal; exakte Werte liefern nur die PNG-Dateien.
 - Direktes Schreiben in einen Ordner oder in eine ZIP-Datei auf dem Datenträger bieten nur
   Chrome und Edge. Andere Browser erhalten das ZIP als Download; es wird dafür bis zum Schluss
   im Browser zwischengespeichert, was sehr lange oder sehr große Sequenzen begrenzen kann.

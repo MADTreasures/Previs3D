@@ -51,6 +51,7 @@ pose_keypoints/frame_000000.json
 mask_<ebene>/frame_000000.png
 normal/frame_000000.png
 object_id/frame_000000.png
+video/rgb.mp4
 metadata.json
 LIESMICH.txt
 ```
@@ -64,6 +65,7 @@ LIESMICH.txt
 | `mask_<ebene>/` | Maske, ein Ordner je Ebene | PNG, Graustufen, 8 Bit |
 | `normal/` | Normalen | PNG, 8 Bit RGB |
 | `object_id/` | Objekt-IDs | PNG, 8 Bit RGB |
+| `video/` | Vorschauvideos (nur wenn eingeschaltet) | MP4 (H.264) oder WebM (VP9), siehe Abschnitt 9 |
 
 - **Dateinamen:** `frame_` und die sechsstellige Frame-Nummer der Timeline, also sortierbar. Bei
   einem Teilbereich behalten die Dateien ihre Timeline-Nummern (Bereich 48–71 →
@@ -271,7 +273,37 @@ Eine Datei je Frame im OpenPose-Ausgabeformat, ergänzt um den Block `previs`:
   ab. Sie bleiben über die gesamte Sequenz gleich. Die Zuordnung Farbe → Objekt steht in
   `metadata.json` unter `passes.objectId.objects`.
 
-## 9. `metadata.json`
+## 9. Vorschauvideo
+
+Für Sequenzen kann der Export zusätzlich Videodateien schreiben (Exportdialog, Gruppe
+„Vorschauvideo“). Sie sind zum Ansehen, Prüfen der Bewegung und Weitergeben gedacht; maßgebliche
+Referenz bleiben die verlustfreien Bildfolgen.
+
+- **Eine Datei je Durchlauf:** `video/<ordner>.mp4` bzw. `video/<ordner>.webm`, also etwa
+  `video/rgb.mp4`, `video/depth.mp4` oder `video/mask_figur.mp4`. Ein Video entsteht nur für
+  Durchläufe, die eingeschaltet und unter „Video aus“ gewählt sind.
+- **Gleiche Bilder, gleiche Zeit:** Jedes Videobild wird aus denselben Pixeln kodiert wie das PNG
+  desselben Frames. Das erste exportierte Bild liegt bei 0 s, Bild *i* bei `i / fps`; die Bildrate
+  ist die der Timeline, die Bildzahl die der Sequenz.
+- **Formate:** MP4 mit H.264 oder WebM mit VP9 (ersatzweise VP8). „Automatisch“ wählt MP4 und
+  weicht auf WebM aus, wenn der Browser für die Bildgröße kein H.264 kodieren kann. Kodiert wird
+  mit den Video-Encodern des Browsers (WebCodecs); welche vorhanden sind, zeigt der Dialog vor dem
+  Start. Ohne passenden Encoder lässt sich der Export mit Video nicht starten.
+- **Farben:** 8 Bit, sRGB, Farbunterabtastung 4:2:0. 16-Bit-Tiefenbilder werden für das Video auf
+  8 Bit reduziert. Die Kompression verändert Tonwerte geringfügig – für exakte Werte (Depth,
+  Masken, Objekt-IDs) die PNG-Dateien verwenden.
+- **Keine Transparenz:** Ein transparenter RGB-Hintergrund erscheint im Video schwarz.
+- **Gerade Pixelzahlen:** Bei ungerader Breite oder Höhe wird das Video rechts bzw. unten um eine
+  Pixelreihe beschnitten; die PNG-Dateien bleiben unbeschnitten.
+- **Nur das Video speichern:** Die Bildfolgen und Pose-JSON-Dateien entfallen, `metadata.json`
+  und `LIESMICH.txt` bleiben. Mit genau einem Video entsteht kein Paket, sondern direkt die Datei
+  `<projektname>_<ordner>.mp4` bzw. `.webm`.
+- **Einzelbild:** Für einen einzelnen Frame wird kein Video geschrieben.
+
+`metadata.json` führt die Videos unter `videos.files` auf: Datei, Durchlauf, Quellordner,
+Container, Codec, Bildgröße, Bildrate, Bildzahl, Dauer und Dateigröße.
+
+## 10. `metadata.json`
 
 Die Datei beschreibt den Export vollständig. Wichtigste Felder:
 
@@ -289,6 +321,8 @@ Die Datei beschreibt den Export vollständig. Wichtigste Felder:
 | `passes.mask.layers` | je Ebene Name, Ordner und die enthaltenen Objekte |
 | `passes.objectId.objects` | Kennung, Name, Typ und Farbe jedes Objekts |
 | `objects` | alle Objekte der Szene mit Kennung, Name, Typ, übergeordnetem Objekt |
+| `imageSequences` | `true`, wenn Bildfolgen geschrieben wurden; `false` bei „Nur das Video speichern“ |
+| `videos` | `null` oder die Vorschauvideos: Zeitregel und unter `files` je Datei Pfad, Durchlauf, Quellordner, Container, Codec, Größe, Bildrate, Bildzahl, Dauer, Bytes |
 | `files` | Anzahl und Gesamtgröße der Dateien |
 
 Koordinatensystem der Kamera-Angaben: rechtshändig, Meter, Y nach oben; die Kamera blickt entlang
@@ -297,13 +331,12 @@ ihrer lokalen −Z-Achse. Die Brennweite bezieht sich auf 24 mm Sensorhöhe:
 
 `LIESMICH.txt` fasst dieselben Angaben in wenigen Zeilen für Menschen zusammen.
 
-## 10. Was nicht exportiert wird
+## 11. Was nicht exportiert wird
 
 Die folgenden Ausgaben sind geplant, aber noch nicht enthalten und in der Anwendung als
 „ausstehend“ gekennzeichnet:
 
 - Hand- und Gesichtspunkte im Pose-Durchlauf
 - Konturen/Lineart und Canny-Kanten (lassen sich in ComfyUI aus dem RGB-Bild berechnen)
-- Vorschauvideo (WebM/MP4)
 - mehrere Kameras in einem Export
 - direkte Übergabe an einen ComfyUI-Server

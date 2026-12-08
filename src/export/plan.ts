@@ -1,4 +1,4 @@
-import type { ExportSettings, MaskLayer, ProjectDoc, SceneNode } from '../core/types';
+import type { ExportPassId, ExportSettings, MaskLayer, ProjectDoc, SceneNode } from '../core/types';
 import { getDescendants, orderedNodeIds } from '../core/document';
 import { frameFileName, frameToTime, resolveExportFrames } from '../core/timeline';
 
@@ -8,7 +8,7 @@ import { frameFileName, frameToTime, resolveExportFrames } from '../core/timelin
  * dieselbe Quelle verwenden.
  */
 
-export type PassId = 'rgb' | 'depth' | 'pose' | 'mask' | 'normal' | 'objectId';
+export type PassId = ExportPassId;
 
 export const PASS_ORDER: readonly PassId[] = ['rgb', 'depth', 'pose', 'mask', 'normal', 'objectId'];
 
@@ -34,6 +34,8 @@ export const PASS_FOLDERS = {
 
 export const METADATA_FILE = 'metadata.json';
 export const README_FILE = 'LIESMICH.txt';
+/** Ordner der Vorschauvideos im Exportpaket. */
+export const VIDEO_FOLDER = 'video';
 
 /** Ein Ausgabeordner mit genau einem Bild je Frame. */
 export interface PlannedOutput {
@@ -42,6 +44,16 @@ export interface PlannedOutput {
   label: string;
   /** Nur bei Masken: die Ebene, die dieser Ordner enthält. */
   layer?: ResolvedMaskLayer;
+}
+
+/** Ein Vorschauvideo: entsteht aus den Bildern genau eines Ausgabeordners. */
+export interface PlannedVideo {
+  pass: PassId;
+  /** Ordner der Bildfolge, aus der das Video entsteht. */
+  folder: string;
+  /** Pfad ohne Dateiendung, z. B. "video/rgb". Die Endung (mp4 oder webm) steht erst beim Export fest. */
+  base: string;
+  label: string;
 }
 
 export interface ResolvedMaskLayer {
@@ -76,12 +88,20 @@ export interface ExportPlan {
   maskLayers: ResolvedMaskLayer[];
   /** Zusätzliche JSON-Datei je Frame mit den Pose-Keypoints. */
   poseJson: boolean;
+  /** Vorschauvideos, die aus den Bildern der Durchläufe entstehen (nur bei mehreren Frames). */
+  videos: PlannedVideo[];
+  /** Bildgröße der Videos: die Ausgabegröße, auf gerade Pixelzahlen gekürzt. */
+  videoSize: { width: number; height: number };
+  /** Bildfolgen (PNG, JSON) schreiben. false, wenn nur die Videos gespeichert werden. */
+  writeImages: boolean;
   imagesPerFrame: number;
   totalImages: number;
-  /** Alle Dateien einschließlich JSON, Metadaten und Liesmich. */
+  /** Alle Dateien einschließlich JSON, Videos, Metadaten und Liesmich. */
   totalFiles: number;
   /** Genau eine Bilddatei und nichts weiter: wird als einzelnes PNG gespeichert. */
   singleImage: boolean;
+  /** Genau eine Videodatei und nichts weiter: wird als einzelne Videodatei gespeichert. */
+  singleVideo: boolean;
   /** Gründe, aus denen der Export nicht gestartet werden kann. */
   problems: string[];
   /** Hinweise, die den Export nicht verhindern. */
@@ -230,6 +250,33 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFra
   }
   if (outputs.length === 0) problems.push('Es ist kein Durchlauf ausgewählt.');
 
+  // --- Vorschauvideos -------------------------------------------------------------------------
+  const sequence = frames.length > 1;
+  const videoPasses = new Set<PassId>(settings.video.passes);
+  let videos: PlannedVideo[] = [];
+  let writeImages = true;
+  if (settings.video.enabled && outputs.length > 0) {
+    if (!sequence) {
+      warnings.push('Ein Vorschauvideo entsteht nur aus mehreren Frames – für ein einzelnes Bild wird keines geschrieben.');
+    } else {
+      videos = outputs.filter((o) => videoPasses.has(o.pass)).map((o) => ({ pass: o.pass, folder: o.folder, base: `${VIDEO_FOLDER}/${o.folder}`, label: o.label }));
+      if (videos.length === 0) {
+        const text = 'Für das Vorschauvideo ist kein eingeschalteter Durchlauf gewählt.';
+        if (settings.video.only) problems.push(text);
+        else warnings.push(`${text} Es wird kein Video geschrieben.`);
+      } else if (settings.video.only) {
+        // Nur das rendern, was in ein Video eingeht.
+        writeImages = false;
+        for (let i = outputs.length - 1; i >= 0; i--) if (!videoPasses.has(outputs[i].pass)) outputs.splice(i, 1);
+        maskLayers = videoPasses.has('mask') ? maskLayers : [];
+      }
+    }
+  }
+  const videoSize = { width: width - (width % 2), height: height - (height % 2) };
+  if (videos.length > 0 && (videoSize.width !== width || videoSize.height !== height)) {
+    warnings.push(`Videos brauchen gerade Pixelzahlen: Das Vorschauvideo wird auf ${videoSize.width} × ${videoSize.height} Pixel beschnitten (rechts bzw. unten eine Pixelreihe).`);
+  }
+
   const figures = Object.values(doc.nodes).filter((n) => n.type === 'figure').length;
   const humanoidAssets = Object.values(doc.nodes).filter((n) => n.type === 'asset' && doc.assets[n.assetId]?.rigClass === 'humanoid').length;
   if (settings.passes.pose && figures + (settings.pose.includeMappedAssets ? humanoidAssets : 0) === 0) {
@@ -237,11 +284,12 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFra
   }
   if (settings.passes.depth && !(settings.depth.far > settings.depth.near)) problems.push('Depth: Die ferne Grenze muss größer sein als die nahe.');
 
-  const poseJson = settings.passes.pose && settings.pose.writeJson;
-  const imagesPerFrame = outputs.length;
+  const poseJson = writeImages && settings.passes.pose && settings.pose.writeJson;
+  const imagesPerFrame = writeImages ? outputs.length : 0;
   const totalImages = imagesPerFrame * frames.length;
-  const singleImage = totalImages === 1 && !poseJson;
-  const totalFiles = singleImage ? 1 : totalImages + (poseJson ? frames.length : 0) + 2;
+  const singleImage = writeImages && totalImages === 1 && !poseJson;
+  const singleVideo = !writeImages && videos.length === 1;
+  const totalFiles = singleImage || singleVideo ? 1 : totalImages + (poseJson ? frames.length : 0) + videos.length + 2;
 
   return {
     frames,
@@ -254,10 +302,14 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFra
     outputs,
     maskLayers,
     poseJson,
+    videos,
+    videoSize,
+    writeImages,
     imagesPerFrame,
     totalImages,
     totalFiles,
     singleImage,
+    singleVideo,
     problems,
     warnings,
   };

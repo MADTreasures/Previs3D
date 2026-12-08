@@ -540,6 +540,8 @@ export function parseProject(input: string | unknown): ParsedProject {
   const depth = isObject(e.depth) ? e.depth : {};
   const poseSettings = isObject(e.pose) ? e.pose : {};
   const mask = isObject(e.mask) ? e.mask : {};
+  const video = isObject(e.video) ? e.video : {};
+  const passIds = Object.keys(eD.passes) as (keyof typeof eD.passes)[];
   const near = num(depth.near, eD.depth.near, 0.001, 100000);
   doc.exportSettings = {
     passes: {
@@ -579,6 +581,13 @@ export function parseProject(input: string | unknown): ParsedProject {
           nodeIds: Array.isArray(l.nodeIds) ? l.nodeIds.filter(isStr) : [],
         })),
       antialias: bool(mask.antialias, eD.mask.antialias),
+    },
+    video: {
+      enabled: bool(video.enabled, eD.video.enabled),
+      format: oneOf(video.format, ['auto', 'mp4', 'webm'] as const, eD.video.format),
+      passes: Array.isArray(video.passes) ? passIds.filter((p) => (video.passes as unknown[]).includes(p)) : [...eD.video.passes],
+      quality: oneOf(video.quality, ['low', 'medium', 'high'] as const, eD.video.quality),
+      only: bool(video.only, eD.video.only),
     },
     target: oneOf(e.target, ['zip', 'folder'] as const, eD.target),
     cameraId: isStr(e.cameraId) && doc.nodes[e.cameraId]?.type === 'camera' ? e.cameraId : null,

@@ -87,6 +87,7 @@ export function defaultExportSettings(): ExportSettings {
     depth: { near: 0.5, far: 12, invert: false, curve: 'linear', bitDepth: 8, includeGround: true },
     pose: { lineScale: 1, occlusion: 'face', includeMappedAssets: true, writeJson: true },
     mask: { layers: [], antialias: false },
+    video: { enabled: false, format: 'auto', passes: ['rgb'], quality: 'medium', only: false },
     target: 'zip',
     cameraId: null,
   };
