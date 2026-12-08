@@ -17,7 +17,7 @@
       },
       "kamera": {
         "name": "Kamera",
-        "tooltip": "Name der Kamera, wenn der Stand mehrere enthält. Leer: die erste Kamera."
+        "tooltip": "Kamera, wenn der Stand mehrere enthält: Name, Ordner oder laufende Nummer (1, 2, …). Leer: die erste Kamera."
       }
     },
     "outputs": {

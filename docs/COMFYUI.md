@@ -104,6 +104,14 @@ Stand vor, rechnet ComfyUI die Node nicht erneut.
 
 **Mehrere Szenen** trennt man über Kanäle: im Editor unter **Kanal**, in der Node im Feld `kanal`.
 
+**Mehrere Kameras.** Sind im Exportdialog unter **Mehrere Kameras** mehrere angekreuzt, enthält
+ein Stand die Bilder aller Kameras – je Frame aus demselben Szenenzustand, mit derselben
+Bildgröße, Bildrate und Bildzahl. Eine Node gibt die Bilder **einer** Kamera aus; welche, bestimmt
+ihr Feld `kamera`: der Name der Kamera, ihr Ordnername oder ihre laufende Nummer (`1`, `2`, …, in
+der Reihenfolge des Szenenbaums). Leer bedeutet die erste Kamera. Für mehrere Kameras im selben
+Workflow legt man je Kamera eine Node an; sie verwenden innerhalb einer Ausführung denselben
+Stand. Ein unbekannter Name führt zu einer Fehlermeldung, die die vorhandenen Kameras nennt.
+
 ### Beispielworkflows
 
 In `comfyui/previs_bridge/example_workflows/`, in ComfyUI in der Vorlagenauswahl unter dem Namen
@@ -125,7 +133,9 @@ nachstellt:
 - Im Browser (`npm run test:erweiterungen`, Abschnitt „Direkte Übertragung an ComfyUI“): Senden
   aus dem Exportdialog, abgelegte Dateien, Ausgänge der Node als PyTorch-Tensoren im Vergleich
   mit den gesendeten PNG-Dateien, Bildrate und Bildzahl, fester Stand je Ausführung,
-  Abbruch, Zugangsschlüssel, Fehlermeldungen.
+  Abbruch, Zugangsschlüssel, Fehlermeldungen. Der Abschnitt „Mehrere Kameras in einem
+  Exportlauf“ sendet einen Stand mit drei Kameras und prüft die Auswahl über das Feld `kamera`
+  (leer, Name, Ordner, Nummer, unbekannter Name) sowie zwei Nodes im selben Workflow.
 - Das Paket für sich (`python -m unittest discover -s comfyui/tests`): Ablage, Protokoll,
   Zugangsregeln, Node, Beispielworkflows – mit und ohne PyTorch.
 - Die Erweiterung der ComfyUI-Oberfläche (`node comfyui/tests/test_weboberflaeche.mjs`) gegen
@@ -167,6 +177,11 @@ fehlt eine, arbeitet es ohne sie weiter:
   Alle Ordner enthalten dieselben Frame-Nummern – lädt man sie mit denselben Einstellungen (Start,
   Anzahl, Schrittweite), gehören die Bilder gleicher Position zusammen.
 - **Masken** lädt man als Maske bzw. wandelt das Graustufenbild in eine Maske um (Weiß = Bereich).
+- **Mehrere Kameras:** Ein Export mit mehreren Kameras enthält je Kamera einen Ordner mit
+  denselben Unterordnern (`<kamera>/rgb/`, `<kamera>/depth/`, …). Man gibt dem Ladeknoten also
+  den Unterordner der gewünschten Kamera an. Die Frame-Nummern sind in allen Kameraordnern
+  gleich; welche Kameras enthalten sind und wie ihre Ordner heißen, steht in der `metadata.json`
+  auf der obersten Ebene.
 - **Vorschauvideo:** Ist im Exportdialog „Vorschauvideo“ eingeschaltet, liegt unter `video/` je
   gewähltem Durchlauf eine MP4- oder WebM-Datei mit denselben Bildern und derselben Bildrate. Ein
   Knoten zum Laden von Videos kann sie verwenden; weil das Video verlustbehaftet komprimiert ist,

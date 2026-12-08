@@ -5,9 +5,9 @@ import { frameToTime } from '../core/timeline';
 import type { Engine } from '../engine/engine';
 import { createByteTarget } from '../engine/pipeline';
 import { canny, detectLines, drawLines, lineSupersampling, lineWidthPx, resolveLines, type LineSources } from './edges';
-import { buildMetadata, buildReadme, type CameraFrameState, type PosePersonInfo, type VideoFileInfo } from './metadata';
+import { buildExportIndex, buildIndexReadme, buildMetadata, buildReadme, type CameraFrameState, type CameraSetInfo, type PosePersonInfo, type VideoFileInfo } from './metadata';
 import { drawPose, toOpenPoseJson } from './openpose';
-import { METADATA_FILE, PASS_FOLDERS, README_FILE, buildObjectIdMap, outputPath, type ExportPlan, type PassId, type PlannedVideo } from './plan';
+import { METADATA_FILE, PASS_FOLDERS, README_FILE, buildObjectIdMap, cameraPath, outputPath, type ExportPlan, type PassId, type PlannedCamera, type PlannedVideo } from './plan';
 import { collectPoseSubjects, createDepthSampler, createProjection, projectSubjects, type DepthSampler } from './poseExtract';
 import { encodePng, type PngImage, type PngOptions } from './png';
 import type { ExportSink } from './sinks';
@@ -22,8 +22,12 @@ import { VideoWriter, imageToVideoRgba, resolveVideoTarget, videoUnavailableMess
  *  - Je Frame wird das beim Start festgehaltene Dokument für diesen Zeitpunkt ausgewertet
  *    und einmal in die Engine übernommen. Danach entstehen alle Durchläufe hintereinander
  *    aus genau diesem Zustand, mit derselben Kamera, Projektion und Auflösung.
- *  - Erst wenn alle Bilder eines Frames ausgelesen sind, wird kodiert und geschrieben.
- *  - Es liegt immer nur ein Frame im Arbeitsspeicher; die Dateien gehen sofort an das Ziel.
+ *  - Mehrere Kameras: Aus demselben Zustand entstehen nacheinander die Durchläufe jeder Kamera.
+ *    Jede Kamera erhält ihren eigenen Ordner, der für sich dem Export einer einzelnen Kamera
+ *    entspricht; eine Übersicht im Paket nennt Kameras und Ordner.
+ *  - Erst wenn alle Bilder einer Kamera für einen Frame ausgelesen sind, wird kodiert und geschrieben.
+ *  - Es liegen immer nur die Bilder einer Kamera für einen Frame im Arbeitsspeicher; die Dateien
+ *    gehen sofort an das Ziel.
  *  - Konturen und Lineart werden aus Objekt-IDs, Tiefe und Normalen desselben Frames berechnet,
  *    Canny-Kanten aus dem Farbbild desselben Frames.
  *  - Vorschauvideos entstehen aus genau den Pixeln, die auch als PNG geschrieben werden; Bild i
@@ -66,8 +70,11 @@ export interface ExportSummary {
   frames: number;
   firstFrame: number;
   lastFrame: number;
+  /** Kameras des Exports. `folder` ist leer, wenn nur eine Kamera exportiert wurde. */
+  cameras: PlannedCamera[];
+  /** Ausgabeordner – bei mehreren Kameras je Kamera, in deren Ordner. */
   outputs: { pass: PassId; folder: string; label: string }[];
-  /** Geschriebene Vorschauvideos. */
+  /** Geschriebene Vorschauvideos (Pfade im Paket, bei mehreren Kameras mit dem Ordner der Kamera). */
   videos: VideoFileInfo[];
   /** false beim reinen Video-Export: Es wurden keine Bildfolgen geschrieben. */
   imageSequences: boolean;
@@ -106,9 +113,25 @@ function yieldToBrowser(): Promise<void> {
 interface RawImage {
   /** Ausgabeordner des Durchlaufs (bei Masken der Ordner der Ebene). */
   folder: string;
+  /** Pfad innerhalb der Kamera, z. B. „depth/frame_000012.png“. */
   path: string;
   image: PngImage;
   options: PngOptions;
+}
+
+/** Zustand einer Kamera während des Exports. */
+interface CameraRun {
+  planned: PlannedCamera;
+  /** Die Kamera im ersten exportierten Frame (Angaben für die Metadaten). */
+  node: CameraNode | null;
+  frames: CameraFrameState[];
+  /** Dateien und Bytes im Ordner dieser Kamera. */
+  files: number;
+  bytes: number;
+  /** Vorschauvideos dieser Kamera: je Ordner einer Bildfolge ein Encoder. */
+  videoJobs: Map<string, { video: PlannedVideo; writer: VideoWriter }>;
+  /** Geschriebene Videos; Pfade relativ zum Ordner der Kamera. */
+  videoFiles: VideoFileInfo[];
 }
 
 /** Kehrt die Zeilenfolge um (OpenGL liefert von unten nach oben) und wählt Kanäle aus. */
@@ -222,8 +245,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
   const { doc, settings, plan } = request;
   const { signal, onProgress } = options;
   if (plan.problems.length > 0) throw new Error(plan.problems[0]);
-  const cameraId = plan.cameraId;
-  if (!cameraId) throw new Error('Keine Ausgabekamera vorhanden.');
+  if (plan.cameras.length === 0) throw new Error('Keine Ausgabekamera vorhanden.');
   const width = request.size?.width ?? plan.width;
   const height = request.size?.height ?? plan.height;
   const aspect = plan.width / plan.height;
@@ -294,25 +316,31 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
     : null;
   const lineScratch = wantLines ? (lineScale === 1 ? pixels : new Uint8Array(lineWidth * lineHeight * 4)) : null;
 
-  const cameraFrames: CameraFrameState[] = [];
+  // Je Kamera ein eigener Zustand: Kameradaten je Frame, Zähler der Dateien und die Videos.
+  const runs: CameraRun[] = plan.cameras.map((planned) => ({ planned, node: null, frames: [], files: 0, bytes: 0, videoJobs: new Map(), videoFiles: [] }));
+  const multi = runs.length > 1;
+  const write = async (run: CameraRun, path: string, data: Uint8Array): Promise<void> => {
+    await sink.write(cameraPath(run.planned, path), data);
+    run.files++;
+    run.bytes += data.length;
+  };
   let posePeople: PosePersonInfo[] = [];
-  let cameraNode: CameraNode | null = null;
 
-  // Vorschauvideos: je Ordner ein Encoder. Ob und in welchem Format der Browser kodieren kann,
-  // wird geklärt, bevor das erste Bild entsteht.
+  // Vorschauvideos: je Kamera und Ordner ein Encoder. Ob und in welchem Format der Browser
+  // kodieren kann, wird geklärt, bevor das erste Bild entsteht.
   const videoWidth = width - (width % 2);
   const videoHeight = height - (height % 2);
-  const videoJobs = new Map<string, { video: PlannedVideo; writer: VideoWriter }>();
-  const videoFiles: VideoFileInfo[] = [];
   let videoTarget: VideoTarget | null = null;
 
   try {
     if (plan.videos.length > 0) {
       videoTarget = await resolveVideoTarget(settings.video.format, videoWidth, videoHeight, plan.fps, settings.video.quality);
       if (!videoTarget) throw new Error(videoUnavailableMessage(settings.video.format, videoWidth, videoHeight));
-      for (const video of plan.videos) {
-        const writer = await VideoWriter.create({ target: videoTarget, width: videoWidth, height: videoHeight, fps: plan.fps, quality: settings.video.quality });
-        videoJobs.set(video.folder, { video, writer });
+      for (const run of runs) {
+        for (const video of plan.videos) {
+          const writer = await VideoWriter.create({ target: videoTarget, width: videoWidth, height: videoHeight, fps: plan.fps, quality: settings.video.quality });
+          run.videoJobs.set(video.folder, { video, writer });
+        }
       }
       checkCancelled();
     }
@@ -324,210 +352,242 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
       report('render', index, frame);
 
       // --- 1. Szenenzustand für exakt diesen Zeitpunkt -------------------------------------
+      // Er gilt für alle Kameras dieses Frames. Schattenbereiche und Kontaktschatten hängen nur
+      // von der Szene ab, nicht von der Kamera, und werden deshalb einmal je Frame berechnet.
       const evaluated = evaluateDocument(doc, time, usePending ? request.pending : null);
       engine.applyDocument(evaluated, time);
-      const cameraObject = engine.sync.getCamera(cameraId);
-      const node = evaluated.nodes[cameraId];
-      if (!cameraObject || node?.type !== 'camera') throw new Error('Die Ausgabekamera ist nicht mehr vorhanden.');
-      cameraNode ??= node;
-      const camera = cameraObject.getCamera(aspect);
-      cameraFrames.push(cameraState(camera, node, frame, time));
-
-      // --- 2. Alle Durchläufe aus diesem Zustand rendern und auslesen -----------------------
-      const images: RawImage[] = [];
-      let poseJson: string | null = null;
-      /** Farbbild mit deckendem Hintergrund (RGB, Zeilen von oben nach unten) – Grundlage der Canny-Kanten. */
-      let opaqueRgb: Uint8Array | null = null;
-
-      if (beautyTarget) {
-        engine.prepare(true);
-        if (enabled.has('rgb')) {
-          engine.renderBeauty(camera, beautyTarget, settings.rgb.transparentBackground);
-          engine.readTarget(beautyTarget, pixels);
-          const channels = settings.rgb.transparentBackground ? 4 : 3;
-          const data = extractChannels(pixels, width, height, channels);
-          if (channels === 3) opaqueRgb = data;
-          images.push({
-            folder: PASS_FOLDERS.rgb,
-            path: outputPath(PASS_FOLDERS.rgb, frame),
-            image: { width, height, channels, bitDepth: 8, data },
-            options: { level, filter: 'adaptive', srgb: true },
-          });
-        }
-        if (wantCanny && !opaqueRgb) {
-          engine.renderBeauty(camera, beautyTarget, false);
-          engine.readTarget(beautyTarget, pixels);
-          opaqueRgb = extractChannels(pixels, width, height, 3);
-        }
+      if (beautyTarget) engine.prepare(true);
+      const subjects = enabled.has('pose') ? collectPoseSubjects(engine.sync, evaluated, settings.pose.includeMappedAssets) : [];
+      if (enabled.has('pose') && index === 0) {
+        posePeople = subjects.map((s) => ({ id: s.id, name: s.name, source: s.source, faceEstimated: s.faceEstimated }));
       }
 
-      if (enabled.has('depth')) {
-        engine.renderDepth(camera, dataTarget, settings.depth.near, settings.depth.far, settings.depth.includeGround);
-        engine.readTarget(dataTarget, pixels);
-        images.push({
-          folder: PASS_FOLDERS.depth,
-          path: outputPath(PASS_FOLDERS.depth, frame),
-          image: { width, height, channels: 1, bitDepth: settings.depth.bitDepth, data: encodeDepthValues(pixels, width, height, settings.depth) },
-          options: { level, filter: 'up' },
-        });
-      }
+      for (const run of runs) {
+        const cameraObject = engine.sync.getCamera(run.planned.id);
+        const node = evaluated.nodes[run.planned.id];
+        if (!cameraObject || node?.type !== 'camera') {
+          throw new Error(multi ? `Die Kamera „${run.planned.name}“ ist nicht mehr vorhanden.` : 'Die Ausgabekamera ist nicht mehr vorhanden.');
+        }
+        run.node ??= node;
+        const camera = cameraObject.getCamera(aspect);
+        run.frames.push(cameraState(camera, node, frame, time));
 
-      if (enabled.has('pose')) {
-        const subjects = collectPoseSubjects(engine.sync, evaluated, settings.pose.includeMappedAssets);
-        let sampler: DepthSampler | null = null;
-        if (needOcclusion && subjects.length > 0) {
-          // Eigenes Tiefenbild über den gesamten Sichtbereich der Kamera für den Verdeckungstest.
-          engine.renderOcclusionDepth(camera, dataTarget, node.near, node.far);
+        // --- 2. Alle Durchläufe dieser Kamera aus dem Zustand rendern und auslesen -----------
+        const images: RawImage[] = [];
+        let poseJson: string | null = null;
+        /** Farbbild mit deckendem Hintergrund (RGB, Zeilen von oben nach unten) – Grundlage der Canny-Kanten. */
+        let opaqueRgb: Uint8Array | null = null;
+
+        if (beautyTarget) {
+          if (enabled.has('rgb')) {
+            engine.renderBeauty(camera, beautyTarget, settings.rgb.transparentBackground);
+            engine.readTarget(beautyTarget, pixels);
+            const channels = settings.rgb.transparentBackground ? 4 : 3;
+            const data = extractChannels(pixels, width, height, channels);
+            if (channels === 3) opaqueRgb = data;
+            images.push({
+              folder: PASS_FOLDERS.rgb,
+              path: outputPath(PASS_FOLDERS.rgb, frame),
+              image: { width, height, channels, bitDepth: 8, data },
+              options: { level, filter: 'adaptive', srgb: true },
+            });
+          }
+          if (wantCanny && !opaqueRgb) {
+            engine.renderBeauty(camera, beautyTarget, false);
+            engine.readTarget(beautyTarget, pixels);
+            opaqueRgb = extractChannels(pixels, width, height, 3);
+          }
+        }
+
+        if (enabled.has('depth')) {
+          engine.renderDepth(camera, dataTarget, settings.depth.near, settings.depth.far, settings.depth.includeGround);
           engine.readTarget(dataTarget, pixels);
-          sampler = createDepthSampler(pixels, width, height, node.near, node.far);
-        }
-        const projection = createProjection(camera, width, height);
-        const projected = projectSubjects(subjects, projection, settings.pose.occlusion, sampler);
-        const ctx = getPoseContext(width, height);
-        drawPose(ctx, projected.draw, projection, { lineScale: settings.pose.lineScale });
-        images.push({
-          folder: PASS_FOLDERS.pose,
-          path: outputPath(PASS_FOLDERS.pose, frame),
-          image: { width, height, channels: 3, bitDepth: 8, data: rgbaToRgb(ctx.getImageData(0, 0, width, height).data, width, height) },
-          options: { level, filter: 'up' },
-        });
-        if (plan.poseJson) poseJson = JSON.stringify(toOpenPoseJson(projected.people, width, height, frame, time));
-        if (index === 0) {
-          posePeople = subjects.map((s) => ({ id: s.id, name: s.name, source: s.source, faceEstimated: s.faceEstimated }));
-        }
-      }
-
-      if (enabled.has('mask')) {
-        const target = settings.mask.antialias && smoothTarget ? smoothTarget : dataTarget;
-        plan.maskLayers.forEach((layer, i) => {
-          engine.renderMask(camera, target, maskSets[i]);
-          engine.readTarget(target, pixels);
           images.push({
-            folder: layer.folder,
-            path: outputPath(layer.folder, frame),
-            image: { width, height, channels: 1, bitDepth: 8, data: extractChannels(pixels, width, height, 1) },
+            folder: PASS_FOLDERS.depth,
+            path: outputPath(PASS_FOLDERS.depth, frame),
+            image: { width, height, channels: 1, bitDepth: settings.depth.bitDepth, data: encodeDepthValues(pixels, width, height, settings.depth) },
             options: { level, filter: 'up' },
           });
-        });
-      }
+        }
 
-      if (enabled.has('normal') && smoothTarget) {
-        engine.renderNormal(camera, smoothTarget, settings.depth.includeGround);
-        engine.readTarget(smoothTarget, pixels);
-        images.push({
-          folder: PASS_FOLDERS.normal,
-          path: outputPath(PASS_FOLDERS.normal, frame),
-          image: { width, height, channels: 3, bitDepth: 8, data: extractChannels(pixels, width, height, 3) },
-          options: { level, filter: 'sub' },
-        });
-      }
+        if (enabled.has('pose')) {
+          let sampler: DepthSampler | null = null;
+          if (needOcclusion && subjects.length > 0) {
+            // Eigenes Tiefenbild über den gesamten Sichtbereich der Kamera für den Verdeckungstest.
+            engine.renderOcclusionDepth(camera, dataTarget, node.near, node.far);
+            engine.readTarget(dataTarget, pixels);
+            sampler = createDepthSampler(pixels, width, height, node.near, node.far);
+          }
+          const projection = createProjection(camera, width, height);
+          const projected = projectSubjects(subjects, projection, settings.pose.occlusion, sampler);
+          const ctx = getPoseContext(width, height);
+          drawPose(ctx, projected.draw, projection, { lineScale: settings.pose.lineScale });
+          images.push({
+            folder: PASS_FOLDERS.pose,
+            path: outputPath(PASS_FOLDERS.pose, frame),
+            image: { width, height, channels: 3, bitDepth: 8, data: rgbaToRgb(ctx.getImageData(0, 0, width, height).data, width, height) },
+            options: { level, filter: 'up' },
+          });
+          if (plan.poseJson) poseJson = JSON.stringify(toOpenPoseJson(projected.people, width, height, frame, time));
+        }
 
-      if (enabled.has('objectId')) {
-        engine.renderObjectId(camera, dataTarget, (id) => idColors.get(id) ?? null);
-        engine.readTarget(dataTarget, pixels);
-        images.push({
-          folder: PASS_FOLDERS.objectId,
-          path: outputPath(PASS_FOLDERS.objectId, frame),
-          image: { width, height, channels: 3, bitDepth: 8, data: extractChannels(pixels, width, height, 3) },
-          options: { level, filter: 'up' },
-        });
-      }
+        if (enabled.has('mask')) {
+          const target = settings.mask.antialias && smoothTarget ? smoothTarget : dataTarget;
+          plan.maskLayers.forEach((layer, i) => {
+            engine.renderMask(camera, target, maskSets[i]);
+            engine.readTarget(target, pixels);
+            images.push({
+              folder: layer.folder,
+              path: outputPath(layer.folder, frame),
+              image: { width, height, channels: 1, bitDepth: 8, data: extractChannels(pixels, width, height, 1) },
+              options: { level, filter: 'up' },
+            });
+          });
+        }
 
-      if (lineTarget && lineSources && lineScratch) {
-        engine.renderLineIds(camera, lineTarget, lineColor);
-        engine.readTarget(lineTarget, lineSources.ids);
-        // Tiefe über den gesamten Sichtbereich der Kamera – unabhängig von den Grenzen des Depth-Durchlaufs.
-        engine.renderOcclusionDepth(camera, lineTarget, node.near, node.far);
-        engine.readTarget(lineTarget, lineScratch);
-        decodeInverseDepth(lineScratch, lineSources.inverseDepth, node.near, node.far);
-        if (wantLineart) {
-          engine.renderNormal(camera, lineTarget, true);
+        if (enabled.has('normal') && smoothTarget) {
+          engine.renderNormal(camera, smoothTarget, settings.depth.includeGround);
+          engine.readTarget(smoothTarget, pixels);
+          images.push({
+            folder: PASS_FOLDERS.normal,
+            path: outputPath(PASS_FOLDERS.normal, frame),
+            image: { width, height, channels: 3, bitDepth: 8, data: extractChannels(pixels, width, height, 3) },
+            options: { level, filter: 'sub' },
+          });
+        }
+
+        if (enabled.has('objectId')) {
+          engine.renderObjectId(camera, dataTarget, (id) => idColors.get(id) ?? null);
+          engine.readTarget(dataTarget, pixels);
+          images.push({
+            folder: PASS_FOLDERS.objectId,
+            path: outputPath(PASS_FOLDERS.objectId, frame),
+            image: { width, height, channels: 3, bitDepth: 8, data: extractChannels(pixels, width, height, 3) },
+            options: { level, filter: 'up' },
+          });
+        }
+
+        if (lineTarget && lineSources && lineScratch) {
+          engine.renderLineIds(camera, lineTarget, lineColor);
+          engine.readTarget(lineTarget, lineSources.ids);
+          // Tiefe über den gesamten Sichtbereich der Kamera – unabhängig von den Grenzen des Depth-Durchlaufs.
+          engine.renderOcclusionDepth(camera, lineTarget, node.near, node.far);
           engine.readTarget(lineTarget, lineScratch);
-          lineSources.normals = lineScratch;
+          decodeInverseDepth(lineScratch, lineSources.inverseDepth, node.near, node.far);
+          if (wantLineart) {
+            engine.renderNormal(camera, lineTarget, true);
+            engine.readTarget(lineTarget, lineScratch);
+            lineSources.normals = lineScratch;
+          }
+          const strokeWidth = lineWidthPx(width, height, settings.lines.width) * lineScale;
+          const lineImage = (pass: 'contour' | 'lineart', inner: boolean, creaseAngle: number | null): void => {
+            const mask = detectLines(lineSources, { inner, creaseAngle });
+            const data = resolveLines(drawLines(mask, lineWidth, lineHeight, strokeWidth), lineWidth, lineHeight, lineScale, settings.lines.invert);
+            images.push({
+              folder: PASS_FOLDERS[pass],
+              path: outputPath(PASS_FOLDERS[pass], frame),
+              image: { width, height, channels: 1, bitDepth: 8, data },
+              options: { level, filter: 'up' },
+            });
+          };
+          if (wantContour) lineImage('contour', settings.lines.innerContours, null);
+          if (wantLineart) lineImage('lineart', true, settings.lines.creaseAngle);
+          await yieldToBrowser();
+          checkCancelled();
         }
-        const strokeWidth = lineWidthPx(width, height, settings.lines.width) * lineScale;
-        const lineImage = (pass: 'contour' | 'lineart', inner: boolean, creaseAngle: number | null): void => {
-          const mask = detectLines(lineSources, { inner, creaseAngle });
-          const data = resolveLines(drawLines(mask, lineWidth, lineHeight, strokeWidth), lineWidth, lineHeight, lineScale, settings.lines.invert);
+
+        if (wantCanny && opaqueRgb) {
           images.push({
-            folder: PASS_FOLDERS[pass],
-            path: outputPath(PASS_FOLDERS[pass], frame),
-            image: { width, height, channels: 1, bitDepth: 8, data },
+            folder: PASS_FOLDERS.canny,
+            path: outputPath(PASS_FOLDERS.canny, frame),
+            image: { width, height, channels: 1, bitDepth: 8, data: canny(opaqueRgb, width, height, 3, settings.canny.low, settings.canny.high) },
             options: { level, filter: 'up' },
           });
-        };
-        if (wantContour) lineImage('contour', settings.lines.innerContours, null);
-        if (wantLineart) lineImage('lineart', true, settings.lines.creaseAngle);
-        await yieldToBrowser();
-        checkCancelled();
-      }
+        }
 
-      if (wantCanny && opaqueRgb) {
-        images.push({
-          folder: PASS_FOLDERS.canny,
-          path: outputPath(PASS_FOLDERS.canny, frame),
-          image: { width, height, channels: 1, bitDepth: 8, data: canny(opaqueRgb, width, height, 3, settings.canny.low, settings.canny.high) },
-          options: { level, filter: 'up' },
-        });
+        // --- 3. Kodieren und schreiben ----------------------------------------------------
+        for (const raw of images) {
+          if (plan.writeImages) await write(run, raw.path, encodePng(raw.image, raw.options));
+          const job = run.videoJobs.get(raw.folder);
+          if (job) await job.writer.add(imageToVideoRgba(raw.image, videoWidth, videoHeight));
+          await yieldToBrowser();
+          checkCancelled();
+        }
+        if (poseJson !== null && plan.poseJson) await write(run, outputPath(PASS_FOLDERS.poseJson, frame, 'json'), new TextEncoder().encode(poseJson));
       }
-
-      // --- 3. Kodieren und schreiben ------------------------------------------------------
-      for (const raw of images) {
-        if (plan.writeImages) await sink.write(raw.path, encodePng(raw.image, raw.options));
-        const job = videoJobs.get(raw.folder);
-        if (job) await job.writer.add(imageToVideoRgba(raw.image, videoWidth, videoHeight));
-        await yieldToBrowser();
-        checkCancelled();
-      }
-      if (poseJson !== null && plan.poseJson) await sink.write(outputPath(PASS_FOLDERS.poseJson, frame, 'json'), new TextEncoder().encode(poseJson));
       report('render', index + 1, frame);
     }
 
     // --- 4. Videos abschließen und schreiben ---------------------------------------------
-    if (videoJobs.size > 0 && videoTarget) {
+    if (videoTarget && runs.some((run) => run.videoJobs.size > 0)) {
       report('video', frames.length, frames[frames.length - 1] ?? 0);
-      for (const { video, writer } of videoJobs.values()) {
-        const finished = await writer.finish();
-        const file = `${video.base}.${videoTarget.extension}`;
-        await sink.write(file, finished.data);
-        videoFiles.push({
-          file,
-          pass: video.pass,
-          folder: video.folder,
-          container: videoTarget.container,
-          codec: videoTarget.codec,
-          mimeType: finished.mimeType,
-          width: videoWidth,
-          height: videoHeight,
-          fps: plan.fps,
-          frames: finished.frames,
-          bytes: finished.data.length,
-        });
-        checkCancelled();
+      for (const run of runs) {
+        for (const { video, writer } of run.videoJobs.values()) {
+          const finished = await writer.finish();
+          const file = `${video.base}.${videoTarget.extension}`;
+          await write(run, file, finished.data);
+          run.videoFiles.push({
+            file,
+            pass: video.pass,
+            folder: video.folder,
+            container: videoTarget.container,
+            codec: videoTarget.codec,
+            mimeType: finished.mimeType,
+            width: videoWidth,
+            height: videoHeight,
+            fps: plan.fps,
+            frames: finished.frames,
+            bytes: finished.data.length,
+          });
+          checkCancelled();
+        }
       }
     }
 
+    // --- 5. Beschreibung des Pakets -------------------------------------------------------
+    // Je Kamera dieselben Angaben wie beim Export einer einzelnen Kamera; bei mehreren
+    // zusätzlich eine Übersicht, die Kameras und Ordner nennt.
     report('finish', frames.length, frames[frames.length - 1] ?? 0);
-    if (request.writeInfoFiles !== false && cameraNode) {
+    if (request.writeInfoFiles !== false && runs.every((run) => run.node)) {
       const encoder = new TextEncoder();
-      await sink.write(README_FILE, encoder.encode(buildReadme({ doc, plan, settings, videos: videoFiles })));
-      const metadata = buildMetadata({
-        doc,
-        settings,
-        plan,
-        camera: cameraNode,
-        cameraFrames,
-        objectIds,
-        posePeople,
-        videos: videoFiles,
-        createdAt: new Date().toISOString(),
-        files: { count: sink.files, bytes: sink.bytes },
-      });
-      await sink.write(METADATA_FILE, encoder.encode(JSON.stringify(metadata, null, 2)));
+      const createdAt = new Date().toISOString();
+      for (let position = 0; position < runs.length; position++) {
+        const run = runs[position];
+        const camera = run.node as CameraNode;
+        const cameraSet: CameraSetInfo | undefined = multi ? { folder: run.planned.folder, position: position + 1, count: runs.length } : undefined;
+        await write(run, README_FILE, encoder.encode(buildReadme({ doc, plan, settings, videos: run.videoFiles, camera, cameraSet })));
+        const metadata = buildMetadata({
+          doc,
+          settings,
+          plan,
+          camera,
+          cameraFrames: run.frames,
+          objectIds,
+          posePeople,
+          videos: run.videoFiles,
+          createdAt,
+          files: { count: run.files, bytes: run.bytes },
+          cameraSet,
+        });
+        await write(run, METADATA_FILE, encoder.encode(JSON.stringify(metadata, null, 2)));
+      }
+      if (multi) {
+        const cameras = runs.map((run) => ({
+          id: run.planned.id,
+          name: run.planned.name,
+          folder: run.planned.folder,
+          node: run.node as CameraNode,
+          videos: run.videoFiles,
+          files: { count: run.files, bytes: run.bytes },
+        }));
+        await sink.write(README_FILE, encoder.encode(buildIndexReadme({ doc, plan, settings, cameras })));
+        const index = buildExportIndex({ doc, settings, plan, cameras, createdAt, files: { count: sink.files, bytes: sink.bytes } });
+        await sink.write(METADATA_FILE, encoder.encode(JSON.stringify(index, null, 2)));
+      }
     }
   } finally {
     // Nach einem Abbruch oder Fehler offene Encoder schließen (nach `finish` ohne Wirkung).
-    for (const { writer } of videoJobs.values()) await writer.cancel();
+    for (const run of runs) for (const { writer } of run.videoJobs.values()) await writer.cancel();
     for (const target of targets) target.dispose();
     engine.pipeline.releaseSlot('export');
     engine.renderer.setRenderTarget(null);
@@ -537,8 +597,9 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
     frames: frames.length,
     firstFrame: frames[0] ?? 0,
     lastFrame: frames[frames.length - 1] ?? 0,
+    cameras: plan.cameras.map((camera) => ({ ...camera })),
     outputs: plan.outputs.map((o) => ({ pass: o.pass, folder: o.folder, label: o.label })),
-    videos: videoFiles,
+    videos: runs.flatMap((run) => run.videoFiles.map((video) => ({ ...video, file: cameraPath(run.planned, video.file) }))),
     imageSequences: plan.writeImages,
     files: sink.files,
     bytes: sink.bytes,
@@ -551,16 +612,17 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
 
 /**
  * Schlägt Tiefengrenzen vor, die den Bildinhalt über alle zu exportierenden Frames einschließen.
- * Gemessen wird die Ausdehnung der Objekte (ohne Boden) entlang der Kameraachse.
+ * Gemessen wird die Ausdehnung der Objekte (ohne Boden) entlang der Kameraachse – bei mehreren
+ * Kameras über alle hinweg, weil die Grenzen für den ganzen Export gelten.
  */
 export async function measureDepthRange(engine: Engine, doc: ProjectDoc, plan: ExportPlan): Promise<{ near: number; far: number } | null> {
-  if (!plan.cameraId || plan.frames.length === 0) return null;
+  if (plan.cameras.length === 0 || plan.frames.length === 0) return null;
   await engine.assets.whenLoaded(doc.assets);
   const box = new Box3();
   const corner = new Vector3();
   let min = Infinity;
   let max = -Infinity;
-  let minCameraNear = 0.01;
+  let minCameraNear = Infinity;
   // Höchstens etwa 48 gleichmäßig verteilte Frames prüfen – der erste und letzte sind immer dabei.
   const step = Math.max(1, Math.ceil(plan.frames.length / 48));
   const samples: number[] = [];
@@ -571,23 +633,28 @@ export async function measureDepthRange(engine: Engine, doc: ProjectDoc, plan: E
     const time = frameToTime(frame, plan.fps);
     const evaluated = evaluateDocument(doc, time);
     engine.applyDocument(evaluated, time);
-    const cameraObject = engine.sync.getCamera(plan.cameraId);
-    const node = evaluated.nodes[plan.cameraId];
-    if (!cameraObject || node?.type !== 'camera') return null;
-    minCameraNear = node.near;
-    const camera = cameraObject.getCamera(plan.width / plan.height);
     engine.sync.computeBounds(box);
-    if (box.isEmpty()) continue;
-    for (let c = 0; c < 8; c++) {
-      corner.set(c & 1 ? box.max.x : box.min.x, c & 2 ? box.max.y : box.min.y, c & 4 ? box.max.z : box.min.z);
-      const depth = -corner.applyMatrix4(camera.matrixWorldInverse).z;
-      if (depth < min) min = depth;
-      if (depth > max) max = depth;
+    // Nahgrenze der Kameras im zuletzt geprüften Frame; bei mehreren zählt die kleinste.
+    let frameNear = Infinity;
+    for (const planned of plan.cameras) {
+      const cameraObject = engine.sync.getCamera(planned.id);
+      const node = evaluated.nodes[planned.id];
+      if (!cameraObject || node?.type !== 'camera') return null;
+      frameNear = Math.min(frameNear, node.near);
+      if (box.isEmpty()) continue;
+      const camera = cameraObject.getCamera(plan.width / plan.height);
+      for (let c = 0; c < 8; c++) {
+        corner.set(c & 1 ? box.max.x : box.min.x, c & 2 ? box.max.y : box.min.y, c & 4 ? box.max.z : box.min.z);
+        const depth = -corner.applyMatrix4(camera.matrixWorldInverse).z;
+        if (depth < min) min = depth;
+        if (depth > max) max = depth;
+      }
     }
+    minCameraNear = frameNear;
   }
   if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
   const pad = Math.max(0.05, (max - min) * 0.04);
-  const near = Math.max(minCameraNear, min - pad, 0.01);
+  const near = Math.max(Number.isFinite(minCameraNear) ? minCameraNear : 0.01, min - pad, 0.01);
   const far = Math.max(near + 0.1, max + pad);
   const round = (v: number, up: boolean): number => (up ? Math.ceil(v * 20) / 20 : Math.max(0.01, Math.floor(v * 20) / 20));
   return { near: round(near, false), far: round(far, true) };

@@ -1376,7 +1376,10 @@ async function k10(c) {
   await page.waitForSelector('[data-testid="export-dialog"]');
   const exportMarken = await tid(page, 'export-dialog').locator('.badge-pending').evaluateAll((els) => els.map((el) => (el.parentElement?.textContent ?? '').replace(/\s+/g, ' ').trim()));
   const alleTexte = exportMarken.join(' | ');
-  b.pruefe('Exportdialog: Mehrkamera-Export sowie Hand- und Gesichtspunkte sind als ausstehend markiert', ['Mehrere Kameras', 'Hand- und Gesichtskonturen'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
+  b.pruefe('Exportdialog: Hand- und Gesichtspunkte sind als ausstehend markiert', ['Hand- und Gesichtskonturen'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
+  // Der Export mit mehreren Kameras war früher ein ausstehender Hinweis – jetzt lässt er sich im Dialog einschalten.
+  const mehrKameras = tid(page, 'export-camera-mode-multi');
+  b.pruefe('Exportdialog: Der Export mit mehreren Kameras ist nicht mehr ausstehend – „Mehrere Kameras“ lässt sich wählen', !alleTexte.includes('Mehrere Kameras') && (await mehrKameras.count()) === 1 && (await mehrKameras.isEnabled()), `Kameramodus: ${(await tid(page, 'export-camera-mode').locator('button').allTextContents()).join(' · ')}`);
   // Die Direktübergabe war früher ein ausstehender Hinweis – jetzt ist ComfyUI ein wählbares Ziel.
   const zielComfy = tid(page, 'export-target-comfyui');
   b.pruefe('Exportdialog: Die Direktübergabe ist nicht mehr ausstehend – „ComfyUI“ lässt sich als Ziel wählen', !alleTexte.includes('ComfyUI') && (await zielComfy.count()) === 1 && (await zielComfy.isEnabled()), `Ziele: ${(await tid(page, 'export-target').locator('button').allTextContents()).join(' · ')}`);

@@ -1,6 +1,6 @@
 import type { ExportSettings } from '../core/types';
 import { ExportCancelled, measureDepthRange, runExport, type ExportProgress, type ExportSummary } from '../export/exporter';
-import { allPasses, planExport, slugify, type ExportPlan } from '../export/plan';
+import { allPasses, planExport, resolveExportCameras, slugify, type ExportPlan } from '../export/plan';
 import {
   FolderSink,
   MemorySink,
@@ -251,9 +251,10 @@ let previewToken = 0;
 /**
  * Rendert die gewählten Durchläufe für den aktuellen Frame verkleinert in den Arbeitsspeicher.
  * Die Vorschau durchläuft denselben Exporter wie die Ausgabe und zeigt daher genau, was
- * geschrieben wird. Liefert null, wenn inzwischen eine neuere Vorschau angefordert wurde.
+ * geschrieben wird. Sie zeigt immer eine Kamera: bei einem Export mit mehreren die gewünschte
+ * (`cameraId`), sonst die erste. Liefert null, wenn inzwischen eine neuere Vorschau angefordert wurde.
  */
-export async function renderExportPreview(maxSide = 360): Promise<PreviewImage[] | null> {
+export async function renderExportPreview(maxSide = 360, cameraId: string | null = null): Promise<PreviewImage[] | null> {
   const controller = getController();
   if (!controller) return null;
   const token = ++previewToken;
@@ -261,8 +262,13 @@ export async function renderExportPreview(maxSide = 360): Promise<PreviewImage[]
     if (runState.status === 'running' || token !== previewToken) return null;
     const state = useStore.getState();
     const doc = state.doc;
+    const planned = resolveExportCameras(doc, doc.exportSettings);
+    const camera = planned.find((entry) => entry.id === cameraId) ?? planned[0];
+    if (!camera) return [];
     const settings: ExportSettings = {
       ...doc.exportSettings,
+      multiCamera: false,
+      cameraId: camera.id,
       passes: allPasses(),
       range: { ...doc.exportSettings.range, mode: 'current' },
     };

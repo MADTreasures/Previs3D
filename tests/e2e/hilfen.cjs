@@ -122,7 +122,17 @@ function seitenVorbereitung() {
       const r = await P().exportFlow.exportToMemory((s) => merge(s, patch || {}), size || undefined);
       const files = {};
       for (const [k, v] of r.files) files[k] = base64(v);
-      return { files, frames: r.plan.frames, outputs: r.plan.outputs.map((o) => ({ pass: o.pass, folder: o.folder })), width: r.summary.width, height: r.summary.height };
+      return {
+        files,
+        frames: r.plan.frames,
+        outputs: r.plan.outputs.map((o) => ({ pass: o.pass, folder: o.folder })),
+        width: r.summary.width,
+        height: r.summary.height,
+        /** Kameras des Exports samt Ordner (leer bei einer Kamera) und die vorab angekündigte Dateizahl. */
+        kameras: r.plan.cameras.map((c) => ({ id: c.id, name: c.name, folder: c.folder })),
+        angekuendigt: r.plan.totalFiles,
+        videos: r.summary.videos.map((v) => v.file),
+      };
     },
     gelenkWelt: (figureId, joint) => {
       abgleichen();

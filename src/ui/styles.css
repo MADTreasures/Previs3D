@@ -2202,6 +2202,54 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.file-tree li.is-heading {
+  margin-top: 3px;
+  color: var(--text-faint);
+}
+.file-tree li.is-nested {
+  padding-left: 14px;
+}
+
+/* Kameraauswahl im Exportdialog (mehrere Kameras in einem Exportlauf) */
+.camera-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  max-height: 172px;
+  overflow-y: auto;
+}
+.camera-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.camera-pick .toggle {
+  flex: 1;
+  min-width: 0;
+}
+.camera-pick .toggle-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.camera-pick code {
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.camera-tag {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
 .export-progress {
   flex: 1;
   min-width: 0;

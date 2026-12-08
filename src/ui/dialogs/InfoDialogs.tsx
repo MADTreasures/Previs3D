@@ -184,7 +184,7 @@ const FEATURES: { area: string; items: [Status, string, string?][] }[] = [
       ['ok', 'Canny-Kanten', 'aus dem Farbbild, Bildpunkt für Bildpunkt wie cv2.Canny mit denselben Schwellen'],
       ['ok', 'Einzelbild oder nummerierte Sequenz als ZIP bzw. direkt in einen Ordner, mit metadata.json'],
       ['ok', 'Vorschauvideo (MP4 oder WebM)', 'aus genau den exportierten Bildern, je Durchlauf eine Datei; auf Wunsch nur das Video'],
-      ['pending', 'Mehrere Kameras in einem Exportlauf'],
+      ['ok', 'Mehrere Kameras in einem Exportlauf', 'je Kamera ein Ordner mit allen Durchläufen – je Frame aus demselben Szenenzustand; auch direkt an ComfyUI'],
       ['pending', 'Hand- und Gesichtspunkte (OpenPose)'],
       ['ok', 'Direkte Übertragung an ComfyUI', 'Exportziel „ComfyUI“ mit dem Custom-Node-Paket „Previs Bridge“: Bildfolgen samt Bildrate ohne Umweg über Dateien, ein fester Stand je Workflow-Lauf'],
     ],

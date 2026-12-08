@@ -13,11 +13,23 @@ import {
   stickHalfWidth,
 } from './openpose';
 import { LINE_REF_SHORT_SIDE, lineSupersampling, lineWidthPx } from './edges';
-import { METADATA_FILE, PASS_FOLDERS, type ExportPlan, type ObjectIdEntry } from './plan';
+import { METADATA_FILE, PASS_FOLDERS, README_FILE, VIDEO_FOLDER, type ExportPlan, type ObjectIdEntry } from './plan';
 
 /** Schema-Version der Datei metadata.json. Erhöht sich bei inkompatiblen Änderungen. */
 export const EXPORT_SCHEMA_VERSION = 1;
 export const EXPORT_FORMAT = 'previs-studio-export';
+/** Kennung der Übersicht eines Pakets mit mehreren Kameras (metadata.json im obersten Ordner). */
+export const EXPORT_INDEX_FORMAT = 'previs-studio-export-index';
+
+/** Stellung einer Kamera in einem Export mit mehreren Kameras. */
+export interface CameraSetInfo {
+  /** Ordner der Kamera im Paket. */
+  folder: string;
+  /** Laufende Nummer ab 1 in der Reihenfolge des Szenenbaums. */
+  position: number;
+  /** Anzahl der Kameras des Exports. */
+  count: number;
+}
 
 /** Zustand der Ausgabekamera in einem exportierten Frame (Weltkoordinaten). */
 export interface CameraFrameState {
@@ -69,6 +81,34 @@ export interface MetadataInput {
   posePeople: PosePersonInfo[];
   createdAt: string;
   /** Anzahl und Größe der geschriebenen Dateien (ohne metadata.json selbst). */
+  files: { count: number; bytes: number };
+  /**
+   * Nur bei einem Export mit mehreren Kameras: Die Datei beschreibt dann den Ordner einer Kamera;
+   * alle Pfade gelten relativ zu diesem Ordner.
+   */
+  cameraSet?: CameraSetInfo;
+}
+
+/** Eine Kamera in der Übersicht eines Pakets mit mehreren Kameras. */
+export interface IndexCamera {
+  id: string;
+  name: string;
+  folder: string;
+  /** Die Kamera im ersten exportierten Frame. */
+  node: CameraNode;
+  /** Videos dieser Kamera; Pfade relativ zu ihrem Ordner. */
+  videos: VideoFileInfo[];
+  /** Anzahl und Größe aller Dateien im Ordner der Kamera. */
+  files: { count: number; bytes: number };
+}
+
+export interface IndexInput {
+  doc: ProjectDoc;
+  settings: ExportSettings;
+  plan: ExportPlan;
+  cameras: IndexCamera[];
+  createdAt: string;
+  /** Anzahl und Größe aller geschriebenen Dateien (ohne die Übersicht selbst). */
   files: { count: number; bytes: number };
 }
 
@@ -369,8 +409,96 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
       return { id, name: node.name, type: node.type, parentId: node.parentId, visible: node.visible };
     }),
     files: { count: input.files.count + 1, bytesWithoutMetadata: input.files.bytes, metadata: METADATA_FILE },
+    ...(input.cameraSet
+      ? {
+          cameraSet: {
+            folder: input.cameraSet.folder,
+            position: input.cameraSet.position,
+            count: input.cameraSet.count,
+            index: `../${METADATA_FILE}`,
+            note: 'Dieser Ordner gehört zu einem Export mit mehreren Kameras. Alle Pfade dieser Datei gelten relativ zu diesem Ordner; die Übersicht aller Kameras steht eine Ebene höher.',
+          },
+        }
+      : {}),
     notes: [
       'Alle Durchläufe eines Frames stammen aus demselben Szenenzustand zum selben Zeitpunkt und verwenden dieselbe Kamera, Projektion und Auflösung.',
+      ...(input.cameraSet ? ['Alle Kameras dieses Exports zeigen je Frame denselben Szenenzustand; Frame-Nummern, Bildrate, Bildgröße und Durchläufe sind für alle gleich.'] : []),
+      'Referenzbilder steuern ein Videomodell, garantieren aber kein identisches Ergebnis.',
+    ],
+  };
+}
+
+/** Kurzangaben zu einer Kamera (Projektion, Bildwinkel, Brennweite) für die Übersicht. */
+function cameraSummary(camera: CameraNode): Record<string, unknown> {
+  const perspective = camera.projection === 'perspective';
+  return {
+    projection: camera.projection,
+    fovVertical: perspective ? r(camera.fov, 4) : null,
+    focalLengthMm: perspective ? r(fovToFocalLength(camera.fov), 3) : null,
+    orthoHeight: perspective ? null : r(camera.orthoHeight),
+  };
+}
+
+/**
+ * Baut die Übersicht eines Pakets mit mehreren Kameras (metadata.json im obersten Ordner).
+ * Sie nennt die Kameras mit ihren Ordnern und die Angaben, die für alle gelten. Die vollständige
+ * Beschreibung jeder Kamera steht in deren eigenem Ordner – im Format eines Exports mit einer Kamera.
+ */
+export function buildExportIndex(input: IndexInput): Record<string, unknown> {
+  const { doc, plan } = input;
+  const frames = plan.frames;
+  const first = frames[0] ?? 0;
+  const last = frames[frames.length - 1] ?? 0;
+  const anyVideo = input.cameras.some((camera) => camera.videos.length > 0);
+  return {
+    format: EXPORT_INDEX_FORMAT,
+    schemaVersion: EXPORT_SCHEMA_VERSION,
+    generator: { name: 'Previs Studio', version: APP_VERSION },
+    createdAt: input.createdAt,
+    project: { id: doc.meta.id, name: doc.meta.name },
+    resolution: { width: plan.width, height: plan.height },
+    fps: plan.fps,
+    frames: {
+      count: frames.length,
+      first,
+      last,
+      numbering: 'Die Zahl im Dateinamen ist die Frame-Nummer der Timeline (sechsstellig, ab 0).',
+      fileNameExample: `${frameFileName(first)}.png`,
+      timeOfFrame: 'zeit_in_sekunden = frame / fps',
+    },
+    timeRange: { start: r(first / plan.fps), end: r(last / plan.fps), durationIncludingLastFrame: r(frames.length / plan.fps) },
+    layout: {
+      description: `Je Kamera ein Ordner. Jeder Kameraordner ist für sich ein vollständiges Paket im Format „${EXPORT_FORMAT}“ mit eigener ${METADATA_FILE}.`,
+      images: plan.writeImages ? '<kamera>/<durchlauf>/frame_%06d.png' : null,
+      poseJson: plan.poseJson ? `<kamera>/${PASS_FOLDERS.poseJson}/frame_%06d.json` : null,
+      videos: anyVideo ? `<kamera>/${VIDEO_FOLDER}/<durchlauf>.<mp4 oder webm>` : null,
+      metadata: `<kamera>/${METADATA_FILE}`,
+      readme: `<kamera>/${README_FILE}`,
+    },
+    cameras: input.cameras.map((camera, index) => ({
+      position: index + 1,
+      id: camera.id,
+      name: camera.name,
+      folder: camera.folder,
+      ...cameraSummary(camera.node),
+      metadata: `${camera.folder}/${METADATA_FILE}`,
+      readme: `${camera.folder}/${README_FILE}`,
+      videos: camera.videos.map((video) => `${camera.folder}/${video.file}`),
+      files: { count: camera.files.count, bytes: camera.files.bytes },
+    })),
+    passes: plan.outputs.map((output) => ({
+      pass: output.pass,
+      folder: output.folder,
+      label: output.label,
+      ...(output.layer ? { layer: output.layer.name } : {}),
+      files: plan.writeImages ? `<kamera>/${output.folder}/frame_%06d.png` : null,
+    })),
+    imageSequences: plan.writeImages,
+    files: { count: input.files.count + 1, bytesWithoutIndex: input.files.bytes, index: METADATA_FILE },
+    notes: [
+      'Alle Kameras zeigen je Frame denselben Szenenzustand zum selben Zeitpunkt; Frame-Nummern, Bildrate, Bildgröße und Durchläufe sind für alle gleich.',
+      'Die Reihenfolge der Kameras entspricht dem Szenenbaum des Projekts.',
+      'Tiefengrenzen, Maskenebenen und Objektfarben gelten für alle Kameras gemeinsam; Einzelheiten stehen in der metadata.json jeder Kamera.',
       'Referenzbilder steuern ein Videomodell, garantieren aber kein identisches Ergebnis.',
     ],
   };
@@ -386,19 +514,9 @@ function groundNote(doc: ProjectDoc, includeGround: boolean): string {
     : 'Der Boden ist nicht enthalten; als reiner Schattenfänger verdeckt er nichts.';
 }
 
-/** Kurze Erklärung, die dem Paket als Textdatei beiliegt. */
-export function buildReadme(input: Pick<MetadataInput, 'doc' | 'plan' | 'settings' | 'videos'>): string {
-  const { doc, plan, settings } = input;
-  const videos = input.videos ?? [];
+/** Zeilen, die Ordner und Dateien eines Pakets (bei mehreren Kameras: eines Kameraordners) erklären. */
+function contentLines(plan: ExportPlan, settings: ExportSettings, videos: VideoFileInfo[]): string[] {
   const lines: string[] = [];
-  const first = plan.frames[0] ?? 0;
-  const last = plan.frames[plan.frames.length - 1] ?? 0;
-  lines.push(`Previs Studio – Referenz-Export „${doc.meta.name}“`);
-  lines.push('');
-  lines.push(`Auflösung: ${plan.width} × ${plan.height} Pixel · ${plan.fps} Bilder/s · ${plan.frames.length} Frame(s), Nummern ${first} bis ${last}`);
-  lines.push('Dateiname = Frame-Nummer der Timeline; Zeitpunkt in Sekunden = Frame / Bilder pro Sekunde.');
-  lines.push('');
-  lines.push(plan.writeImages ? 'Ordner:' : 'Inhalt:');
   for (const output of plan.writeImages ? plan.outputs : []) {
     let text = '';
     if (output.pass === 'rgb') text = 'Farbbild (sRGB) mit Materialien, Licht und Schatten';
@@ -423,16 +541,79 @@ export function buildReadme(input: Pick<MetadataInput, 'doc' | 'plan' | 'setting
     const codec = video.codec === 'avc' ? 'H.264' : video.codec.toUpperCase();
     lines.push(`  ${video.file}`.padEnd(24) + `Vorschauvideo (${codec}, ${video.width} × ${video.height}, ${video.frames} Bilder)${plan.writeImages ? ` aus den Bildern in ${video.folder}/` : ` des Durchlaufs „${video.pass}“`}`);
   }
+  return lines;
+}
+
+/** Schlussabsatz beider Liesmich-Dateien: Verwendung in ComfyUI. */
+function usageLines(): string[] {
+  return [
+    'Verwendung in ComfyUI: Bildfolgen ordnerweise laden (z. B. mit einem Knoten zum Laden von Bildsequenzen),',
+    'Auflösung, Bildanzahl und Bildrate im Workflow auf die Werte oben einstellen. Welche Referenzarten ein',
+    'Videomodell auswertet, hängt vom Modell und Workflow ab. Referenzen steuern das Ergebnis, garantieren aber',
+    'keine identische Wiedergabe. Dieses Paket ist kein ComfyUI-Workflow und kein Projekt von Previs Studio.',
+  ];
+}
+
+function headLines(doc: ProjectDoc, plan: ExportPlan, title: string): string[] {
+  const first = plan.frames[0] ?? 0;
+  const last = plan.frames[plan.frames.length - 1] ?? 0;
+  return [
+    title,
+    '',
+    `Auflösung: ${plan.width} × ${plan.height} Pixel · ${plan.fps} Bilder/s · ${plan.frames.length} Frame(s), Nummern ${first} bis ${last}`,
+    'Dateiname = Frame-Nummer der Timeline; Zeitpunkt in Sekunden = Frame / Bilder pro Sekunde.',
+  ];
+}
+
+/**
+ * Kurze Erklärung, die dem Paket als Textdatei beiliegt. Bei einem Export mit mehreren Kameras
+ * liegt sie im Ordner jeder Kamera und nennt diese Kamera.
+ */
+export function buildReadme(input: Pick<MetadataInput, 'doc' | 'plan' | 'settings' | 'videos'> & Partial<Pick<MetadataInput, 'camera' | 'cameraSet'>>): string {
+  const { doc, plan, settings } = input;
+  const videos = input.videos ?? [];
+  const lines = headLines(doc, plan, `Previs Studio – Referenz-Export „${doc.meta.name}“`);
+  if (input.cameraSet) {
+    lines.push(
+      `Kamera: „${input.camera?.name ?? input.cameraSet.folder}“ (Kamera ${input.cameraSet.position} von ${input.cameraSet.count} dieses Exports). Die Übersicht aller Kameras steht eine Ebene höher in ${README_FILE} und ${METADATA_FILE}.`,
+    );
+  }
+  lines.push('');
+  lines.push(plan.writeImages ? 'Ordner:' : 'Inhalt:');
+  lines.push(...contentLines(plan, settings, videos));
   lines.push(`  ${METADATA_FILE}`.padEnd(24) + 'alle technischen Angaben maschinenlesbar');
   if (videos.length > 0) {
     lines.push('');
     lines.push('Vorschauvideos sind verlustbehaftet komprimiert: zum Sichten und Weitergeben gedacht.' + (plan.writeImages ? ' Maßgeblich sind die Bildfolgen.' : ''));
   }
   lines.push('');
-  lines.push('Verwendung in ComfyUI: Bildfolgen ordnerweise laden (z. B. mit einem Knoten zum Laden von Bildsequenzen),');
-  lines.push('Auflösung, Bildanzahl und Bildrate im Workflow auf die Werte oben einstellen. Welche Referenzarten ein');
-  lines.push('Videomodell auswertet, hängt vom Modell und Workflow ab. Referenzen steuern das Ergebnis, garantieren aber');
-  lines.push('keine identische Wiedergabe. Dieses Paket ist kein ComfyUI-Workflow und kein Projekt von Previs Studio.');
+  lines.push(...usageLines());
+  lines.push('');
+  return lines.join('\r\n');
+}
+
+/** Erklärung im obersten Ordner eines Pakets mit mehreren Kameras. */
+export function buildIndexReadme(input: Pick<IndexInput, 'doc' | 'plan' | 'settings' | 'cameras'>): string {
+  const { doc, plan, settings, cameras } = input;
+  const videos = cameras[0]?.videos ?? [];
+  const lines = headLines(doc, plan, `Previs Studio – Referenz-Export „${doc.meta.name}“ mit ${cameras.length} Kameras`);
+  lines.push('Alle Kameras zeigen je Frame denselben Szenenzustand; Frame-Nummern, Bildrate, Bildgröße und Durchläufe sind für alle gleich.');
+  lines.push('');
+  lines.push('Je Kamera ein Ordner:');
+  for (const camera of cameras) lines.push(`  ${camera.folder}/`.padEnd(24) + `Kamera „${camera.name}“`);
+  lines.push(`  ${METADATA_FILE}`.padEnd(24) + 'Übersicht: Kameras, Ordner und gemeinsame Angaben maschinenlesbar');
+  lines.push('');
+  lines.push('In jedem Kameraordner:');
+  lines.push(...contentLines(plan, settings, videos));
+  lines.push(`  ${METADATA_FILE}`.padEnd(24) + 'alle technischen Angaben zu dieser Kamera maschinenlesbar');
+  lines.push(`  ${README_FILE}`.padEnd(24) + 'Kurzbeschreibung');
+  lines.push('');
+  lines.push('Jeder Kameraordner ist für sich vollständig und entspricht dem Export einer einzelnen Kamera.');
+  if (videos.length > 0) {
+    lines.push('Vorschauvideos sind verlustbehaftet komprimiert: zum Sichten und Weitergeben gedacht.' + (plan.writeImages ? ' Maßgeblich sind die Bildfolgen.' : ''));
+  }
+  lines.push('');
+  lines.push(...usageLines());
   lines.push('');
   return lines.join('\r\n');
 }

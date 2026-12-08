@@ -52,6 +52,14 @@ export const README_FILE = 'LIESMICH.txt';
 /** Ordner der Vorschauvideos im Exportpaket. */
 export const VIDEO_FOLDER = 'video';
 
+/** Eine Kamera des Exports. */
+export interface PlannedCamera {
+  id: string;
+  name: string;
+  /** Ordner der Kamera im Paket. Leer, wenn nur eine Kamera exportiert wird: Dann liegen die Durchläufe direkt im Paket. */
+  folder: string;
+}
+
 /** Ein Ausgabeordner mit genau einem Bild je Frame. */
 export interface PlannedOutput {
   pass: PassId;
@@ -66,7 +74,10 @@ export interface PlannedVideo {
   pass: PassId;
   /** Ordner der Bildfolge, aus der das Video entsteht. */
   folder: string;
-  /** Pfad ohne Dateiendung, z. B. "video/rgb". Die Endung (mp4 oder webm) steht erst beim Export fest. */
+  /**
+   * Pfad ohne Dateiendung, z. B. "video/rgb" – bei mehreren Kameras im Ordner jeder Kamera.
+   * Die Endung (mp4 oder webm) steht erst beim Export fest.
+   */
   base: string;
   label: string;
 }
@@ -98,7 +109,13 @@ export interface ExportPlan {
   fps: number;
   width: number;
   height: number;
+  /** Die Kamera des Exports – bei mehreren die erste. */
   cameraId: string | null;
+  /**
+   * Alle Kameras des Exports in der Reihenfolge des Szenenbaums. Bei mehr als einer erhält jede
+   * einen eigenen Ordner mit allen Durchläufen, Videos, `metadata.json` und `LIESMICH.txt`.
+   */
+  cameras: PlannedCamera[];
   outputs: PlannedOutput[];
   maskLayers: ResolvedMaskLayer[];
   /** Zusätzliche JSON-Datei je Frame mit den Pose-Keypoints. */
@@ -109,9 +126,10 @@ export interface ExportPlan {
   videoSize: { width: number; height: number };
   /** Bildfolgen (PNG, JSON) schreiben. false, wenn nur die Videos gespeichert werden. */
   writeImages: boolean;
+  /** Bilder je Frame über alle Kameras. */
   imagesPerFrame: number;
   totalImages: number;
-  /** Alle Dateien einschließlich JSON, Videos, Metadaten und Liesmich. */
+  /** Alle Dateien einschließlich JSON, Videos, Metadaten und Liesmich (bei mehreren Kameras je Kamera und zusätzlich die Übersicht). */
   totalFiles: number;
   /** Genau eine Bilddatei und nichts weiter: wird als einzelnes PNG gespeichert. */
   singleImage: boolean;
@@ -137,6 +155,65 @@ export function slugify(name: string, fallback = 'ebene'): string {
     .replace(/^_+|_+$/g, '')
     .slice(0, 40);
   return slug || fallback;
+}
+
+/** Namen, die als Ordner einer Kamera nicht taugen: Ordner der Durchläufe und unter Windows gesperrte Namen. */
+const CAMERA_FOLDER_TAKEN = new Set<string>([
+  PASS_FOLDERS.rgb,
+  PASS_FOLDERS.depth,
+  PASS_FOLDERS.pose,
+  PASS_FOLDERS.poseJson,
+  PASS_FOLDERS.normal,
+  PASS_FOLDERS.objectId,
+  PASS_FOLDERS.contour,
+  PASS_FOLDERS.lineart,
+  PASS_FOLDERS.canny,
+  VIDEO_FOLDER,
+  // „mask“ selbst ist kein Ordner eines Durchlaufs, ergäbe mit laufender Nummer aber einen (mask_2).
+  'mask',
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  ...Array.from({ length: 9 }, (_, i) => `com${i + 1}`),
+  ...Array.from({ length: 9 }, (_, i) => `lpt${i + 1}`),
+]);
+
+/**
+ * Ordnernamen für die Kameras eines Exports mit mehreren Kameras: der Name der Kamera in
+ * Kleinbuchstaben (Umlaute umschrieben, Sonderzeichen zu „_“). Gleiche Namen erhalten eine
+ * laufende Nummer; ein Name, der mit dem Ordner eines Durchlaufs verwechselt werden könnte,
+ * erhält den Vorsatz „kamera_“.
+ */
+export function cameraFolders(names: readonly string[]): string[] {
+  const used = new Set<string>();
+  return names.map((name) => {
+    let base = slugify(name, 'kamera');
+    if (CAMERA_FOLDER_TAKEN.has(base) || base.startsWith(PASS_FOLDERS.maskPrefix)) base = `kamera_${base}`;
+    let folder = base;
+    for (let n = 2; used.has(folder); n++) folder = `${base}_${n}`;
+    used.add(folder);
+    return folder;
+  });
+}
+
+/** Pfad einer Datei im Paket: im Ordner der Kamera – oder direkt im Paket, wenn nur eine Kamera exportiert wird. */
+export function cameraPath(camera: Pick<PlannedCamera, 'folder'>, path: string): string {
+  return camera.folder ? `${camera.folder}/${path}` : path;
+}
+
+/** Kameras, die ein Export mit diesen Einstellungen verwendet, in der Reihenfolge des Szenenbaums. */
+export function resolveExportCameras(doc: ProjectDoc, settings: Pick<ExportSettings, 'cameraId' | 'multiCamera' | 'cameraIds'>): PlannedCamera[] {
+  let ids: string[];
+  if (settings.multiCamera) {
+    const chosen = new Set(settings.cameraIds ?? []);
+    ids = orderedNodeIds(doc).filter((id) => chosen.has(id) && doc.nodes[id].type === 'camera');
+  } else {
+    const wanted = settings.cameraId && doc.nodes[settings.cameraId]?.type === 'camera' ? settings.cameraId : doc.activeCameraId;
+    ids = wanted && doc.nodes[wanted]?.type === 'camera' ? [wanted] : [];
+  }
+  const folders = ids.length > 1 ? cameraFolders(ids.map((id) => doc.nodes[id].name)) : ids.map(() => '');
+  return ids.map((id, index) => ({ id, name: doc.nodes[id].name, folder: folders[index] }));
 }
 
 /** Knoten, die im Bild als Fläche erscheinen können (Gruppen, Lichter und Kameras nicht). */
@@ -234,9 +311,16 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFra
   const problems: string[] = [];
   const warnings: string[] = [];
 
-  const wanted = settings.cameraId && doc.nodes[settings.cameraId]?.type === 'camera' ? settings.cameraId : doc.activeCameraId;
-  const cameraId = wanted && doc.nodes[wanted]?.type === 'camera' ? wanted : null;
-  if (!cameraId) problems.push('Es gibt keine Ausgabekamera. Bitte unter „Licht/Kamera“ eine Kamera hinzufügen.');
+  const cameras = resolveExportCameras(doc, settings);
+  const cameraId = cameras[0]?.id ?? null;
+  if (!cameraId) {
+    const anyCamera = Object.values(doc.nodes).some((node) => node.type === 'camera');
+    problems.push(
+      settings.multiCamera && anyCamera
+        ? 'Für den Export mit mehreren Kameras ist keine Kamera angekreuzt.'
+        : 'Es gibt keine Ausgabekamera. Bitte unter „Licht/Kamera“ eine Kamera hinzufügen.',
+    );
+  }
 
   const width = Math.round(doc.output.width);
   const height = Math.round(doc.output.height);
@@ -304,11 +388,14 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFra
   if (settings.passes.depth && !(settings.depth.far > settings.depth.near)) problems.push('Depth: Die ferne Grenze muss größer sein als die nahe.');
 
   const poseJson = writeImages && settings.passes.pose && settings.pose.writeJson;
-  const imagesPerFrame = writeImages ? outputs.length : 0;
+  const views = Math.max(1, cameras.length);
+  const imagesPerFrame = writeImages ? outputs.length * views : 0;
   const totalImages = imagesPerFrame * frames.length;
   const singleImage = !direct && writeImages && totalImages === 1 && !poseJson;
-  const singleVideo = !direct && !writeImages && videos.length === 1;
-  const totalFiles = singleImage || singleVideo ? 1 : totalImages + (poseJson ? frames.length : 0) + videos.length + 2;
+  const singleVideo = !direct && !writeImages && videos.length === 1 && views === 1;
+  // Je Kamera: Bilder, Pose-JSON, Videos, Metadaten und Liesmich. Mehrere Kameras: zusätzlich die Übersicht (zwei Dateien).
+  const filesPerCamera = (writeImages ? outputs.length * frames.length : 0) + (poseJson ? frames.length : 0) + videos.length + 2;
+  const totalFiles = singleImage || singleVideo ? 1 : views === 1 ? filesPerCamera : views * filesPerCamera + 2;
 
   return {
     frames,
@@ -318,6 +405,7 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings, currentFra
     width,
     height,
     cameraId,
+    cameras,
     outputs,
     maskLayers,
     poseJson,

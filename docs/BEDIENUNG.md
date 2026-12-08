@@ -224,7 +224,8 @@ Kamera einstellen (Kamera auswählen, rechte Leiste):
   Kamerafahrten. Ohne Zielpunkt gilt ihre Drehung.
 - **Kamera ← Editoransicht** setzt die Kamera an den aktuellen Standpunkt der freien Ansicht.
 - Mehrere Kameras sind möglich; **Als Ausgabekamera verwenden** bestimmt, welche Kamera Vorschau
-  und Export nutzen.
+  und Export nutzen. Der Export kann auch mehrere Kameras in einem Lauf ausgeben
+  ([Abschnitt 9](#9-exportieren)).
 
 Bildformat und Auflösung stehen unter **Ausgabe**: 16:9, 9:16, 1:1 oder frei, mit Vorgaben und
 freier Eingabe. Die Auflösung ist unabhängig von der Fenstergröße. Die Vorgaben 832 × 480 und
@@ -283,6 +284,15 @@ nach ihrer eigenen Zeitsteuerung mit und lassen sich überblenden (Abschnitt 5).
 
 1. **Umfang:** aktueller Frame, gesamte Timeline oder ein Bereich.
 2. **Kamera und Bildgröße:** Ausgabekamera und Auflösung.
+   - **Eine Kamera:** die Ausgabekamera oder eine andere Kamera der Szene.
+   - **Mehrere Kameras:** In der Liste die gewünschten Kameras ankreuzen (**Alle ankreuzen**,
+     **Keine**). Ein Exportlauf schreibt dann für jede Kamera alle gewählten Durchläufe in einen
+     eigenen Ordner; der Ordnername steht neben der Kamera. Je Frame sehen alle Kameras
+     denselben Szenenzustand, Bildgröße, Bildrate und Frame-Nummern sind gleich – die Bilder
+     gehören also Kamera für Kamera zusammen. Die Reihenfolge ist die des Szenenbaums. Jeder
+     Kameraordner entspricht dem Export dieser einen Kamera; im Paket liegt zusätzlich eine
+     Übersicht (`metadata.json` und `LIESMICH.txt`). Mit nur einer angekreuzten Kamera entsteht
+     das gewohnte Paket ohne Kameraordner.
 3. **Durchläufe** ein- und ausschalten und einstellen:
    - **RGB / Beauty** – optional mit transparentem Hintergrund.
    - **Depth** – Tiefenbereich nah/fern (**An Szene anpassen** setzt ihn passend zu allen Frames),
@@ -317,7 +327,8 @@ nach ihrer eigenen Zeitsteuerung mit und lassen sich überblenden (Abschnitt 5).
    Ein einzelnes Bild wird bei ZIP und Ordner unmittelbar als PNG gespeichert.
 
 Rechts zeigt der Dialog eine Vorschau jedes Durchlaufs für einen frei wählbaren Frame und listet
-auf, welche Dateien entstehen. Während des Exports läuft eine Fortschrittsanzeige; **Abbrechen**
+auf, welche Dateien entstehen. Bei mehreren Kameras wählt man über der Vorschau, welche Kamera
+sie zeigt; **An Szene anpassen** (Depth) berücksichtigt dann alle angekreuzten Kameras. Während des Exports läuft eine Fortschrittsanzeige; **Abbrechen**
 beendet ihn sauber. Das Projekt ist währenddessen gegen Änderungen gesperrt, damit alle Bilder aus
 demselben Stand stammen.
 
@@ -339,7 +350,9 @@ ComfyUI neu starten (Anleitung: `comfyui/previs_bridge/LIESMICH.md`).
 4. Umfang und Durchläufe wie gewohnt wählen und **An ComfyUI senden** klicken. Am Ende nennt der
    Dialog Kanal und Nummer des neuen **Stands**.
 5. In ComfyUI liefert die Node **Previs Bridge** die Bilder als Ausgänge `rgb`, `depth`, `pose`,
-   `mask` und so weiter, dazu Bildrate, Bildzahl und Bildgröße.
+   `mask` und so weiter, dazu Bildrate, Bildzahl und Bildgröße. Enthält der Stand mehrere
+   Kameras, wählt das Feld `kamera` der Node, welche sie ausgibt (Name, Ordner oder laufende
+   Nummer; leer = die erste) – für mehrere Kameras im selben Workflow je Kamera eine Node.
 
 Nach jeder Änderung der Szene genügt erneutes Senden: Der nächste Lauf des Workflows verwendet den
 neuen Stand, ein laufender behält den, mit dem er begonnen hat. Die Option **Nach dem Senden den

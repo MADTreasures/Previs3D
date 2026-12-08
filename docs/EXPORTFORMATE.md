@@ -18,7 +18,8 @@ Szene anpassen“ bestimmt; die Maske stammt von der Ebene „Alle Figuren“.*
   Zeitpunkt ausgewertet (Keyframes, Posen, Kamera, Clips importierter Modelle). Alle Durchläufe
   dieses Frames werden aus diesem einen Zustand gerendert.
 - **Gleiche Kamera, gleiche Projektion, gleiche Auflösung.** Alle Bilder eines Frames sind
-  deckungsgleich.
+  deckungsgleich. Bei einem Export mit mehreren Kameras gilt das je Kamera; alle Kameras eines
+  Frames zeigen denselben Szenenzustand (siehe „Mehrere Kameras“ in Abschnitt 2).
 - **Zeitpunkt.** Frame *n* liegt bei `n / fps` Sekunden. Eine Timeline der Dauer *D* hat
   `round(D · fps)` Frames mit den Nummern 0 bis Anzahl − 1. Fünf Sekunden bei 24 Bildern/s ergeben
   also genau 120 Frames (0 bis 119); der Zeitpunkt 5,0 s selbst gehört nicht mehr dazu.
@@ -95,6 +96,50 @@ LIESMICH.txt
 Speicherbedarf: Die Bilder werden einzeln gerendert, kodiert und sofort weggeschrieben. In Chrome
 und Edge landet das ZIP fortlaufend auf dem Datenträger; in anderen Browsern entsteht es
 stückweise im Browser und wird am Ende heruntergeladen. Die größte Seitenlänge ist 8192 Pixel.
+
+### Mehrere Kameras in einem Exportlauf
+
+Im Exportdialog lässt sich unter **Kamera und Bildgröße** auf **Mehrere Kameras** umschalten und
+ankreuzen, welche Kameras der Szene exportiert werden. Sind mehr als eine angekreuzt, erhält jede
+Kamera einen eigenen Ordner mit allen Durchläufen:
+
+```
+totale/rgb/frame_000000.png
+totale/depth/frame_000000.png
+totale/pose_keypoints/frame_000000.json
+totale/video/rgb.mp4
+totale/metadata.json
+totale/LIESMICH.txt
+nah/rgb/frame_000000.png
+…
+nah/metadata.json
+nah/LIESMICH.txt
+metadata.json
+LIESMICH.txt
+```
+
+- **Ein Szenenzustand je Frame für alle Kameras.** Die Szene wird je Frame einmal ausgewertet;
+  aus diesem Zustand entstehen nacheinander die Durchläufe jeder Kamera. Frame-Nummern, Bildrate,
+  Bildgröße, Durchläufe, Tiefengrenzen, Maskenebenen und Objektfarben sind für alle Kameras gleich.
+- **Jeder Kameraordner ist ein vollständiges Paket.** Er hat denselben Aufbau wie der Export einer
+  einzelnen Kamera, eine eigene `metadata.json` im Format `previs-studio-export` und eine eigene
+  `LIESMICH.txt`. Die Bilder und Pose-Dateien sind Byte für Byte dieselben, die ein Einzelexport
+  dieser Kamera schreibt. Alle Pfade in der `metadata.json` einer Kamera gelten relativ zu ihrem
+  Ordner; das Feld `cameraSet` nennt Ordner, laufende Nummer und Anzahl der Kameras.
+- **Übersicht im obersten Ordner.** `metadata.json` hat dort das Format
+  `previs-studio-export-index` (siehe Abschnitt 12) und nennt Kameras, Ordner und die gemeinsamen
+  Angaben; `LIESMICH.txt` erklärt den Aufbau.
+- **Reihenfolge:** wie im Szenenbaum – unabhängig davon, in welcher Reihenfolge angekreuzt wurde.
+- **Ordnernamen:** der Name der Kamera in Kleinbuchstaben; Umlaute werden umschrieben, andere
+  Sonderzeichen zu `_` (Kamera „Von oben“ → `von_oben`). Gleiche Namen erhalten eine laufende
+  Nummer (`kamera`, `kamera_2`). Heißt eine Kamera wie der Ordner eines Durchlaufs (zum Beispiel
+  „Depth“ oder „Video“), erhält ihr Ordner den Vorsatz `kamera_` (`kamera_depth`).
+- **Vorschauvideos** entstehen je Kamera und liegen in deren Ordner unter `video/`.
+- **Eine angekreuzte Kamera** ergibt dasselbe Paket wie der Modus „Eine Kamera“ – ohne
+  Kameraordner und ohne Übersicht.
+- **ComfyUI als Ziel:** Derselbe Aufbau liegt danach unter
+  `ComfyUI/input/previs_bridge/<kanal>/<stand>/`; `manifest.json` führt je Kamera eine Ansicht.
+  Welche Kamera die Node „Previs Bridge“ ausgibt, bestimmt ihr Feld `kamera`.
 
 ## 3. RGB / Beauty
 
@@ -399,6 +444,22 @@ Die Datei beschreibt den Export vollständig. Wichtigste Felder:
 | `imageSequences` | `true`, wenn Bildfolgen geschrieben wurden; `false` bei „Nur das Video speichern“ |
 | `videos` | `null` oder die Vorschauvideos: Zeitregel und unter `files` je Datei Pfad, Durchlauf, Quellordner, Container, Codec, Größe, Bildrate, Bildzahl, Dauer, Bytes |
 | `files` | Anzahl und Gesamtgröße der Dateien |
+| `cameraSet` | nur im Ordner einer Kamera bei einem Export mit mehreren Kameras: `folder`, `position` (ab 1), `count` und `index` (Pfad zur Übersicht) |
+
+**Übersicht bei mehreren Kameras.** Im obersten Ordner eines Pakets mit mehreren Kameras liegt
+eine `metadata.json` mit eigenem Format; die vollständige Beschreibung jeder Kamera steht in deren
+Ordner.
+
+| Feld | Inhalt |
+| --- | --- |
+| `format`, `schemaVersion` | `previs-studio-export-index`, Schema-Version (derzeit 1) |
+| `generator`, `createdAt`, `project`, `resolution`, `fps` | wie oben |
+| `frames`, `timeRange` | Anzahl, erste und letzte Frame-Nummer, Benennungsregel, Zeitbereich |
+| `layout` | Aufbau der Pfade: `<kamera>/<durchlauf>/frame_%06d.png` usw. |
+| `cameras` | je Kamera `position` (ab 1), `id`, `name`, `folder`, Projektion mit Sichtfeld und Brennweite, Pfade zu `metadata` und `readme`, die `videos` sowie Anzahl und Größe der Dateien des Ordners |
+| `passes` | je Durchlauf Kennung, Ordner, Bezeichnung und Dateimuster |
+| `imageSequences` | wie oben |
+| `files` | Anzahl aller Dateien des Pakets und ihre Gesamtgröße ohne die Übersicht |
 
 Koordinatensystem der Kamera-Angaben: rechtshändig, Meter, Y nach oben; die Kamera blickt entlang
 ihrer lokalen −Z-Achse. Die Brennweite bezieht sich auf 24 mm Sensorhöhe:
@@ -412,4 +473,3 @@ Die folgenden Ausgaben sind geplant, aber noch nicht enthalten und in der Anwend
 „ausstehend“ gekennzeichnet:
 
 - Hand- und Gesichtspunkte im Pose-Durchlauf
-- mehrere Kameras in einem Export

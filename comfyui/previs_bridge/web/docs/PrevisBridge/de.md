@@ -7,7 +7,7 @@ Stellt die Referenzbilder bereit, die der 3D-Editor **Previs Studio** zuletzt an
 - **kanal** – Kanal, an den der Editor sendet (Vorgabe `standard`). Mehrere Kanäle trennen mehrere Szenen oder Projekte.
 - **stand** – `aktuell` verwendet den zuletzt gesendeten Stand. Eine Nummer wie `000012` hält einen bestimmten Stand fest.
 - **maske** – Name der Maskenebene für den Ausgang `mask`. Leer: die erste Ebene des Stands.
-- **kamera** – Name der Kamera, wenn ein Stand mehrere enthält. Leer: die erste Kamera.
+- **kamera** – Kamera, wenn ein Stand mehrere enthält: ihr Name, ihr Ordner oder ihre laufende Nummer (`1`, `2`, …, in der Reihenfolge des Szenenbaums). Leer: die erste Kamera. Eine Node gibt die Bilder einer Kamera aus – für mehrere Kameras im selben Workflow je Kamera eine Node anlegen; sie verwenden denselben Stand.
 
 ## Ausgänge
 

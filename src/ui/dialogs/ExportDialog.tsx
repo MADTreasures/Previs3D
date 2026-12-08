@@ -86,7 +86,7 @@ const plural = (count: number, one: string, many: string): string => `${de(count
  * Hält die Vorschaubilder aktuell: Nach jeder Änderung an Projekt, Zeitpunkt oder offenen
  * Änderungen wird – kurz verzögert und nie überlappend – neu gerendert.
  */
-function useExportPreview(enabled: boolean): { images: PreviewImage[]; busy: boolean } {
+function useExportPreview(enabled: boolean, cameraId: string | null): { images: PreviewImage[]; busy: boolean } {
   const doc = useStore((s) => s.doc);
   const time = useStore((s) => s.time);
   const pending = useStore((s) => s.pending);
@@ -96,6 +96,9 @@ function useExportPreview(enabled: boolean): { images: PreviewImage[]; busy: boo
   const working = useRef(false);
   const again = useRef(false);
   const alive = useRef(true);
+  // Immer die zuletzt gewählte Kamera rendern, auch wenn gerade noch eine Vorschau läuft.
+  const camera = useRef(cameraId);
+  camera.current = cameraId;
 
   const refresh = useCallback(async () => {
     if (working.current) {
@@ -107,7 +110,7 @@ function useExportPreview(enabled: boolean): { images: PreviewImage[]; busy: boo
     try {
       do {
         again.current = false;
-        const result = await renderExportPreview(PREVIEW_SIDE);
+        const result = await renderExportPreview(PREVIEW_SIDE, camera.current);
         if (!result) continue;
         if (!alive.current) {
           result.forEach((image) => URL.revokeObjectURL(image.url));
@@ -129,7 +132,7 @@ function useExportPreview(enabled: boolean): { images: PreviewImage[]; busy: boo
     if (!enabled) return;
     const timer = window.setTimeout(() => void refresh(), 120);
     return () => window.clearTimeout(timer);
-  }, [enabled, doc, time, pending, refresh]);
+  }, [enabled, doc, time, pending, cameraId, refresh]);
 
   useEffect(() => {
     alive.current = true;
@@ -374,23 +377,40 @@ function MaskLayers({ doc, settings }: { doc: ProjectDoc; settings: ExportSettin
 interface TreeLine {
   path: string;
   detail: string;
+  /** Eingerückt: Inhalt eines Kameraordners (Export mit mehreren Kameras). */
+  nested?: boolean;
+}
+
+/** Dateien je Kamera: Bilder, Pose-JSON, Videos, Metadaten und Liesmich. */
+function filesPerCamera(plan: ExportPlan): number {
+  return (plan.writeImages ? plan.outputs.length * plan.frames.length : 0) + (plan.poseJson ? plan.frames.length : 0) + plan.videos.length + 2;
 }
 
 /** Beschreibt Ordner und Dateien, die der Export schreibt. */
 function describeFiles(plan: ExportPlan, video: VideoTarget | null): TreeLine[] {
   const count = plan.frames.length;
   const range = count === 1 ? frameFileName(plan.first) : `${frameFileName(plan.first)} … ${frameFileName(plan.last)}`;
-  const lines: TreeLine[] = plan.writeImages ? plan.outputs.map((output) => ({ path: `${output.folder}/`, detail: `${de(count)} × PNG · ${range}` })) : [];
-  if (plan.poseJson) lines.push({ path: `${PASS_FOLDERS.poseJson}/`, detail: `${de(count)} × JSON · ${range}` });
+  const multi = plan.cameras.length > 1;
+  const content: TreeLine[] = plan.writeImages ? plan.outputs.map((output) => ({ path: `${output.folder}/`, detail: `${de(count)} × PNG · ${range}` })) : [];
+  if (plan.poseJson) content.push({ path: `${PASS_FOLDERS.poseJson}/`, detail: `${de(count)} × JSON · ${range}` });
   for (const v of plan.videos) {
-    lines.push({
+    content.push({
       path: `${v.base}.${video ? video.extension : '…'}`,
       detail: `Vorschauvideo${video ? ` · ${VIDEO_CODEC_LABELS[video.codec]}` : ''} · ${de(count)} Bilder · ${plan.videoSize.width} × ${plan.videoSize.height}`,
     });
   }
-  lines.push({ path: METADATA_FILE, detail: 'Auflösung, Bildrate, Kamera, Kodierungen, IDs' });
-  lines.push({ path: README_FILE, detail: 'Kurzbeschreibung des Pakets' });
-  return lines;
+  content.push({ path: METADATA_FILE, detail: multi ? 'Angaben zu dieser Kamera: Auflösung, Bildrate, Kodierungen, IDs' : 'Auflösung, Bildrate, Kamera, Kodierungen, IDs' });
+  content.push({ path: README_FILE, detail: multi ? 'Kurzbeschreibung des Kameraordners' : 'Kurzbeschreibung des Pakets' });
+  if (!multi) return content;
+  // Mehrere Kameras: je Kamera ein Ordner mit demselben Inhalt, dazu die Übersicht des Pakets.
+  const each = filesPerCamera(plan);
+  return [
+    ...plan.cameras.map((camera) => ({ path: `${camera.folder}/`, detail: `Kamera „${camera.name}“ · ${plural(each, 'Datei', 'Dateien')}` })),
+    { path: 'in jedem Kameraordner:', detail: '' },
+    ...content.map((line) => ({ ...line, nested: true })),
+    { path: METADATA_FILE, detail: 'Übersicht: Kameras, Ordner und gemeinsame Angaben' },
+    { path: README_FILE, detail: 'Kurzbeschreibung des Pakets' },
+  ];
 }
 
 function thumbLabel(output: PlannedOutput): string {
@@ -418,6 +438,7 @@ function ResultPanel({ run, direct, onAgain }: { run: ExportRunState; direct: bo
           <CircleCheck size={15} /> {delivery ? 'Übertragung abgeschlossen' : 'Export abgeschlossen'}
         </strong>
         <div>
+          {summary.cameras.length > 1 ? `${plural(summary.cameras.length, 'Kamera', 'Kameras')} · ` : ''}
           {plural(summary.frames, 'Frame', 'Frames')} · {plural(result.files, 'Datei', 'Dateien')} · {formatBytes(result.bytes)} · {formatDuration(summary.elapsedMs)}
         </div>
         <div className="note">{where}</div>
@@ -430,6 +451,12 @@ function ResultPanel({ run, direct, onAgain }: { run: ExportRunState; direct: bo
           <div className="note" data-testid="export-result-bridge">
             Die Node <b>Previs Bridge</b> mit dem Kanal „{delivery.channel}“ liefert ab dem nächsten Lauf des Workflows diesen Stand: {plural(summary.frames, 'Bild', 'Bilder')} je Ausgang,{' '}
             {summary.width} × {summary.height} Pixel, {de(summary.fps, summary.fps % 1 ? 2 : 0)} Bilder/s.{' '}
+            {summary.cameras.length > 1 && (
+              <span data-testid="export-result-cameras">
+                Der Stand enthält {summary.cameras.length} Kameras ({summary.cameras.map((camera) => `„${camera.name}“`).join(', ')}). Welche die Node ausgibt, bestimmt ihr Feld <b>kamera</b>:
+                Name, Ordner oder laufende Nummer – leer bedeutet die erste. Für mehrere Kameras im selben Workflow je Kamera eine Node anlegen.{' '}
+              </span>
+            )}
             {!delivery.runRequested
               ? 'Ein Lauf, der schon eingereiht ist, behält seinen bisherigen Stand.'
               : !delivery.comfyRunning
@@ -452,8 +479,13 @@ function ResultPanel({ run, direct, onAgain }: { run: ExportRunState; direct: bo
             <summary>So geht es in ComfyUI weiter</summary>
             <ol>
               {result.kind !== 'folder' && <li>ZIP-Datei entpacken.</li>}
+              {summary.cameras.length > 1 && (
+                <li>
+                  Jede Kamera liegt in einem eigenen Ordner ({summary.cameras.map((camera) => camera.folder).join(', ')}); die Übersicht steht in <code>{METADATA_FILE}</code> im obersten Ordner.
+                </li>
+              )}
               <li>
-                Jeden Ordner als Bildfolge laden: <code>rgb</code> als Bild- oder Videovorlage, <code>depth</code>, <code>pose</code> und <code>normal</code> als Steuerbilder,{' '}
+                {summary.cameras.length > 1 ? 'Im Ordner der gewünschten Kamera jeden' : 'Jeden'} Ordner als Bildfolge laden: <code>rgb</code> als Bild- oder Videovorlage, <code>depth</code>, <code>pose</code> und <code>normal</code> als Steuerbilder,{' '}
                 <code>mask_…</code> als Masken.
               </li>
               <li>
@@ -510,10 +542,14 @@ export function ExportDialog() {
   const [selectedFolder, setSelectedFolder] = useState<string>(PASS_FOLDERS.rgb);
   const [subfolder, setSubfolder] = useState(true);
   const [fitting, setFitting] = useState(false);
+  /** Kamera der Vorschau bei einem Export mit mehreren Kameras (sonst die Kamera des Exports). */
+  const [previewCameraId, setPreviewCameraId] = useState<string | null>(null);
 
   const plan = useMemo(() => planExport(doc, settings, frame), [doc, settings, frame]);
   const previewPlan = useMemo(() => planExport(doc, { ...settings, passes: ALL_PASSES, range: { ...settings.range, mode: 'current' } }, frame), [doc, settings, frame]);
-  const { images, busy } = useExportPreview(!running);
+  const multiCamera = plan.cameras.length > 1;
+  const previewCamera = plan.cameras.find((camera) => camera.id === previewCameraId) ?? plan.cameras[0] ?? null;
+  const { images, busy } = useExportPreview(!running, previewCamera?.id ?? null);
   const videoSupport = useVideoSupport(plan.videos.length > 0, settings.video.format, plan.videoSize.width, plan.videoSize.height, plan.fps, settings.video.quality);
   /** Der Browser kann das verlangte Video nicht kodieren: Der Export würde scheitern. */
   const videoBlocked = plan.videos.length > 0 && videoSupport.state === 'unsupported';
@@ -537,7 +573,7 @@ export function ExportDialog() {
     [doc],
   );
   const activeCamera = doc.activeCameraId ? doc.nodes[doc.activeCameraId] : null;
-  const exportCamera = plan.cameraId ? doc.nodes[plan.cameraId] : null;
+  const chosenCameras = new Set(settings.cameraIds);
   const baseName = slugify(doc.meta.name, 'projekt');
 
   const fileSaveAvailable = canPickSaveFile();
@@ -554,7 +590,7 @@ export function ExportDialog() {
   const scopeNote =
     settings.range.mode === 'current'
       ? `Nur Frame ${frame} (Zeit ${de(frameToTime(frame, timeline.fps), 3)} s) – genau das Bild, das der Editor gerade zeigt.`
-      : `${plural(plan.frames.length, 'Bild', 'Bilder')} je Durchlauf · Frames ${plan.first} bis ${plan.last} · ${de(plan.frames.length / timeline.fps, 2)} s bei ${de(timeline.fps, timeline.fps % 1 ? 2 : 0)} Bildern/s`;
+      : `${plural(plan.frames.length, 'Bild', 'Bilder')} je Durchlauf${multiCamera ? ' und Kamera' : ''} · Frames ${plan.first} bis ${plan.last} · ${de(plan.frames.length / timeline.fps, 2)} s bei ${de(timeline.fps, timeline.fps % 1 ? 2 : 0)} Bildern/s`;
 
   const startLabel = direct
     ? 'An ComfyUI senden'
@@ -631,9 +667,9 @@ export function ExportDialog() {
               : plan.singleVideo
                 ? `Eine Videodatei · ${plural(plan.frames.length, 'Bild', 'Bilder')} · ${plan.videoSize.width} × ${plan.videoSize.height} Pixel`
                 : !plan.writeImages
-                  ? `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${plural(plan.videos.length, 'Video', 'Videos')} mit je ${plural(plan.frames.length, 'Bild', 'Bildern')} · ${plan.videoSize.width} × ${plan.videoSize.height} Pixel`
-                  : `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${plural(plan.outputs.length, 'Bildordner', 'Bildordner')} × ${plural(plan.frames.length, 'Frame', 'Frames')}${
-                      plan.videos.length > 0 ? ` · ${plural(plan.videos.length, 'Video', 'Videos')}` : ''
+                  ? `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${multiCamera ? `${plural(plan.cameras.length, 'Kamera', 'Kameras')} × ` : ''}${plural(plan.videos.length, 'Video', 'Videos')} mit je ${plural(plan.frames.length, 'Bild', 'Bildern')} · ${plan.videoSize.width} × ${plan.videoSize.height} Pixel`
+                  : `${plural(plan.totalFiles, 'Datei', 'Dateien')} · ${multiCamera ? `${plural(plan.cameras.length, 'Kamera', 'Kameras')} × ` : ''}${plural(plan.outputs.length, 'Bildordner', 'Bildordner')} × ${plural(plan.frames.length, 'Frame', 'Frames')}${
+                      plan.videos.length > 0 ? ` · ${plural(plan.videos.length * plan.cameras.length, 'Video', 'Videos')}` : ''
                     } · ${plan.width} × ${plan.height} Pixel${direct ? ' · direkt an ComfyUI' : ''}`}
       </div>
       <span className="spacer" />
@@ -727,23 +763,84 @@ export function ExportDialog() {
 
           <div className="export-group">
             <h3>Kamera und Bildgröße</h3>
-            <Row label="Kamera">
-              <Select<string>
-                value={settings.cameraId && doc.nodes[settings.cameraId]?.type === 'camera' ? settings.cameraId : ''}
-                testId="export-camera"
-                options={[
-                  { value: '', label: activeCamera ? `Aktive Ausgabekamera (${activeCamera.name})` : 'Aktive Ausgabekamera (keine vorhanden)' },
-                  ...cameras.map((camera) => ({ value: camera.id, label: camera.name })),
-                ]}
-                onChange={(value) =>
-                  set((s) => {
-                    s.cameraId = value || null;
-                  })
-                }
-              />
-            </Row>
-            <div className="note">
-              Alle Durchläufe verwenden dieselbe Kamera, Projektion und Auflösung. Mehrere Kameras in einem Export: <PendingBadge />
+            <Segmented<'single' | 'multi'>
+              value={settings.multiCamera ? 'multi' : 'single'}
+              testId="export-camera-mode"
+              options={[
+                { value: 'single', label: 'Eine Kamera', title: 'Alle Durchläufe aus einer Kamera' },
+                { value: 'multi', label: 'Mehrere Kameras', title: 'Alle Durchläufe je angekreuzter Kamera – in einem Exportlauf, je Frame aus demselben Szenenzustand' },
+              ]}
+              onChange={(mode) =>
+                set((s) => {
+                  s.multiCamera = mode === 'multi';
+                  // Beim ersten Umschalten ist die bisherige Kamera des Exports angekreuzt.
+                  if (s.multiCamera && s.cameraIds.length === 0) {
+                    const current = s.cameraId && doc.nodes[s.cameraId]?.type === 'camera' ? s.cameraId : doc.activeCameraId;
+                    if (current && doc.nodes[current]?.type === 'camera') s.cameraIds = [current];
+                  }
+                })
+              }
+            />
+            {settings.multiCamera ? (
+              <>
+                <div className="camera-picks" data-testid="export-cameras">
+                  {cameras.length === 0 && <div className="note">Die Szene enthält keine Kamera.</div>}
+                  {cameras.map((camera) => {
+                    const planned = plan.cameras.find((entry) => entry.id === camera.id);
+                    return (
+                      <div className="camera-pick" key={camera.id} data-testid="export-camera-pick" data-camera={camera.id}>
+                        <Toggle
+                          checked={chosenCameras.has(camera.id)}
+                          label={camera.name}
+                          testId={`export-camera-pick-${camera.id}`}
+                          onChange={(on) =>
+                            set((s) => {
+                              s.cameraIds = on ? [...s.cameraIds.filter((id) => id !== camera.id), camera.id] : s.cameraIds.filter((id) => id !== camera.id);
+                            })
+                          }
+                        />
+                        {camera.id === doc.activeCameraId && <span className="camera-tag">aktiv</span>}
+                        {planned?.folder ? <code title="Ordner dieser Kamera im Paket">{planned.folder}/</code> : null}
+                      </div>
+                    );
+                  })}
+                </div>
+                {cameras.length > 1 && (
+                  <div className="inline-row">
+                    <Button variant="ghost" testId="export-cameras-all" onClick={() => set((s) => void (s.cameraIds = cameras.map((camera) => camera.id)))}>
+                      Alle ankreuzen
+                    </Button>
+                    <Button variant="ghost" testId="export-cameras-none" onClick={() => set((s) => void (s.cameraIds = []))}>
+                      Keine
+                    </Button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <Row label="Kamera">
+                <Select<string>
+                  value={settings.cameraId && doc.nodes[settings.cameraId]?.type === 'camera' ? settings.cameraId : ''}
+                  testId="export-camera"
+                  options={[
+                    { value: '', label: activeCamera ? `Aktive Ausgabekamera (${activeCamera.name})` : 'Aktive Ausgabekamera (keine vorhanden)' },
+                    ...cameras.map((camera) => ({ value: camera.id, label: camera.name })),
+                  ]}
+                  onChange={(value) =>
+                    set((s) => {
+                      s.cameraId = value || null;
+                    })
+                  }
+                />
+              </Row>
+            )}
+            <div className="note" data-testid="export-camera-note">
+              {!settings.multiCamera
+                ? 'Alle Durchläufe verwenden dieselbe Kamera, Projektion und Auflösung.'
+                : multiCamera
+                  ? `Jede der ${plan.cameras.length} Kameras erhält alle Durchläufe in einem eigenen Ordner – je Frame aus demselben Szenenzustand, mit derselben Bildgröße und Bildrate. Reihenfolge wie im Szenenbaum.`
+                  : plan.cameras.length === 1
+                    ? 'Mit einer angekreuzten Kamera entsteht dasselbe Paket wie bei „Eine Kamera“ – ohne Kameraordner.'
+                    : 'Bitte mindestens eine Kamera ankreuzen.'}
             </div>
             <OutputSection />
           </div>
@@ -1058,10 +1155,20 @@ export function ExportDialog() {
           <div className="export-group">
             <h3>
               Vorschau
-              <span className="h3-info">
-                {exportCamera ? exportCamera.name : 'keine Kamera'} · {plan.width} × {plan.height}
+              <span className="h3-info" data-testid="export-preview-info">
+                {previewCamera ? previewCamera.name : 'keine Kamera'} · {plan.width} × {plan.height}
               </span>
             </h3>
+            {multiCamera && previewCamera && (
+              <Row label="Kamera" title="Die Vorschau zeigt eine Kamera; exportiert werden alle angekreuzten.">
+                <Select<string>
+                  value={previewCamera.id}
+                  testId="export-preview-camera"
+                  options={plan.cameras.map((camera) => ({ value: camera.id, label: camera.name }))}
+                  onChange={setPreviewCameraId}
+                />
+              </Row>
+            )}
             <div className={cx('export-preview-main', selected?.pass === 'rgb' && settings.rgb.transparentBackground && 'is-alpha', busy && 'is-busy')} data-testid="export-preview">
               {selectedImage ? <img src={selectedImage.url} alt={selected ? thumbLabel(selected) : ''} draggable={false} /> : <div className="note">{plan.cameraId ? 'Vorschau wird berechnet …' : 'Keine Ausgabekamera vorhanden.'}</div>}
               {selected && <span className="preview-label">{selected.label}</span>}
@@ -1131,15 +1238,22 @@ export function ExportDialog() {
                 <span className="h3-info">{plural(plan.totalFiles, 'Datei', 'Dateien')}</span>
               </h3>
               <ul className="file-tree" data-testid="export-files">
-                {describeFiles(plan, videoSupport.target).map((line) => (
-                  <li key={line.path}>
-                    <code>{line.path}</code>
-                    <span>{line.detail}</span>
-                  </li>
-                ))}
+                {describeFiles(plan, videoSupport.target).map((line, index) =>
+                  line.detail === '' ? (
+                    <li key={index} className="is-heading">
+                      {line.path}
+                    </li>
+                  ) : (
+                    <li key={index} className={cx(line.nested && 'is-nested')}>
+                      <code>{line.path}</code>
+                      <span>{line.detail}</span>
+                    </li>
+                  ),
+                )}
               </ul>
               <div className="note">
-                Alle Bilder eines Frames tragen dieselbe Nummer und stammen aus demselben Szenenzustand. Die Nummer entspricht dem Timeline-Frame; der Zeitpunkt ist Frame ÷ Bilder pro Sekunde.
+                Alle Bilder eines Frames tragen dieselbe Nummer und stammen aus demselben Szenenzustand{multiCamera ? ' – auch über die Kameras hinweg' : ''}. Die Nummer entspricht dem
+                Timeline-Frame; der Zeitpunkt ist Frame ÷ Bilder pro Sekunde.
               </div>
             </div>
           )}

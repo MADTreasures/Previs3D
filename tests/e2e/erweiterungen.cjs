@@ -2546,6 +2546,575 @@ async function bridge(page, h, check) {
 
 // ---------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------
+// Mehrere Kameras in einem Exportlauf
+// ---------------------------------------------------------------------------------------------
+
+async function kameras(page, h, check) {
+  const schalter = (id) => page.locator('label.toggle', { has: page.locator(`[data-testid="${id}"]`) });
+  const text = async (id) => (await h.tid(id).innerText()).replace(/\s+/g, ' ').trim();
+  const ALLE = ['rgb', 'depth', 'pose', 'mask', 'normal', 'objectId', 'contour', 'lineart', 'canny'];
+  const NUR = (...an) => Object.fromEntries(ALLE.map((pass) => [pass, an.includes(pass)]));
+  const FRAMES = [0, 1, 2, 3, 4, 5];
+  const json = (daten) => JSON.parse(H.puffer(daten).toString('utf8'));
+  const einstellungen = () => h.ev(() => JSON.parse(JSON.stringify(window.__previs.store.useStore.getState().doc.exportSettings)));
+  const stelleEin = (patch) =>
+    h.ev((p) => {
+      const merge = (ziel, quelle) => {
+        for (const k of Object.keys(quelle)) {
+          const v = quelle[k];
+          if (v && typeof v === 'object' && !Array.isArray(v)) merge(ziel[k], v);
+          else ziel[k] = v;
+        }
+      };
+      window.__previs.exportFlow.updateExportSettings((s) => merge(s, p));
+    }, patch);
+  /** Dateien eines Kameraordners ohne dessen Namen davor. */
+  const ordnerInhalt = (dateien, ordner) => Object.fromEntries(Object.entries(dateien).filter(([name]) => name.startsWith(ordner + '/')).map(([name, daten]) => [name.slice(ordner.length + 1), daten]));
+  const kameraListe = async () => (await A(page, 'knoten')).filter((n) => n.type === 'camera').map((n) => n.id);
+  const stelleKamera = async (id, ort, ziel) => {
+    await zeile(page, id).click();
+    await h.wait(200);
+    if (!(await h.tid('camera-use-target').isChecked())) await h.tid('camera-use-target').locator('xpath=..').click();
+    for (const achse of [0, 1, 2]) await feld(h, 'pos-' + achse, ort[achse]);
+    for (const achse of [0, 1, 2]) await feld(h, 'camera-target-' + achse, ziel[achse]);
+  };
+
+  // --- Szene: eine Figur, ein Würfel, der in sechs Bildern durchs Bild fährt, drei Kameras ---------
+  await neuesProjekt(h);
+  await h.ev(() => {
+    window.__previs.bridge.updateBridgeSettings({ address: 'http://127.0.0.1:8189', channel: 'standard', token: '', run: false });
+    window.__previs.store.commit('Auflösung', (d) => {
+      d.output.aspect = '16:9';
+      d.output.width = 640;
+      d.output.height = 360;
+    });
+    window.__previs.store.setTimelineSettings({ duration: 0.25 });
+    window.__previs.store.renameProject('Kameraprobe');
+  });
+  await h.tid('library-tab-figures').click();
+  await h.tid('add-figure-stand').click();
+  await h.wait(300);
+  await feld(h, 'pos-0', 0.7);
+  await feld(h, 'pos-2', 0);
+  const figur = (await zustand(h)).auswahl[0];
+  await h.tid('library-tab-shapes').click();
+  await h.tid('add-shape-box').click();
+  await h.wait(300);
+  const wuerfel = (await zustand(h)).auswahl[0];
+  await setzeFrame(h, 0);
+  await feld(h, 'pos-0', -2.2);
+  await feld(h, 'pos-2', 0);
+  await h.tid('key-position').click();
+  await setzeFrame(h, 5);
+  await feld(h, 'pos-0', -0.7);
+  await h.tid('key-position').click();
+  await setzeFrame(h, 0);
+
+  const k1 = (await kameraListe())[0];
+  await h.tid('library-tab-lights').click();
+  await h.tid('add-camera').click();
+  await h.wait(300);
+  const k2 = (await kameraListe()).find((id) => id !== k1);
+  await h.tid('add-camera').click();
+  await h.wait(300);
+  const k3 = (await kameraListe()).find((id) => id !== k1 && id !== k2);
+  // „Seite“ fährt während der Sequenz; „Von oben“ steht fest.
+  await stelleKamera(k2, [-5, 1.6, 3], [-0.5, 0.8, 0]);
+  await h.tid('key-position').click();
+  await setzeFrame(h, 5);
+  await feld(h, 'pos-0', -3.6);
+  await feld(h, 'pos-2', 4.4);
+  await h.tid('key-position').click();
+  await setzeFrame(h, 0);
+  await stelleKamera(k3, [-0.5, 7, 0.6], [-0.5, 0, 0]);
+  await h.ev(([a, b]) => {
+    window.__previs.store.renameNode(a, 'Seite');
+    window.__previs.store.renameNode(b, 'Von oben');
+    window.__previs.store.clearSelection();
+  }, [k2, k3]);
+  await setzeFrame(h, 2);
+  const start = await h.ev(() => {
+    const s = window.__previs.store.useStore.getState();
+    return { aktiv: s.doc.activeCameraId, offen: Object.keys(s.pending).length, frames: Math.round(s.doc.timeline.duration * s.doc.timeline.fps), modus: s.doc.exportSettings.multiCamera, gewaehlt: s.doc.exportSettings.cameraIds };
+  });
+  const namen = Object.fromEntries((await A(page, 'knoten')).map((n) => [n.id, n.name]));
+  check(
+    'Vorbereitung: drei Kameras – „Kamera 1“ als Ausgabekamera, „Seite“ mit Kamerafahrt, „Von oben“ – und eine Sequenz mit sechs Bildern',
+    !!k2 && !!k3 && start.aktiv === k1 && start.offen === 0 && start.frames === 6 && namen[k2] === 'Seite' && namen[k3] === 'Von oben',
+    [k1, k2, k3].map((id) => namen[id]).join(' · '),
+  );
+  check('Ein neues Projekt exportiert mit einer Kamera; angekreuzt ist noch nichts', start.modus === false && start.gewaehlt.length === 0);
+  await stelleEin({ passes: NUR('rgb', 'depth', 'pose', 'mask', 'contour'), range: { mode: 'all' }, target: 'zip' });
+
+  // --- Dialog: Umschalter und Ankreuzliste ---------------------------------------------------------
+  await h.tid('open-export').click();
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  const gruppe = page.locator('.export-group', { has: h.tid('export-camera-mode') });
+  check(
+    'Der Exportdialog bietet „Eine Kamera“ und „Mehrere Kameras“ – nichts davon trägt mehr die Marke „ausstehend“',
+    (await h.tid('export-camera-mode-single').getAttribute('aria-checked')) === 'true' && (await h.tid('export-camera-mode-multi').isEnabled()) && (await gruppe.locator('.badge-pending').count()) === 0 && (await h.tid('export-camera').count()) === 1,
+    (await h.tid('export-camera-mode').locator('button').allTextContents()).join(' · '),
+  );
+  const einzelInhalt = await text('export-files');
+  const einzelFuss = await text('export-summary');
+  await h.tid('export-camera-mode-multi').click();
+  await h.wait(250);
+  let wahl = await einstellungen();
+  const zeilen = await h.tid('export-camera-pick').evaluateAll((els) => els.map((el) => el.getAttribute('data-camera')));
+  check(
+    'Nach dem Umschalten stehen alle Kameras der Szene zum Ankreuzen bereit – angekreuzt ist die bisherige Kamera des Exports',
+    wahl.multiCamera === true && wahl.cameraIds.join() === k1 && zeilen.join() === [k1, k2, k3].join() && (await h.tid(`export-camera-pick-${k1}`).isChecked()) && !(await h.tid(`export-camera-pick-${k2}`).isChecked()) && (await h.tid('export-camera').count()) === 0,
+    (await text('export-cameras')).slice(0, 120),
+  );
+  check(
+    'Mit einer angekreuzten Kamera bleibt das Paket, wie es war: dieselben Dateien, kein Kameraordner',
+    (await text('export-files')) === einzelInhalt && (await text('export-summary')) === einzelFuss && (await text('export-camera-note')).includes('ohne Kameraordner') && (await h.tid('export-preview-camera').count()) === 0,
+    await text('export-camera-note'),
+  );
+  await schalter(`export-camera-pick-${k3}`).click();
+  await schalter(`export-camera-pick-${k2}`).click();
+  await h.wait(300);
+  wahl = await einstellungen();
+  let inhalt = await text('export-files');
+  let fuss = await text('export-summary');
+  // je Kamera: 5 Bildordner × 6 Bilder, 6 Pose-JSON, metadata.json, LIESMICH.txt – dazu die Übersicht
+  const JE_KAMERA = 5 * 6 + 6 + 2;
+  check(
+    'Drei angekreuzte Kameras: Der Dialog kündigt je Kamera einen Ordner in der Reihenfolge des Szenenbaums an – unabhängig von der Reihenfolge des Ankreuzens',
+    wahl.cameraIds.length === 3 && wahl.cameraIds.join() !== [k1, k2, k3].join() && inhalt.indexOf('kamera_1/') >= 0 && inhalt.indexOf('kamera_1/') < inhalt.indexOf('seite/') && inhalt.indexOf('seite/') < inhalt.indexOf('von_oben/') && inhalt.includes('in jedem Kameraordner:'),
+    inhalt.slice(0, 150),
+  );
+  check(
+    'Dateizahl und Fußzeile rechnen je Kamera und nennen die Übersicht des Pakets dazu',
+    fuss.includes(`${3 * JE_KAMERA + 2} Dateien`) && fuss.includes('3 Kameras × 5 Bildordner × 6 Frames') && inhalt.includes(`Kamera „Seite“ · ${JE_KAMERA} Dateien`) && inhalt.includes('Übersicht: Kameras, Ordner und gemeinsame Angaben') && (await text('scope-note')).includes('je Durchlauf und Kamera'),
+    fuss,
+  );
+  check('Der Hinweis nennt, was „Mehrere Kameras“ bedeutet: je Kamera ein Ordner, je Frame derselbe Szenenzustand', (await text('export-camera-note')).includes('Jede der 3 Kameras') && (await text('export-camera-note')).includes('demselben Szenenzustand'), await text('export-camera-note'));
+  const ordnerCodes = await h.tid('export-cameras').locator('code').allTextContents();
+  check('Neben jeder angekreuzten Kamera steht ihr Ordner im Paket', ordnerCodes.join() === 'kamera_1/,seite/,von_oben/', ordnerCodes.join(' '));
+
+  // --- Vorschau: eine Kamera zur Zeit ---------------------------------------------------------------
+  const vorschau = h.tid('export-preview').locator('img');
+  const ladeVorschau = async () => {
+    await page.waitForFunction(() => !document.querySelector('[data-testid="export-preview"]').classList.contains('is-busy') && !!document.querySelector('[data-testid="export-preview"] img'), null, { timeout: 30000 });
+    await h.wait(400);
+    await page.waitForFunction(() => !document.querySelector('[data-testid="export-preview"]').classList.contains('is-busy'), null, { timeout: 30000 });
+    const src = await vorschau.getAttribute('src');
+    const b64 = await h.ev(async (url) => {
+      const u8 = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      return btoa(bin);
+    }, src);
+    return { src, bild: H.lesePng(b64) };
+  };
+  const vergleichsbild = async (kamera) => {
+    const r = await h.exportiere({ multiCamera: false, cameraId: kamera, passes: NUR('rgb'), range: { mode: 'current' }, video: { enabled: false } }, { width: 448, height: 252 });
+    return H.lesePng(r.files[Object.keys(r.files).find((n) => n.startsWith('rgb/'))]);
+  };
+  const gleich = (a, b) => a.width === b.width && a.height === b.height && Buffer.compare(Buffer.from(a.data.buffer, a.data.byteOffset, a.data.length), Buffer.from(b.data.buffer, b.data.byteOffset, b.data.length)) === 0;
+  const optionen = await h.tid('export-preview-camera').locator('option').allTextContents();
+  let v = await ladeVorschau();
+  check(
+    'Die Vorschau zeigt eine Kamera – zunächst die erste – und bietet die angekreuzten zur Wahl',
+    optionen.join() === 'Kamera 1,Seite,Von oben' && (await h.tid('export-preview-camera').inputValue()) === k1 && (await text('export-preview-info')).startsWith('Kamera 1') && gleich(v.bild, await vergleichsbild(k1)),
+    `${optionen.join(' · ')} – ${await text('export-preview-info')}`,
+  );
+  await h.tid('export-preview-camera').selectOption(k3);
+  await page.waitForFunction((alt) => document.querySelector('[data-testid="export-preview"] img')?.getAttribute('src') !== alt, v.src, { timeout: 30000 });
+  const v3 = await ladeVorschau();
+  check(
+    'Nach der Wahl von „Von oben“ zeigt die Vorschau Bildpunkt für Bildpunkt das Bild dieser Kamera',
+    (await text('export-preview-info')).startsWith('Von oben') && gleich(v3.bild, await vergleichsbild(k3)) && !gleich(v3.bild, v.bild),
+    await text('export-preview-info'),
+  );
+  check('Die Wahl der Vorschaukamera ändert weder das Projekt noch den Umfang des Exports', (await einstellungen()).cameraIds.length === 3 && (await text('export-summary')) === fuss);
+
+  // --- Keine Kamera angekreuzt -----------------------------------------------------------------------
+  await h.tid('export-cameras-none').click();
+  await h.wait(250);
+  const problem = (await h.tid('export-problem').allTextContents()).join(' ');
+  check(
+    '„Keine“: Der Dialog nennt das Problem und lässt den Export nicht starten',
+    problem.includes('keine Kamera angekreuzt') && (await h.tid('export-start').isDisabled()) && (await text('export-summary')).includes('keine Kamera angekreuzt') && (await text('export-camera-note')).includes('mindestens eine Kamera'),
+    problem,
+  );
+  await h.tid('export-cameras-all').click();
+  await h.wait(250);
+  check('„Alle ankreuzen“ wählt wieder alle drei Kameras', (await einstellungen()).cameraIds.join() === [k1, k2, k3].join() && (await h.tid('export-start').isEnabled()) && (await text('export-summary')) === fuss);
+
+  // --- Export über den Dialog: ZIP mit einem Ordner je Kamera, dazu ein Video je Kamera ------------
+  await h.tid('export-video').scrollIntoViewIfNeeded();
+  await schalter('video-enabled').click();
+  await page.waitForSelector('[data-testid="video-support"][data-state="ok"]', { timeout: 20000 });
+  fuss = await text('export-summary');
+  inhalt = await text('export-files');
+  const endung = /video\/rgb\.mp4/.test(inhalt) ? 'mp4' : 'webm';
+  const ERWARTET = 3 * (JE_KAMERA + 1) + 2;
+  check('Mit Vorschauvideo: ein Video je Kamera, in deren Ordner unter video/', fuss.includes(`${ERWARTET} Dateien`) && fuss.includes('3 Videos') && inhalt.includes(`video/rgb.${endung}`), fuss);
+  const dokVorher = JSON.stringify(await A(page, 'dokument'));
+  const download = page.waitForEvent('download', { timeout: 180000 });
+  await h.tid('export-start').click();
+  const datei = await download;
+  const ablage = fs.mkdtempSync(path.join(os.tmpdir(), 'previs-download-'));
+  let zip;
+  try {
+    const pfad = path.join(ablage, datei.suggestedFilename());
+    await datei.saveAs(pfad);
+    const { unzipSync } = require('fflate');
+    zip = unzipSync(new Uint8Array(fs.readFileSync(pfad)));
+  } finally {
+    fs.rmSync(ablage, { recursive: true, force: true });
+  }
+  await page.waitForSelector('[data-testid="export-result"]', { timeout: 60000 });
+  const ergebnis = await text('export-result');
+  const pfade = Object.keys(zip).filter((n) => !n.endsWith('/'));
+  const ORDNER = ['kamera_1', 'seite', 'von_oben'];
+  const IDS = [k1, k2, k3];
+  const bildOrdner = ['rgb', 'depth', 'pose', 'mask_figuren', 'contour'];
+  const jeOrdner = (ordner) =>
+    bildOrdner.every((o) => FRAMES.every((f) => `${ordner}/${bildName(o, f)}` in zip)) &&
+    FRAMES.every((f) => `${ordner}/pose_keypoints/frame_00000${f}.json` in zip) &&
+    `${ordner}/video/rgb.${endung}` in zip &&
+    `${ordner}/metadata.json` in zip &&
+    `${ordner}/LIESMICH.txt` in zip &&
+    pfade.filter((n) => n.startsWith(ordner + '/')).length === JE_KAMERA + 1;
+  check(
+    'Der Export über den Dialog liefert ein ZIP mit je einem vollständigen Ordner je Kamera und der Übersicht im obersten Ordner',
+    (await h.tid('export-result').getAttribute('data-status')) === 'done' && /_referenzen\.zip$/.test(datei.suggestedFilename()) && ORDNER.every(jeOrdner) && 'metadata.json' in zip && 'LIESMICH.txt' in zip && pfade.length === ERWARTET,
+    `${datei.suggestedFilename()}: ${pfade.length} Dateien, oberste Ebene: ${[...new Set(pfade.map((n) => n.split('/')[0]))].join(', ')}`,
+  );
+  check(
+    'Die Erfolgsmeldung nennt Kameras, Frames, Dateien und die Videos samt Kameraordner',
+    ergebnis.includes('Export abgeschlossen') && ergebnis.includes('3 Kameras') && ergebnis.includes('6 Frames') && ergebnis.includes(`${ERWARTET} Dateien`) && ergebnis.includes('3 Vorschauvideos') && ORDNER.every((o) => ergebnis.includes(`${o}/video/rgb.${endung}`)),
+    ergebnis.slice(0, 260),
+  );
+  check('Der Export verändert das Projekt nicht', JSON.stringify(await A(page, 'dokument')) === dokVorher);
+  const videos = [];
+  for (const ordner of ORDNER) videos.push(await leseVideo(zip[`${ordner}/video/rgb.${endung}`]));
+  check(
+    'Jede Kamera hat ihr eigenes Video mit sechs Bildern in Ausgabegröße – die drei Videos unterscheiden sich',
+    videos.every((x) => x.pakete.length === 6 && x.breite === 640 && x.hoehe === 360) && new Set(ORDNER.map((o) => sha256(zip[`${o}/video/rgb.${endung}`]))).size === 3,
+    videos.map((x) => `${x.codec} ${x.breite}×${x.hoehe}, ${x.pakete.length} Bilder`).join(' | '),
+  );
+
+  // Übersicht und Beschreibung je Kamera
+  const uebersicht = json(zip['metadata.json']);
+  const groesse = (ordner) => pfade.filter((n) => n.startsWith(ordner + '/')).reduce((summe, n) => summe + zip[n].length, 0);
+  check(
+    'Die Übersicht (metadata.json im obersten Ordner) hat ein eigenes Format und nennt Kameras, Ordner, Bildgröße, Bildrate und Frames',
+    uebersicht.format === 'previs-studio-export-index' && uebersicht.cameras.map((c) => c.id).join() === IDS.join() && uebersicht.cameras.map((c) => c.folder).join() === ORDNER.join() && uebersicht.cameras.map((c) => c.position).join() === '1,2,3' &&
+      uebersicht.resolution.width === 640 && uebersicht.resolution.height === 360 && uebersicht.fps === 24 && uebersicht.frames.count === 6 && uebersicht.passes.map((x) => x.folder).join() === bildOrdner.join(),
+    `${uebersicht.format}: ${uebersicht.cameras.map((c) => `${c.name} → ${c.folder}/`).join(', ')}`,
+  );
+  check(
+    'Die Übersicht verweist auf vorhandene Dateien und zählt richtig: Dateien und Bytes je Kamera, Dateien insgesamt',
+    uebersicht.cameras.every((c) => c.metadata in zip && c.readme in zip && c.videos.length === 1 && c.videos[0] in zip && c.files.count === JE_KAMERA + 1 && c.files.bytes === groesse(c.folder)) && uebersicht.files.count === pfade.length &&
+      uebersicht.files.bytesWithoutIndex === pfade.filter((n) => n !== 'metadata.json').reduce((summe, n) => summe + zip[n].length, 0),
+    `${uebersicht.files.count} Dateien, je Kamera ${uebersicht.cameras.map((c) => c.files.count).join('/')}`,
+  );
+  const metas = ORDNER.map((o) => json(zip[`${o}/metadata.json`]));
+  check(
+    'Jeder Kameraordner trägt eine eigene metadata.json im Format eines Einzelexports – mit seiner Kamera, sechs Kamerazuständen und dem Verweis auf die Übersicht',
+    metas.every((m, i) => m.format === 'previs-studio-export' && m.camera.id === IDS[i] && m.camera.frames.length === 6 && m.cameraSet.folder === ORDNER[i] && m.cameraSet.position === i + 1 && m.cameraSet.count === 3 && m.cameraSet.index === '../metadata.json' && m.files.count === JE_KAMERA + 1 && m.passes.rgb.files === 'rgb/frame_%06d.png'),
+    metas.map((m) => `${m.camera.name}: ${m.files.count} Dateien`).join(' · '),
+  );
+  const weg = (m) => abstand(m.camera.frames[0].position, m.camera.frames[5].position);
+  check(
+    'Die Kamerafahrt steht nur bei „Seite“ in den Metadaten; die beiden anderen Kameras stehen fest',
+    weg(metas[0]) < 1e-6 && weg(metas[1]) > 1.5 && weg(metas[2]) < 1e-6 && abstand(metas[1].camera.frames[0].position, [-5, 1.6, 3]) < 1e-4 && abstand(metas[1].camera.frames[5].position, [-3.6, 1.6, 4.4]) < 1e-4,
+    `Weg: ${metas.map((m) => weg(m).toFixed(3)).join(' / ')} m`,
+  );
+  check(
+    'Tiefengrenzen, Maskenebenen und Objektfarben gelten für alle Kameras gemeinsam',
+    metas.every((m) => m.passes.depth.near === metas[0].passes.depth.near && m.passes.depth.far === metas[0].passes.depth.far && JSON.stringify(m.passes.mask.layers) === JSON.stringify(metas[0].passes.mask.layers)),
+    `Depth ${metas[0].passes.depth.near} m bis ${metas[0].passes.depth.far} m`,
+  );
+  const liesmich = H.puffer(zip['LIESMICH.txt']).toString('utf8');
+  const liesmichSeite = H.puffer(zip['seite/LIESMICH.txt']).toString('utf8');
+  check(
+    'LIESMICH.txt erklärt den Aufbau: oben die Kameraordner, im Ordner die Kamera und ihre Stellung im Export',
+    liesmich.includes('mit 3 Kameras') && ORDNER.every((o) => liesmich.includes(`  ${o}/`)) && liesmich.includes('In jedem Kameraordner:') && liesmichSeite.includes('Kamera: „Seite“ (Kamera 2 von 3 dieses Exports)'),
+    liesmichSeite.split('\r\n')[4] ?? '',
+  );
+  await page.keyboard.press('Escape');
+  await h.wait(250);
+  if ((await zustand(h)).dialog) await h.ev(() => window.__previs.store.setDialog(null));
+
+  // --- Jede Kamera wie ihr Einzelexport; je Frame derselbe Szenenzustand -----------------------------
+  const alles = { passes: NUR(...ALLE), range: { mode: 'all' }, video: { enabled: false }, target: 'zip' };
+  const mehr = await h.exportiere({ ...alles, multiCamera: true, cameraIds: [k3, k1, k2] });
+  const JE_KAMERA_ALLE = 9 * 6 + 6 + 2;
+  check(
+    'Export aller neun Durchläufe für drei Kameras in einem Lauf: je Kamera ein Ordner, Dateizahl wie angekündigt',
+    mehr.kameras.map((k) => k.folder).join() === ORDNER.join() && Object.keys(mehr.files).length === 3 * JE_KAMERA_ALLE + 2 && mehr.angekuendigt === Object.keys(mehr.files).length,
+    `${Object.keys(mehr.files).length} Dateien`,
+  );
+  const einzeln = [];
+  for (const id of IDS) einzeln.push(await h.exportiere({ ...alles, multiCamera: false, cameraId: id }));
+  const abweichend = [];
+  let verglichen = 0;
+  ORDNER.forEach((ordner, i) => {
+    const teil = ordnerInhalt(mehr.files, ordner);
+    for (const name of new Set([...Object.keys(teil), ...Object.keys(einzeln[i].files)])) {
+      if (name === 'metadata.json' || name === 'LIESMICH.txt') continue;
+      verglichen++;
+      if (!(name in teil) || !(name in einzeln[i].files) || !H.puffer(teil[name]).equals(H.puffer(einzeln[i].files[name]))) abweichend.push(`${ordner}/${name}`);
+    }
+  });
+  check(
+    'Jeder Kameraordner enthält Byte für Byte dieselben Bilder und Pose-Dateien wie der Einzelexport dieser Kamera',
+    abweichend.length === 0 && verglichen === 3 * (9 * 6 + 6),
+    abweichend.slice(0, 4).join(', ') || `${verglichen} Dateien verglichen`,
+  );
+  const metaUnterschiede = ORDNER.map((ordner, i) => {
+    const a = json(mehr.files[`${ordner}/metadata.json`]);
+    const b = json(einzeln[i].files['metadata.json']);
+    // Erwartete Unterschiede: Zeitpunkt, Verweis auf die Übersicht samt Hinweis, Größe der Liesmich-Datei
+    delete a.cameraSet;
+    for (const m of [a, b]) {
+      delete m.createdAt;
+      delete m.notes;
+      delete m.files.bytesWithoutMetadata;
+    }
+    return H.vergleiche(a, b);
+  });
+  check('Die metadata.json jeder Kamera stimmt sonst mit der ihres Einzelexports überein', metaUnterschiede.every((u) => u.length === 0), metaUnterschiede.flat().slice(0, 3).join(' | '));
+
+  // Der Würfel steht in jedem Frame bei allen Kameras an der Stelle, die sein Ort in diesem Frame vorgibt.
+  const mehrMeta = ORDNER.map((o) => json(mehr.files[`${o}/metadata.json`]));
+  const wuerfelFarbe = mehrMeta[0].passes.objectId.objects.find((o) => o.id === wuerfel).color;
+  const treffer = [];
+  for (const f of [0, 2, 5]) {
+    await setzeFrame(h, f);
+    const ort = (await A(page, 'ausgewertet', wuerfel)).transform.position;
+    ORDNER.forEach((ordner, i) => {
+      const [x, y] = H.projiziere(mehrMeta[i].camera.frames[f], 640, 360, ort);
+      const bild = H.lesePng(mehr.files[`${ordner}/${bildName('object_id', f)}`]);
+      const px = Math.floor(x);
+      const py = Math.floor(y);
+      const p = (py * 640 + px) * 4;
+      const ok = px >= 0 && px < 640 && py >= 0 && py < 360 && bild.data[p] === wuerfelFarbe[0] && bild.data[p + 1] === wuerfelFarbe[1] && bild.data[p + 2] === wuerfelFarbe[2];
+      treffer.push({ ok, text: `${ordner}@${f}: ${px}/${py}` });
+    });
+  }
+  await setzeFrame(h, 2);
+  check(
+    'Alle Kameras zeigen je Frame denselben Szenenzustand: Der fahrende Würfel liegt in jedem Bild dort, wo ihn die Kameradaten aus metadata.json erwarten lassen',
+    treffer.length === 9 && treffer.every((t) => t.ok),
+    treffer.filter((t) => !t.ok).map((t) => t.text).join(', ') || treffer.map((t) => t.text).slice(0, 3).join(', '),
+  );
+  const silhouette = (ordner, f) => H.maske(H.lesePng(mehr.files[`${ordner}/${bildName('object_id', f)}`]), (r, g, b) => (r | g | b) !== 0);
+  const verschieden = [H.unterschied(silhouette('kamera_1', 2), silhouette('seite', 2)), H.unterschied(silhouette('kamera_1', 2), silhouette('von_oben', 2)), H.unterschied(silhouette('seite', 2), silhouette('von_oben', 2))];
+  check('Die drei Kameras liefern deutlich verschiedene Bilder derselben Szene', verschieden.every((n) => n > 2000), `${verschieden.join(' / ')} abweichende Bildpunkte der Silhouetten`);
+
+  // Pose: jede Kamera mit ihrer eigenen Projektion
+  const schultern = [await A(page, 'gelenkWelt', figur, 'upperarm_r'), await A(page, 'gelenkWelt', figur, 'upperarm_l')];
+  const hals = [0, 1, 2].map((a) => (schultern[0][a] + schultern[1][a]) / 2);
+  const poseFehler = ORDNER.map((ordner, i) => {
+    const person = json(mehr.files[`${ordner}/pose_keypoints/frame_000002.json`]).people[0];
+    const [x, y] = H.projiziere(mehrMeta[i].camera.frames[2], 640, 360, hals);
+    const k = person.pose_keypoints_2d;
+    return k[5] === 1 ? Math.hypot(k[3] - x, k[4] - y) : null;
+  });
+  check(
+    'Pose je Kamera: Der Hals der Figur liegt im Pose-JSON jeder Kamera dort, wohin ihn deren Kameradaten projizieren',
+    poseFehler.filter((d) => d !== null).length >= 2 && poseFehler.every((d) => d === null || d < 1.5),
+    poseFehler.map((d) => (d === null ? 'nicht sichtbar' : `${d.toFixed(2)} px`)).join(' / '),
+  );
+
+  // --- Tiefenbereich anpassen: über alle Kameras ----------------------------------------------------
+  const bereich = async (patch) => {
+    await stelleEin({ passes: NUR('rgb', 'depth'), range: { mode: 'all' }, ...patch });
+    const ok = await h.ev(() => window.__previs.exportFlow.fitDepthRange());
+    const d = (await einstellungen()).depth;
+    return ok ? [d.near, d.far] : null;
+  };
+  const einzelBereiche = [];
+  for (const id of IDS) einzelBereiche.push(await bereich({ multiCamera: false, cameraId: id }));
+  const umfasst = (g, teile) => {
+    const nah = Math.min(...teile.map((b) => b[0]));
+    const fern = Math.max(...teile.map((b) => b[1]));
+    return !!g && g[0] <= nah && g[1] >= fern && g[0] > nah - 0.8 && g[1] < fern + 0.8;
+  };
+  const gemeinsam = await bereich({ multiCamera: true, cameraIds: IDS });
+  // „Kamera 1“ steht weit vor der Szene, „Von oben“ hoch darüber: Erst beide zusammen brauchen den größeren Bereich.
+  const zuZweien = await bereich({ multiCamera: true, cameraIds: [k1, k3] });
+  const paar = [einzelBereiche[0], einzelBereiche[2]];
+  check(
+    '„An Szene anpassen“ berücksichtigt alle angekreuzten Kameras: Die Grenzen schließen den Bereich jeder einzelnen Kamera ein',
+    einzelBereiche.every(Boolean) && umfasst(gemeinsam, einzelBereiche) && umfasst(zuZweien, paar) && zuZweien[1] - zuZweien[0] > Math.max(...paar.map((b) => b[1] - b[0])) + 0.3,
+    `einzeln ${einzelBereiche.map((b) => (b ? b.join('–') : '?')).join(' · ')} m → alle drei ${gemeinsam ? gemeinsam.join('–') : '?'} m, „Kamera 1“ mit „Von oben“ ${zuZweien ? zuZweien.join('–') : '?'} m`,
+  );
+
+  // --- Ordnernamen: gleiche Namen, Namen von Durchläufen ---------------------------------------------
+  await h.ev(([a, b]) => {
+    window.__previs.store.renameNode(a, 'Depth');
+    window.__previs.store.renameNode(b, 'Depth');
+  }, [k2, k3]);
+  const probe = await h.exportiere({ passes: NUR('depth'), range: { mode: 'current' }, multiCamera: true, cameraIds: IDS });
+  check(
+    'Gleichnamige Kameras und Namen, die wie ein Durchlauf heißen, ergeben eindeutige, unverwechselbare Ordner',
+    probe.kameras.map((k) => k.folder).join() === 'kamera_1,kamera_depth,kamera_depth_2' && 'kamera_depth/depth/frame_000002.png' in probe.files && 'kamera_depth_2/depth/frame_000002.png' in probe.files,
+    probe.kameras.map((k) => `${k.name} → ${k.folder}/`).join(', '),
+  );
+  await h.ev(([a, b]) => {
+    window.__previs.store.renameNode(a, 'Seite');
+    window.__previs.store.renameNode(b, 'Von oben');
+  }, [k2, k3]);
+
+  // --- Direkt an ComfyUI: je Kamera eine Ansicht, die Node wählt über „kamera“ -----------------------
+  const python = pythonFuerBridge();
+  if (!python) {
+    h.log('Kein Python mit numpy, Pillow und aiohttp gefunden (PREVIS_BRIDGE_PYTHON) – die Übertragung mehrerer Kameras an den Bridge-Server und die Kamerawahl der Node entfallen.');
+  } else {
+    const wirt = await starteWirt(python);
+    try {
+      await stelleEin({ passes: NUR('rgb', 'depth', 'mask'), range: { mode: 'all' }, multiCamera: true, cameraIds: IDS, video: { enabled: false }, target: 'comfyui' });
+      await h.ev((adresse) => window.__previs.bridge.updateBridgeSettings({ address: adresse, channel: 'Kameras', token: '', run: false }), wirt.info.bridge);
+      await h.tid('open-export').click();
+      await page.waitForSelector('[data-testid="export-dialog"]');
+      await page.waitForSelector('[data-testid="bridge-status"][data-state="ok"]', { timeout: 30000 });
+      fuss = await text('export-summary');
+      const JE_KAMERA_BRIDGE = 3 * 6 + 2;
+      check('Ziel „ComfyUI“ mit drei Kameras: Der Dialog kündigt die Übertragung je Kamera an', fuss.includes(`${3 * JE_KAMERA_BRIDGE + 2} Dateien`) && fuss.includes('3 Kameras') && fuss.includes('direkt an ComfyUI') && (await text('export-start')) === 'An ComfyUI senden', fuss);
+      await h.ev(() => window.__previs.exportFlow.resetExportState());
+      await h.wait(150);
+      await h.tid('export-start').click();
+      await page.waitForSelector('[data-testid="export-result"]', { timeout: 240000 });
+      const gesendet = await text('export-result');
+      check(
+        'Senden: „Übertragung abgeschlossen“ – das Ergebnis nennt die drei Kameras und das Feld „kamera“ der Node',
+        (await h.tid('export-result').getAttribute('data-status')) === 'done' && (await h.tid('export-result').getAttribute('data-revision')) === '000001' && gesendet.includes('Kanal „kameras“ · Stand 000001') && (await h.tid('export-result-cameras').count()) === 1 &&
+          gesendet.includes('3 Kameras („Kamera 1“, „Seite“, „Von oben“)') && gesendet.includes('kamera'),
+        gesendet.slice(0, 240),
+      );
+      const standOrdner = path.join(wirt.info.ablage, 'kameras', '000001');
+      const liste = (ordner) => (fs.existsSync(ordner) ? fs.readdirSync(ordner).sort() : []);
+      check(
+        'Im Eingabeordner von ComfyUI liegt der Stand mit je einem Ordner je Kamera – vollständig, samt Übersicht und Manifest',
+        ORDNER.every((o) => ['rgb', 'depth', 'mask_figuren'].every((d) => liste(path.join(standOrdner, o, d)).length === 6) && liste(path.join(standOrdner, o)).includes('metadata.json')) && ['LIESMICH.txt', 'manifest.json', 'metadata.json'].every((n) => liste(standOrdner).includes(n)) &&
+          liste(path.join(wirt.info.ablage, '.staging')).length === 0,
+        liste(standOrdner).join(', '),
+      );
+      const manifest = JSON.parse(fs.readFileSync(path.join(standOrdner, 'manifest.json'), 'utf8'));
+      check(
+        'Das Manifest führt je Kamera eine Ansicht mit eigenem Ordner und denselben Durchläufen',
+        manifest.views.length === 3 && manifest.views.map((x) => x.folder).join() === ORDNER.join() && manifest.views.map((x) => x.camera.name).join() === 'Kamera 1,Seite,Von oben' && manifest.views.every((x) => x.passes.map((p) => p.id).join() === 'rgb,depth,mask') && manifest.frames.join() === '0,1,2,3,4,5',
+        manifest.views.map((x) => `${x.camera.name} → ${x.folder}/`).join(', '),
+      );
+      const soll = (ordner, durchlauf, summe) => FRAMES.map((f) => summe(fs.readFileSync(path.join(standOrdner, ordner, ...bildName(durchlauf, f).split('/')))));
+      const laufMit = async (kamera) => fuehreAus(wirt, ['rgb', 'mask', 'frame_count', 'info'], bridgeWorkflow('Kameras', ['rgb', 'mask', 'frame_count', 'info'], { kamera }));
+      const rgbSoll = ORDNER.map((o) => soll(o, 'rgb', farbSumme));
+      let lauf = await laufMit('');
+      check(
+        'Node „Previs Bridge“ mit leerem Feld „kamera“: liefert die erste Kamera – sechs Bilder in der Reihenfolge der Frames',
+        lauf.fehler === null && lauf.werte.rgb.shape.join() === '6,360,640,3' && lauf.werte.rgb.sha8.join() === rgbSoll[0].join() && lauf.werte.frame_count === 6 && String(lauf.werte.info).includes('Kamera „Kamera 1“') && new Set(rgbSoll.flat()).size === 18,
+        lauf.fehler ?? String(lauf.werte.info),
+      );
+      lauf = await laufMit('Von oben');
+      check(
+        'Feld „kamera“ mit dem Namen der Kamera: Bilder und Maske stammen von „Von oben“',
+        lauf.fehler === null && lauf.werte.rgb.sha8.join() === rgbSoll[2].join() && lauf.werte.mask.sha8.join() === soll('von_oben', 'mask_figuren', grauSumme).join() && String(lauf.werte.info).includes('Kamera „Von oben“'),
+        lauf.fehler ?? String(lauf.werte.info),
+      );
+      const perOrdner = await laufMit('seite');
+      const perNummer = await laufMit('3');
+      check(
+        'Die Kamera lässt sich auch über ihren Ordner oder ihre laufende Nummer wählen',
+        perOrdner.fehler === null && perOrdner.werte.rgb.sha8.join() === rgbSoll[1].join() && perNummer.fehler === null && perNummer.werte.rgb.sha8.join() === rgbSoll[2].join(),
+        perOrdner.fehler ?? perNummer.fehler ?? '',
+      );
+      lauf = await laufMit('Kran');
+      check(
+        'Eine Kamera, die der Stand nicht enthält, ergibt eine verständliche Fehlermeldung mit den vorhandenen Namen',
+        lauf.fehler !== null && lauf.fehler.includes('„Kran“') && ['„Kamera 1“', '„Seite“', '„Von oben“'].every((t) => lauf.fehler.includes(t)),
+        lauf.fehler ?? 'kein Fehler',
+      );
+      // Zwei Nodes im selben Workflow: zwei Kameras desselben Stands nebeneinander
+      const beide = {
+        1: { class_type: 'PrevisBridge', inputs: { kanal: 'Kameras', stand: 'aktuell', maske: '', kamera: 'Kamera 1' } },
+        3: { class_type: 'PrevisBridge', inputs: { kanal: 'Kameras', stand: 'aktuell', maske: '', kamera: 'Seite' } },
+        2: { class_type: 'MiniSink', inputs: { wert1: ['1', 0], wert2: ['3', 0] } },
+      };
+      const antwort = await wirtAnfrage(wirt, '/mini/prompt', { prompt: beide });
+      const zwei = antwort.ok ? antwort.results['2'] : null;
+      check(
+        'Zwei Nodes im selben Workflow liefern zwei Kameras desselben Stands nebeneinander',
+        !!zwei && zwei.wert1.sha8.join() === rgbSoll[0].join() && zwei.wert2.sha8.join() === rgbSoll[1].join(),
+        antwort.ok ? '' : antwort.error.message,
+      );
+      await page.keyboard.press('Escape');
+      await h.wait(250);
+    } finally {
+      await wirt.stop();
+      await stelleEin({ target: 'zip' });
+    }
+  }
+  if ((await zustand(h)).dialog) await h.ev(() => window.__previs.store.setDialog(null));
+
+  // --- Speichern und Öffnen; Kamera löschen ------------------------------------------------------------
+  await stelleEin({ passes: NUR('rgb'), range: { mode: 'current' }, multiCamera: true, cameraIds: [k3, k1, k2], target: 'zip' });
+  await setzeFrame(h, 2);
+  const vorSpeichern = await h.exportiere({});
+  await speichernUndOeffnen(page, h, 'kameraprobe.previs');
+  await setzeFrame(h, 2);
+  wahl = await einstellungen();
+  const nachOeffnen = await h.exportiere({});
+  const bildVon = (r, ordner) => r.files[`${ordner}/rgb/frame_000002.png`];
+  check(
+    'Speichern und Öffnen: Modus und angekreuzte Kameras bleiben erhalten, der Export liefert dieselben Bilder',
+    wahl.multiCamera === true && wahl.cameraIds.join() === [k3, k1, k2].join() && nachOeffnen.kameras.map((k) => k.folder).join() === ORDNER.join() &&
+      ORDNER.every((o) => !!bildVon(nachOeffnen, o) && !!bildVon(vorSpeichern, o) && H.puffer(bildVon(nachOeffnen, o)).equals(H.puffer(bildVon(vorSpeichern, o)))),
+    `${wahl.cameraIds.length} Kameras angekreuzt, Ordner ${nachOeffnen.kameras.map((k) => k.folder).join(', ')}`,
+  );
+  await h.ev((id) => window.__previs.store.deleteNodes([id]), k3);
+  await h.wait(200);
+  wahl = await einstellungen();
+  const zuZweit = await h.exportiere({});
+  check(
+    'Eine gelöschte Kamera verschwindet aus der Auswahl; exportiert werden die übrigen',
+    wahl.cameraIds.join() === [k1, k2].join() && zuZweit.kameras.map((k) => k.folder).join() === 'kamera_1,seite' && !Object.keys(zuZweit.files).some((n) => n.startsWith('von_oben/')),
+    zuZweit.kameras.map((k) => k.name).join(' · '),
+  );
+  await h.ev(() => window.__previs.store.undo());
+  await h.wait(200);
+  check('Rückgängig stellt Kamera und Auswahl wieder her', (await einstellungen()).cameraIds.join() === [k3, k1, k2].join() && (await kameraListe()).includes(k3));
+
+  // Eine angekreuzte Kamera: dasselbe Paket wie im Modus „Eine Kamera“
+  const eine = await h.exportiere({ passes: NUR('rgb', 'depth', 'pose'), range: { mode: 'all' }, multiCamera: true, cameraIds: [k2] });
+  const klassisch = await h.exportiere({ passes: NUR('rgb', 'depth', 'pose'), range: { mode: 'all' }, multiCamera: false, cameraId: k2 });
+  const anders = H.abweichendeDateien(eine.files, klassisch.files).filter((n) => n !== 'metadata.json');
+  const m1 = json(eine.files['metadata.json']);
+  const m2 = json(klassisch.files['metadata.json']);
+  delete m1.createdAt;
+  delete m2.createdAt;
+  check(
+    'Mit genau einer angekreuzten Kamera entsteht dasselbe Paket wie im Modus „Eine Kamera“: keine Kameraordner, keine Übersicht',
+    anders.length === 0 && eine.kameras.length === 1 && eine.kameras[0].folder === '' && H.vergleiche(m1, m2).length === 0 && m1.cameraSet === undefined && m1.format === 'previs-studio-export' && Object.keys(eine.files).length === 3 * 6 + 6 + 2,
+    anders.join(', ') || `${Object.keys(eine.files).length} Dateien`,
+  );
+
+  // Zurück zu „Eine Kamera“: Die Auswahl bleibt für später erhalten
+  await stelleEin({ passes: NUR('rgb', 'depth'), range: { mode: 'all' }, multiCamera: true, cameraIds: [k1, k2, k3] });
+  await h.tid('open-export').click();
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  await h.tid('export-camera-mode-single').click();
+  await h.wait(250);
+  const zurueck = await einstellungen();
+  const einzelText = await text('export-files');
+  await h.tid('export-camera-mode-multi').click();
+  await h.wait(250);
+  check(
+    'Zurück zu „Eine Kamera“ exportiert wieder ohne Kameraordner; die angekreuzten Kameras bleiben für das nächste Umschalten erhalten',
+    zurueck.multiCamera === false && zurueck.cameraIds.length === 3 && !einzelText.includes('kamera_1/') && (await h.tid('export-camera').count()) === 0 && (await einstellungen()).multiCamera === true && (await text('export-files')).includes('kamera_1/'),
+    einzelText.slice(0, 80),
+  );
+  await page.keyboard.press('Escape');
+  await h.wait(200);
+}
+
 const ABSCHNITTE = [
   { titel: 'Importierte Skelette posieren, Gelenke von Hand zuordnen', lauf: rigs },
   { titel: 'Kurveneditor: Wertverlauf bearbeiten, Übergänge formen', lauf: kurven },
@@ -2554,6 +3123,7 @@ const ABSCHNITTE = [
   { titel: 'Weitere Importformate: FBX und OBJ', lauf: formate },
   { titel: 'Konturen, Lineart und Canny exportieren', lauf: linien },
   { titel: 'Direkte Übertragung an ComfyUI (Bridge-Node)', lauf: bridge },
+  { titel: 'Mehrere Kameras in einem Exportlauf', lauf: kameras },
 ].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
 
 async function main() {

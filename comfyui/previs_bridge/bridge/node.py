@@ -373,7 +373,7 @@ class PrevisBridge:
             },
             "optional": {
                 "maske": ("STRING", {"default": "", "tooltip": "Name der Maskenebene für den Ausgang »mask«. Leer: die erste Ebene des Stands."}),
-                "kamera": ("STRING", {"default": "", "tooltip": "Name der Kamera, wenn der Stand mehrere enthält. Leer: die erste Kamera."}),
+                "kamera": ("STRING", {"default": "", "tooltip": "Kamera, wenn der Stand mehrere enthält: Name, Ordner oder laufende Nummer (1, 2, …). Leer: die erste Kamera."}),
             },
             "hidden": {"prompt": "PROMPT", "unique_id": "UNIQUE_ID"},
         }

@@ -7,7 +7,7 @@ Provides the reference images that the 3D editor **Previs Studio** last sent to 
 - **kanal** (channel) – the channel the editor sends to (default `standard`). Several channels keep several scenes or projects apart.
 - **stand** (revision) – `aktuell` uses the most recently sent revision. A number such as `000012` keeps a specific revision.
 - **maske** (mask layer) – name of the mask layer for the `mask` output. Empty: the first layer of the revision.
-- **kamera** (camera) – name of the camera if a revision contains several. Empty: the first camera.
+- **kamera** (camera) – the camera if a revision contains several: its name, its folder or its running number (`1`, `2`, …, in scene-tree order). Empty: the first camera. One node outputs the images of one camera – for several cameras in the same workflow add one node per camera; they use the same revision.
 
 ## Outputs
 

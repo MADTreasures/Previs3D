@@ -133,6 +133,13 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   einen Ordner; je Durchlauf ein eigener Unterordner, dazu `metadata.json` und `LIESMICH.txt`.
 - Alle Durchläufe eines Frames stammen aus demselben Szenenzustand mit derselben Kamera und
   Auflösung; Daten-Durchläufe enthalten weder Raster, Gizmos, Auswahlrahmen noch Tone-Mapping.
+- **Mehrere Kameras in einem Exportlauf:** Im Exportdialog lassen sich unter „Mehrere Kameras“
+  beliebig viele Kameras der Szene ankreuzen. Jede erhält alle Durchläufe (samt Pose-JSON und
+  Vorschauvideo) in einem eigenen Ordner mit eigener `metadata.json` – je Frame aus demselben
+  Szenenzustand, mit derselben Bildgröße und Bildrate, in der Reihenfolge des Szenenbaums. Jeder
+  Kameraordner entspricht Byte für Byte dem Einzelexport dieser Kamera; eine Übersicht im obersten
+  Ordner nennt Kameras und Ordner. Die Vorschau im Dialog zeigt wahlweise jede der angekreuzten
+  Kameras; „An Szene anpassen“ bestimmt den Tiefenbereich über alle hinweg.
 - **Vorschauvideo:** Für Sequenzen entsteht auf Wunsch je Durchlauf eine Videodatei (MP4 mit
   H.264 oder WebM mit VP9) aus genau den exportierten Bildern, mit der Bildrate der Timeline;
   wahlweise zusätzlich zu den Bildfolgen oder allein als einzelne Datei.
@@ -159,6 +166,8 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   nicht erneut.
 - Auf Wunsch startet das Senden den in ComfyUI geöffneten Workflow. Abbrechen verwirft die
   angefangene Übertragung.
+- Mehrere Kameras in einer Übertragung: Ein Stand enthält dann je Kamera eine Ansicht. Welche die
+  Node ausgibt, bestimmt ihr Feld `kamera` (Name, Ordner oder laufende Nummer; leer = die erste).
 - Bridge-Server mit eigenem Port (Vorgabe `127.0.0.1:8189`) und denselben Adressen auf dem Port
   von ComfyUI; Zugriff nur für Seiten dieses Rechners, darüber hinaus mit freigegebener Herkunft
   und Zugangsschlüssel.
@@ -181,7 +190,6 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 | Lichter und Kameras aus Modelldateien übernehmen | Werden beim Import ausgelassen und im Importbericht genannt. |
 | Finger- und Gesichtssteuerung | Hände und Gesicht der Gliederpuppe sind starr; es gibt keine Finger- und Gesichtsgelenke. |
 | Hand- und Gesichtspunkte im Pose-Export | Nur die 18 Körperpunkte; `hand_*` und `face_keypoints_2d` bleiben leer. |
-| Mehrere Kameras in einem Exportlauf | Ein Lauf verwendet eine Kamera; für weitere Kameras erneut exportieren. |
 | Schärfentiefe und weitere Bildeffekte | Nicht enthalten. |
 
 ## 3. Bekannte Grenzen
@@ -241,6 +249,12 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - **Canny** hängt am Farbbild: Schattenränder, Texturen und Bildrauschen an schwachen Kanten
   können von Frame zu Frame flackern. Das liegt am Verfahren, nicht am Export.
 - Höchstens 8192 Bildpunkte je Seite.
+- **Mehrere Kameras:** Bildgröße, Bildformat, Bildrate, Frames, Durchläufe, Tiefengrenzen und
+  Maskenebenen gelten für alle Kameras eines Exportlaufs gemeinsam; unterschiedliche Bildgrößen je
+  Kamera brauchen getrennte Exporte. Rechenzeit und Speicherplatz wachsen mit der Zahl der
+  Kameras. Für Vorschauvideos arbeitet je Kamera und Durchlauf ein Video-Encoder gleichzeitig;
+  geprüft wurde das mit drei Kameras – wie viele ein Browser zugleich zulässt, hängt von Browser
+  und Rechner ab.
 - Das Vorschauvideo wird mit den Video-Encodern des Browsers kodiert (WebCodecs). Welche Formate
   und Bildgrößen möglich sind, hängt von Browser und Rechner ab; der Dialog zeigt es vor dem Start
   an. H.264 steht nicht überall und oft nicht für sehr große Bilder zur Verfügung – „Automatisch“
@@ -257,8 +271,8 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Das Custom-Node-Paket wurde nicht in einer echten ComfyUI-Installation ausgeführt (siehe
   Abschnitt 4). Welche Schnittstellen von ComfyUI es voraussetzt und welche es nur nutzt, wenn
   sie vorhanden sind, steht in [COMFYUI.md](COMFYUI.md#stand-der-prüfung).
-- Eine Übertragung enthält eine Kamera; die Node hat bereits ein Feld `kamera` für Stände mit
-  mehreren.
+- Eine Node gibt die Bilder einer Kamera aus. Enthält ein Stand mehrere Kameras, braucht ein
+  Workflow je Kamera eine Node mit dem passenden Feld `kamera`.
 - Übertragen werden PNG-Folgen, keine Videos. Je Kanal bleiben die drei neuesten Stände im
   Eingabeordner von ComfyUI liegen (einstellbar); lange Sequenzen in hoher Auflösung brauchen
   dort entsprechend Platz.
@@ -297,12 +311,12 @@ Alle Angaben stammen aus Läufen auf dem ausgelieferten Stand (Linux, Node 22).
 | Prüfung | Befehl | Ergebnis |
 | --- | --- | --- |
 | Typprüfung | `npm run typecheck` | ohne Meldungen |
-| Modultests | `npm test` | 270 Tests in 12 Dateien bestanden |
+| Modultests | `npm test` | 279 Tests in 12 Dateien bestanden |
 | Produktions-Build | `npm run build` | erfolgreich |
-| Abnahmeprüfung im Browser | `npm run test:abnahme` | 119 Einzelprüfungen, 0 Fehler |
+| Abnahmeprüfung im Browser | `npm run test:abnahme` | 120 Einzelprüfungen, 0 Fehler |
 | Importprüfung im Browser | `npm run test:import` | 78 Einzelprüfungen, 0 Fehler (11 Fälle) |
 | Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 148 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
-| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 255 Einzelprüfungen, 0 Fehler (7 Abschnitte) |
+| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 302 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
 | Custom-Node-Paket „Previs Bridge“ ohne ComfyUI | `npm run test:bridge` | 45 Python-Tests des Pakets bestanden (mit PyTorch 2.15 und ohne PyTorch), 11 Tests der Oberflächenerweiterung bestanden |
 
 Die vier Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
@@ -325,11 +339,11 @@ Grafikkarte.
 | 7 | Fünf Sekunden bei 24 FPS ergeben genau 120 Frames pro Durchlauf | Sequenzexport über den Dialog; ZIP ausgewertet: 120 Bilder je Ordner, lückenlose Nummerierung, Auflösung, Metadaten | erfüllt (19/19) |
 | 8 | RGB, Depth und Masken zeigen dieselbe Szene zum selben Zeitpunkt mit deckungsgleichem Bildausschnitt | Masken und Depth pixelweise gegen die Objekt-IDs, Pose-Punkte gegen berechnete Bildorte – in allen 120 Frames | erfüllt (15/15) |
 | 9 | Eine vorhandene GLB-Animation wird beim Scrubben und beim Export zum richtigen Zeitpunkt ausgewertet | Knochenlage beim Scrubben, bei der Wiedergabe und in allen 120 exportierten Frames gegen die berechnete Clip-Zeit | erfüllt (8/8) |
-| 10 | Nicht verfügbare Funktionen sind klar als ausstehend gekennzeichnet | Funktionsübersicht, Menüs, Bibliothek und Exportdialog auf die Marke „ausstehend“ geprüft; nichts davon ist auslösbar. Was inzwischen umgesetzt ist (direkte Übertragung an ComfyUI), trägt die Marke nicht mehr und ist benutzbar | erfüllt (10/10) |
+| 10 | Nicht verfügbare Funktionen sind klar als ausstehend gekennzeichnet | Funktionsübersicht, Menüs, Bibliothek und Exportdialog auf die Marke „ausstehend“ geprüft; nichts davon ist auslösbar. Was inzwischen umgesetzt ist (direkte Übertragung an ComfyUI, Export mit mehreren Kameras), trägt die Marke nicht mehr und ist benutzbar | erfüllt (11/11) |
 
 In den Zahlen der Kriterien 4 und 7 stecken drei Zusatzprüfungen: das Wiederherstellen des
 Arbeitsstands samt Modellen nach dem Neuladen der Seite und das Abbrechen eines laufenden Exports
-(keine Datei, Projekt unverändert, neuer Export sofort möglich). Die übrigen vier der 119
+(keine Datei, Projekt unverändert, neuer Export sofort möglich). Die übrigen vier der 120
 Einzelprüfungen gehören zu keinem Kriterium: drei sichern das Einrichten der Animation ab, auf der
 die Kriterien 6 bis 9 aufbauen, eine verlangt eine Browser-Konsole ohne Fehlermeldungen.
 
@@ -362,8 +376,9 @@ ganzen Lauf.
 | Weitere Importformate: FBX und OBJ | FBX (binär aus Blender 4.0, als Text aus Assimp 5.3) mit Skelett, zwei Clips und Textur – eingebettet, beigelegt oder im Unterordner; Knochenlage beider Clips gegen eine in Blender ausgewertete Referenz und gegen dieselbe Figur als GLB; Einheiten; Posieren; OBJ mit und ohne Materialdatei, mit PNG- und TGA-Textur; fehlende und beschädigte Begleitdateien; beschädigte, veraltete und leere Dateien; Ablegen von GLB, FBX und OBJ in einem Zug; Speichern und Öffnen | 49/49 |
 | Konturen, Lineart und Canny exportieren | Ordner und Bildformat; Linien nur an Objekträndern und lückenlos um jedes Objekt; keine Linie am Boden und am Horizont; innere Konturen der Figur ein und aus; Lineart enthält die Konturen und zusätzlich die Würfelkanten, die Kugel bleibt innen frei; Knickwinkel; Umkehren Bildpunkt für Bildpunkt; Linienstärke und ihr Mitwachsen mit der Auflösung; Canny Bildpunkt für Bildpunkt gegen `cv2.Canny` am exportierten RGB-Bild (zwei Schwellenpaare), ohne RGB-Durchlauf und mit transparentem RGB; Linien unabhängig von Licht, Farbe, Schatten und Hintergrund; Sequenz; `metadata.json` und `LIESMICH.txt`; Karten, Vorschaubilder und Einstellungen im Dialog, Einzelbild-Download; Speichern und Öffnen | 33/33 |
 | Direkte Übertragung an ComfyUI (Bridge-Node) | Menüeintrag und Ziel „ComfyUI“ im Exportdialog; Meldungen ohne Server und bei unbrauchbarer Adresse; Verbindungsstatus; Schreibweise der Kanäle; Übertragung einer Sequenz (fünf Bildordner mit je sechs Bildern, Pose-JSON, Metadaten): abgelegte Dateien und Manifest, bytegleich mit dem Export in den Arbeitsspeicher; Ausgänge der Node als PyTorch-Tensoren gegen die gesendeten PNG-Dateien (RGB, Pose, Konturen, 16-Bit-Tiefe, Maske), Reihenfolge der Frames, Bildrate, Bildzahl und Größe; Fehlermeldungen der Node (Kanal ohne Stand, fehlender Durchlauf); Meldung an die ComfyUI-Oberfläche; ein eingereihter Workflow behält seinen Stand, während der Editor einen neuen sendet; kein erneutes Laden ohne neuen Stand; Einzelbild; Start des Workflows auf Wunsch; Abbruch während der Übertragung; Projektdatei ohne Verbindungsdaten; Zugangsschlüssel (fehlend, falsch, richtig); Port von ComfyUI mit und ohne freigegebene Herkunft; Verhalten, wenn der Server während der Arbeit verschwindet | 54/54 |
+| Mehrere Kameras in einem Exportlauf | Umschalter „Eine Kamera | Mehrere Kameras“, Ankreuzliste mit Ordnernamen, „Alle ankreuzen“ und „Keine“, Hinweise und Dateiliste im Dialog; Vorschau je Kamera, Bildpunkt für Bildpunkt gleich dem Export dieser Kamera; Export von drei Kameras (eine mit Kamerafahrt) über den Dialog als ZIP mit Vorschauvideo je Kamera; Übersicht `metadata.json` und `LIESMICH.txt` des Pakets, Angaben je Kamera; jeder Kameraordner Datei für Datei bytegleich mit dem Export dieser einen Kamera (Bilder und Pose-JSON, 180 Dateien); Lage eines bewegten Objekts je Frame und Kamera gegen die berechnete Projektion; Pose-Punkte je Kamera; Tiefenbereich über alle angekreuzten Kameras anpassen; Ordnernamen bei gleichen und bei reservierten Namen; Übertragung an ComfyUI mit drei Ansichten, Auswahl in der Node über Name, Ordner und Nummer, Fehlermeldung bei unbekannter Kamera, zwei Nodes im selben Workflow; Speichern und Öffnen; Kamera löschen und Rückgängig; eine angekreuzte Kamera ergibt das gewohnte Paket | 47/47 |
 
-Die 255. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
+Die 302. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
 mit `cv2.Canny` braucht ein Python mit OpenCV (hier OpenCV 5.1.0, über `PREVIS_PYTHON` angegeben);
 ohne ein solches entfallen diese beiden Vergleiche, und der Lauf vermerkt das. Die Modultests
 vergleichen das Verfahren unabhängig davon mit gespeicherten OpenCV-Ergebnissen.

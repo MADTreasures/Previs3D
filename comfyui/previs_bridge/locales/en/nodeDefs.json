@@ -17,7 +17,7 @@
       },
       "kamera": {
         "name": "camera",
-        "tooltip": "Name of the camera if the revision contains several. Empty: the first camera."
+        "tooltip": "Camera if the revision contains several: name, folder or running number (1, 2, …). Empty: the first camera."
       }
     },
     "outputs": {

@@ -607,6 +607,8 @@ export function parseProject(input: string | unknown): ParsedProject {
     },
     target: oneOf(e.target, ['zip', 'folder', 'comfyui'] as const, eD.target),
     cameraId: isStr(e.cameraId) && doc.nodes[e.cameraId]?.type === 'camera' ? e.cameraId : null,
+    multiCamera: bool(e.multiCamera, eD.multiCamera),
+    cameraIds: [...new Set((Array.isArray(e.cameraIds) ? e.cameraIds : []).filter((id): id is string => isStr(id) && doc.nodes[id]?.type === 'camera'))],
   };
 
   doc.poseLibrary = (Array.isArray(data.poseLibrary) ? data.poseLibrary : [])

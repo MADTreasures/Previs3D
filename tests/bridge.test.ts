@@ -15,6 +15,8 @@ import {
   type BridgeAddress,
 } from '../src/bridge/settings';
 import { BridgeSink } from '../src/bridge/sink';
+import { makeCamera } from '../src/core/defaults';
+import { insertNode } from '../src/core/document';
 import { parseProject, serializeProject } from '../src/core/project/serialize';
 import { createSampleProject } from '../src/examples/sample';
 import { planExport, selectPasses } from '../src/export/plan';
@@ -379,6 +381,43 @@ describe('Exportziel ComfyUI', () => {
     // Das Manifest ist eine eigenständige Kopie: Der Plan lässt sich danach nicht mehr verfälschen.
     manifest.frames.push(99);
     expect(plan.frames).toHaveLength(5);
+  });
+
+  it('führt bei mehreren Kameras je Kamera eine Ansicht mit eigenem Ordner', () => {
+    const doc = createSampleProject();
+    const first = doc.nodes[doc.activeCameraId!];
+    const second = makeCamera('Nah dran');
+    const third = makeCamera('Nah dran');
+    insertNode(doc, second);
+    insertNode(doc, third);
+    const settings = structuredClone(doc.exportSettings);
+    settings.target = 'comfyui';
+    settings.passes = selectPasses('rgb', 'depth');
+    settings.range = { mode: 'custom', startFrame: 3, endFrame: 5 };
+    settings.multiCamera = true;
+    settings.cameraIds = [third.id, first.id, second.id];
+    const plan = planExport(doc, settings, 0);
+    expect(plan.problems).toEqual([]);
+    const manifest = buildBridgeManifest(doc, plan, settings);
+    expect(manifest.frames).toEqual([3, 4, 5]);
+    expect(manifest.views.map((view) => view.camera)).toEqual(plan.cameras.map((camera) => ({ id: camera.id, name: camera.name })));
+    expect(manifest.views.map((view) => view.folder)).toEqual(plan.cameras.map((camera) => camera.folder));
+    // Gleichnamige Kameras erhalten unterscheidbare Ordner; kein Ordner ist leer.
+    expect(new Set(manifest.views.map((view) => view.folder)).size).toBe(3);
+    expect(manifest.views.every((view) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(view.folder))).toBe(true);
+    expect(manifest.views.filter((view) => view.camera.name === 'Nah dran').map((view) => view.folder)).toEqual(['nah_dran', 'nah_dran_2']);
+    for (const view of manifest.views) {
+      expect(view.passes).toEqual([
+        { id: 'rgb', folder: 'rgb', alpha: false },
+        { id: 'depth', folder: 'depth', bitDepth: settings.depth.bitDepth },
+      ]);
+    }
+    // Die Übertragung enthält je Kamera Bilder, Metadaten und Liesmich – dazu die Übersicht.
+    expect(plan.totalFiles).toBe(3 * (2 * 3 + 2) + 2);
+    // Mit nur einer angekreuzten Kamera bleibt es beim bisherigen Aufbau ohne Kameraordner.
+    settings.cameraIds = [second.id];
+    const single = buildBridgeManifest(doc, planExport(doc, settings, 0), settings);
+    expect(single.views).toEqual([{ camera: { id: second.id, name: 'Nah dran' }, folder: '', passes: manifest.views[0].passes }]);
   });
 
   it('bleibt beim Speichern und Öffnen des Projekts erhalten; unbekannte Ziele fallen auf ZIP zurück', () => {

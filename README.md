@@ -131,7 +131,12 @@ einem nachgestellten ComfyUI (`comfyui/tests/mini_comfy.py`), sendet aus dem Exp
 vergleicht die Ausgänge der Node mit den gesendeten Bildern; dazu Verbindungsstatus,
 Fehlermeldungen, Zugangsschlüssel, Abbruch und der feste Stand je Workflow-Ausführung. Er braucht
 ein Python mit NumPy, Pillow und aiohttp (mit PyTorch liefert die Node echte Tensoren); ohne ein
-solches prüft er nur Dialog und Fehlermeldungen und vermerkt, dass die Übertragung entfällt. Mit
+solches prüft er nur Dialog und Fehlermeldungen und vermerkt, dass die Übertragung entfällt. Der
+Abschnitt zu mehreren Kameras exportiert drei Kameras in einem Lauf (eine davon mit Kamerafahrt)
+und vergleicht jeden Kameraordner Datei für Datei mit dem Export dieser einen Kamera, prüft die
+Lage eines bewegten Objekts je Frame und Kamera, die Übersicht des Pakets, Ordnernamen, das
+Anpassen des Tiefenbereichs über alle Kameras, die Auswahl im Dialog samt Vorschau und die
+Übertragung an ComfyUI mit Auswahl der Kamera in der Node. Mit
 `PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
 
 Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
@@ -202,8 +207,9 @@ Seit Version 0.2 lassen sich importierte Skelette posieren und Gelenke von Hand 
 Timeline hat einen Kurveneditor mit frei formbaren Übergängen, mehrere Animationsclips eines
 Modells lassen sich überblenden, der Export schreibt auf Wunsch ein Vorschauvideo (MP4 oder
 WebM), neben GLB und glTF werden FBX und OBJ importiert, der Export liefert zusätzlich
-Konturen, Lineart und Canny-Kanten, und das Custom-Node-Paket „Previs Bridge“ überträgt die
-Referenzen direkt an ComfyUI.
-Ausstehend sind unter anderem Finger- und Gesichtssteuerung mit Hand- und Gesichtspunkten und der
-Export mehrerer Kameras. Die vollständige Liste samt bekannter Grenzen steht in
+Konturen, Lineart und Canny-Kanten, das Custom-Node-Paket „Previs Bridge“ überträgt die
+Referenzen direkt an ComfyUI, und ein Exportlauf kann mehrere Kameras ausgeben – je Kamera ein
+Ordner mit allen Durchläufen.
+Ausstehend ist unter anderem die Finger- und Gesichtssteuerung mit Hand- und Gesichtspunkten. Die
+vollständige Liste samt bekannter Grenzen steht in
 [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md).

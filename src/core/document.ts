@@ -185,6 +185,7 @@ export function removeNodes(doc: ProjectDoc, ids: readonly string[]): string[] {
     doc.activeCameraId = orderedNodeIds(doc).find((id) => doc.nodes[id].type === 'camera') ?? null;
   }
   if (doc.exportSettings.cameraId && gone.has(doc.exportSettings.cameraId)) doc.exportSettings.cameraId = null;
+  if (doc.exportSettings.cameraIds.some((id) => gone.has(id))) doc.exportSettings.cameraIds = doc.exportSettings.cameraIds.filter((id) => !gone.has(id));
   for (const layer of doc.exportSettings.mask.layers) {
     layer.nodeIds = layer.nodeIds.filter((id) => !gone.has(id));
   }
@@ -405,6 +406,7 @@ export function repairDocument(doc: ProjectDoc): string[] {
     doc.activeCameraId = orderedNodeIds(doc).find((id) => doc.nodes[id].type === 'camera') ?? null;
   }
   for (const layer of doc.exportSettings.mask.layers) layer.nodeIds = layer.nodeIds.filter((id) => !!doc.nodes[id]);
+  doc.exportSettings.cameraIds = (doc.exportSettings.cameraIds ?? []).filter((id) => doc.nodes[id]?.type === 'camera');
   return notes;
 }
 

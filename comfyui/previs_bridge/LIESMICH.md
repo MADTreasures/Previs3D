@@ -50,7 +50,7 @@ Browserfenster geöffnet sein; abschaltbar in den Einstellungen von ComfyUI unte
 | `kanal` | Kanal, an den der Editor sendet (Vorgabe `standard`). Mehrere Kanäle trennen mehrere Szenen oder Projekte. Groß-/Kleinschreibung, Leerzeichen und Umlaute werden auf beiden Seiten gleich behandelt („Szene Ä 1“ → `szene_ae_1`). |
 | `stand` | `aktuell` verwendet den zuletzt gesendeten Stand. Eine Nummer wie `000012` hält einen bestimmten Stand fest. |
 | `maske` | Name der Maskenebene für den Ausgang `mask`. Leer: die erste Ebene des Stands. |
-| `kamera` | Name der Kamera, wenn ein Stand mehrere enthält. Leer: die erste Kamera. |
+| `kamera` | Kamera, wenn ein Stand mehrere enthält: ihr Name, ihr Ordner oder ihre laufende Nummer (`1`, `2`, …, in der Reihenfolge des Szenenbaums). Leer: die erste Kamera. |
 
 | Ausgang | Typ | Inhalt |
 | - | - | - |
@@ -107,6 +107,11 @@ Modelldateien fehlen, meldet ComfyUI beim Laden. Die Dateien entstehen aus
 - **Ablage:** `ComfyUI/input/previs_bridge/<kanal>/<stand>/` – mit demselben Aufbau wie ein
   Ordner-Export des Editors (`rgb/frame_000000.png`, `depth/…`, `metadata.json` …). Die Bilder
   lassen sich deshalb auch mit anderen Ladeknoten verwenden.
+- **Mehrere Kameras:** Sendet der Editor mehrere Kameras in einem Lauf, enthält der Stand je
+  Kamera einen Ordner mit allen Durchläufen (`<kamera>/rgb/…`, `<kamera>/depth/…`). Alle Kameras
+  zeigen je Frame denselben Szenenzustand und haben dieselbe Bildgröße, Bildrate und Bildzahl.
+  Eine Node gibt die Bilder einer Kamera aus (Feld `kamera`); für mehrere Kameras im selben
+  Workflow je Kamera eine Node anlegen – sie verwenden denselben Stand.
 - **Aufräumen:** Je Kanal bleiben die drei neuesten Stände liegen (`keep_revisions`), dazu
   jeder Stand, den ein eingereihter Workflow noch braucht.
 

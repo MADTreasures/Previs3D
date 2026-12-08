@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { unzipSync } from 'fflate';
 import type { CameraNode, ExportSettings, ProjectDoc } from '../src/core/types';
 import { createEmptyProject, defaultExportSettings, makeAssetInstance, makeCamera, makeFigure, makeGroup, makeLight, makePrimitive } from '../src/core/defaults';
-import { insertNode, orderedNodeIds, removeNodes } from '../src/core/document';
+import { insertNode, orderedNodeIds, removeNodes, repairDocument } from '../src/core/document';
+import { parseProject, serializeProject } from '../src/core/project/serialize';
 import { createSampleProject, createStarterProject } from '../src/examples/sample';
 import { encodeDepthValues } from '../src/export/exporter';
-import { EXPORT_FORMAT, EXPORT_SCHEMA_VERSION, buildMetadata, buildReadme, depthFormula, type CameraFrameState } from '../src/export/metadata';
+import { EXPORT_FORMAT, EXPORT_INDEX_FORMAT, EXPORT_SCHEMA_VERSION, buildExportIndex, buildIndexReadme, buildMetadata, buildReadme, depthFormula, type CameraFrameState, type IndexCamera } from '../src/export/metadata';
 import {
   OPENPOSE_COLORS,
   OPENPOSE_KEYPOINT_COUNT,
@@ -22,7 +23,22 @@ import {
   type PoseProjection,
   type ViewPoint,
 } from '../src/export/openpose';
-import { MAX_EXPORT_SIDE, METADATA_FILE, PASS_ORDER, README_FILE, buildObjectIdMap, objectIdColor, outputPath, planExport, resolveMaskLayers, selectPasses, slugify } from '../src/export/plan';
+import {
+  MAX_EXPORT_SIDE,
+  METADATA_FILE,
+  PASS_ORDER,
+  README_FILE,
+  buildObjectIdMap,
+  cameraFolders,
+  cameraPath,
+  objectIdColor,
+  outputPath,
+  planExport,
+  resolveExportCameras,
+  resolveMaskLayers,
+  selectPasses,
+  slugify,
+} from '../src/export/plan';
 import { FolderSink, MemorySink, ZipBlobSink, ZipFileSink, type DirectoryHandleLike, type FileHandleLike } from '../src/export/sinks';
 
 const allPasses = (settings: ExportSettings): ExportSettings => {
@@ -451,6 +467,278 @@ describe('metadata.json', () => {
     // Windows-Editor zeigt nur mit CR LF saubere Zeilen
     expect(readme.split('\r\n').length).toBeGreaterThan(8);
     expect(readme.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Mehrere Kameras in einem Exportlauf
+// ---------------------------------------------------------------------------
+
+/** Beispielszene mit drei weiteren Kameras; liefert sie in der Reihenfolge des Szenenbaums. */
+function withCameras(names: string[] = ['Totale', 'Nah', 'Von oben']): { doc: ProjectDoc; settings: ExportSettings; cameras: CameraNode[]; active: CameraNode } {
+  const { doc, settings } = sample();
+  const cameras = names.map((name) => {
+    const camera = makeCamera(name);
+    insertNode(doc, camera);
+    return camera;
+  });
+  return { doc, settings, cameras, active: doc.nodes[doc.activeCameraId!] as CameraNode };
+}
+
+describe('Mehrere Kameras in einem Exportlauf', () => {
+  it('lässt den Export mit einer Kamera unverändert: kein Kameraordner, dieselben Dateien', () => {
+    const { doc, settings, cameras, active } = withCameras();
+    const single = planExport(doc, settings, 0);
+    expect(single.cameras).toEqual([{ id: active.id, name: active.name, folder: '' }]);
+    expect(cameraPath(single.cameras[0], 'rgb/frame_000000.png')).toBe('rgb/frame_000000.png');
+
+    // Modus „Mehrere Kameras“ mit genau einer angekreuzten Kamera ergibt dasselbe Paket.
+    settings.multiCamera = true;
+    settings.cameraIds = [cameras[1].id];
+    const one = planExport(doc, settings, 0);
+    expect(one.problems).toEqual([]);
+    expect(one.cameras).toEqual([{ id: cameras[1].id, name: 'Nah', folder: '' }]);
+    expect(one.cameraId).toBe(cameras[1].id);
+    expect([one.imagesPerFrame, one.totalImages, one.totalFiles]).toEqual([single.imagesPerFrame, single.totalImages, single.totalFiles]);
+  });
+
+  it('nimmt die angekreuzten Kameras in der Reihenfolge des Szenenbaums – unabhängig von der Reihenfolge des Ankreuzens', () => {
+    const { doc, settings, cameras, active } = withCameras();
+    settings.multiCamera = true;
+    settings.cameraIds = [cameras[2].id, active.id, cameras[0].id];
+    const plan = planExport(doc, settings, 0);
+    const order = orderedNodeIds(doc).filter((id) => settings.cameraIds.includes(id));
+    expect(plan.cameras.map((c) => c.id)).toEqual(order);
+    expect(plan.cameraId).toBe(order[0]);
+    expect(plan.cameras.map((c) => c.folder)).toEqual(cameraFolders(order.map((id) => doc.nodes[id].name)));
+    expect(plan.cameras.find((c) => c.id === cameras[2].id)).toEqual({ id: cameras[2].id, name: 'Von oben', folder: 'von_oben' });
+    expect(cameraPath(plan.cameras[1], 'depth/frame_000012.png')).toBe(`${plan.cameras[1].folder}/depth/frame_000012.png`);
+    // Die Einzelwahl (`cameraId`) spielt im Modus „Mehrere Kameras“ keine Rolle – und umgekehrt.
+    settings.cameraId = cameras[1].id;
+    expect(planExport(doc, settings, 0).cameras.map((c) => c.id)).toEqual(order);
+    settings.multiCamera = false;
+    expect(planExport(doc, settings, 0).cameras.map((c) => c.id)).toEqual([cameras[1].id]);
+    expect(resolveExportCameras(doc, settings)).toEqual(planExport(doc, settings, 0).cameras);
+  });
+
+  it('vergibt sichere, eindeutige Ordnernamen, die nicht mit den Ordnern der Durchläufe kollidieren', () => {
+    expect(cameraFolders(['Kamera', 'Kamera', 'Kamera 2'])).toEqual(['kamera', 'kamera_2', 'kamera_2_2']);
+    expect(cameraFolders(['Kamera 2', 'Kamera', 'Kamera'])).toEqual(['kamera_2', 'kamera', 'kamera_3']);
+    expect(cameraFolders(['RGB', 'Depth', 'pose', 'Pose Keypoints', 'Normal', 'Object ID', 'Contour', 'Lineart', 'Canny', 'Video'])).toEqual([
+      'kamera_rgb',
+      'kamera_depth',
+      'kamera_pose',
+      'kamera_pose_keypoints',
+      'kamera_normal',
+      'kamera_object_id',
+      'kamera_contour',
+      'kamera_lineart',
+      'kamera_canny',
+      'kamera_video',
+    ]);
+    expect(cameraFolders(['Mask Figuren', 'Totale (weit)', 'Übersicht Süd', '', '…', 'CON', 'lpt1'])).toEqual(['kamera_mask_figuren', 'totale_weit', 'uebersicht_sued', 'kamera', 'kamera_2', 'kamera_con', 'kamera_lpt1']);
+    // Dieselbe Regel wie beim Bridge-Server (comfyui/previs_bridge/bridge/store.py): gültiger Ordnername, nicht gesperrt.
+    const reserved = new Set(['con', 'prn', 'aux', 'nul', ...Array.from({ length: 9 }, (_, i) => `com${i + 1}`), ...Array.from({ length: 9 }, (_, i) => `lpt${i + 1}`)]);
+    const awkward = ['A'.repeat(80), '  ', '../..', 'a/b\\c', 'Ünïcödé 😀', 'aux', 'COM7', 'mask_', '0', '-x-'];
+    const folders = cameraFolders([...awkward, ...awkward]);
+    expect(new Set(folders).size).toBe(folders.length);
+    for (const folder of folders) {
+      expect(folder).toMatch(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+      expect(reserved.has(folder)).toBe(false);
+      expect(folder.startsWith('mask_')).toBe(false);
+    }
+  });
+
+  it('zählt Bilder und Dateien je Kamera und die Übersicht des Pakets dazu', () => {
+    const { doc, settings, cameras, active } = withCameras();
+    settings.passes = selectPasses('rgb', 'depth', 'pose');
+    settings.range = { mode: 'custom', startFrame: 0, endFrame: 9 };
+    settings.multiCamera = true;
+    settings.cameraIds = [active.id, cameras[0].id, cameras[1].id];
+    const plan = planExport(doc, settings, 0);
+    expect(plan.problems).toEqual([]);
+    expect(plan.cameras).toHaveLength(3);
+    expect(plan.outputs.map((o) => o.folder)).toEqual(['rgb', 'depth', 'pose']);
+    expect(plan.imagesPerFrame).toBe(3 * 3);
+    expect(plan.totalImages).toBe(3 * 3 * 10);
+    // je Kamera: 30 Bilder, 10 Pose-JSON, metadata.json und LIESMICH.txt – dazu die Übersicht (zwei Dateien)
+    expect(plan.totalFiles).toBe(3 * (30 + 10 + 2) + 2);
+
+    // Videos entstehen je Kamera; der Plan nennt sie einmal mit dem Pfad innerhalb der Kamera.
+    settings.video = { ...settings.video, enabled: true, passes: ['rgb', 'depth'], only: false };
+    const withVideo = planExport(doc, settings, 0);
+    expect(withVideo.videos.map((v) => v.base)).toEqual(['video/rgb', 'video/depth']);
+    expect(withVideo.totalFiles).toBe(3 * (30 + 10 + 2 + 2) + 2);
+    settings.video.only = true;
+    const onlyVideo = planExport(doc, settings, 0);
+    expect(onlyVideo.writeImages).toBe(false);
+    expect(onlyVideo.singleVideo).toBe(false);
+    expect(onlyVideo.totalFiles).toBe(3 * (2 + 2) + 2);
+    settings.video.passes = ['rgb'];
+    expect(planExport(doc, settings, 0).singleVideo).toBe(false);
+    settings.cameraIds = [cameras[0].id];
+    expect(planExport(doc, settings, 0).singleVideo).toBe(true);
+  });
+
+  it('speichert ein einzelnes Bild nur dann als einzelne Datei, wenn auch nur eine Kamera gewählt ist', () => {
+    const { doc, settings, cameras, active } = withCameras();
+    settings.passes = selectPasses('rgb');
+    settings.range = { ...settings.range, mode: 'current' };
+    settings.multiCamera = true;
+    settings.cameraIds = [active.id, cameras[0].id];
+    const two = planExport(doc, settings, 7);
+    expect(two.singleImage).toBe(false);
+    expect(two.totalImages).toBe(2);
+    expect(two.totalFiles).toBe(2 * (1 + 2) + 2);
+    settings.cameraIds = [cameras[0].id];
+    const one = planExport(doc, settings, 7);
+    expect(one.singleImage).toBe(true);
+    expect(one.totalFiles).toBe(1);
+  });
+
+  it('nennt verständlich, wenn keine Kamera angekreuzt ist', () => {
+    const { doc, settings, cameras } = withCameras();
+    settings.multiCamera = true;
+    settings.cameraIds = [];
+    const none = planExport(doc, settings, 0);
+    expect(none.cameras).toEqual([]);
+    expect(none.cameraId).toBeNull();
+    expect(none.problems.join(' ')).toMatch(/keine Kamera angekreuzt/);
+    // Kennungen, die keine Kamera (mehr) bezeichnen, zählen nicht.
+    const light = makeLight('spot');
+    insertNode(doc, light);
+    settings.cameraIds = ['cam_gibtesnicht', light.id];
+    expect(planExport(doc, settings, 0).problems.join(' ')).toMatch(/keine Kamera angekreuzt/);
+    settings.cameraIds = ['cam_gibtesnicht', cameras[0].id];
+    expect(planExport(doc, settings, 0).cameras.map((c) => c.id)).toEqual([cameras[0].id]);
+    // Ganz ohne Kamera in der Szene bleibt es bei der bekannten Meldung.
+    const empty = createEmptyProject('Leer');
+    removeNodes(
+      empty,
+      Object.values(empty.nodes)
+        .filter((node) => node.type === 'camera')
+        .map((node) => node.id),
+    );
+    const noCamera = planExport(empty, { ...structuredClone(empty.exportSettings), multiCamera: true }, 0);
+    expect(noCamera.problems.join(' ')).toMatch(/Es gibt keine Ausgabekamera/);
+  });
+
+  it('vergisst gelöschte Kameras und übersteht Speichern und Öffnen', () => {
+    const { doc, cameras, active } = withCameras();
+    doc.exportSettings.multiCamera = true;
+    doc.exportSettings.cameraIds = [cameras[1].id, active.id, cameras[0].id];
+    const loaded = parseProject(serializeProject(doc)).doc;
+    expect(loaded.exportSettings.multiCamera).toBe(true);
+    expect(loaded.exportSettings.cameraIds).toEqual([cameras[1].id, active.id, cameras[0].id]);
+    expect(planExport(loaded, loaded.exportSettings, 0).cameras).toEqual(planExport(doc, doc.exportSettings, 0).cameras);
+
+    removeNodes(doc, [cameras[1].id]);
+    expect(doc.exportSettings.cameraIds).toEqual([active.id, cameras[0].id]);
+    expect(doc.exportSettings.multiCamera).toBe(true);
+
+    // Beim Öffnen fallen unbekannte Kennungen, doppelte Einträge und Nicht-Kameras weg.
+    const light = makeLight('spot');
+    insertNode(doc, light);
+    const raw = JSON.parse(serializeProject(doc));
+    raw.exportSettings.cameraIds = [cameras[0].id, 'cam_gibtesnicht', cameras[0].id, light.id, 42, active.id];
+    const cleaned = parseProject(JSON.stringify(raw)).doc;
+    expect(cleaned.exportSettings.cameraIds).toEqual([cameras[0].id, active.id]);
+
+    // Ältere Projekte kennen die Felder nicht: eine Kamera, nichts angekreuzt.
+    delete raw.exportSettings.cameraIds;
+    delete raw.exportSettings.multiCamera;
+    const old = parseProject(JSON.stringify(raw)).doc;
+    expect(old.exportSettings.multiCamera).toBe(false);
+    expect(old.exportSettings.cameraIds).toEqual([]);
+
+    // Die Reparatur eines Dokuments räumt ebenfalls auf.
+    doc.exportSettings.cameraIds = [light.id, 'cam_weg', cameras[2].id];
+    repairDocument(doc);
+    expect(doc.exportSettings.cameraIds).toEqual([cameras[2].id]);
+  });
+
+  it('beschreibt jede Kamera wie einen eigenen Export und legt eine Übersicht dazu', () => {
+    const { doc, settings, cameras, active } = withCameras();
+    settings.range = { mode: 'custom', startFrame: 0, endFrame: 4 };
+    settings.multiCamera = true;
+    settings.cameraIds = [active.id, cameras[0].id, cameras[2].id];
+    const plan = planExport(doc, settings, 0);
+    const perCamera = (plan.totalFiles - 2) / 3;
+    expect(Number.isInteger(perCamera)).toBe(true);
+
+    // metadata.json im Ordner einer Kamera: dieselbe Struktur wie beim Export einer Kamera, dazu der Verweis auf die Übersicht.
+    const input = {
+      doc,
+      settings,
+      plan,
+      camera: cameras[0],
+      cameraFrames: plan.frames.map((frame) => ({ frame, time: frame / plan.fps, position: [1, 2, 3], quaternion: [0, 0, 0, 1], fovVertical: cameras[0].fov, orthoHeight: cameras[0].orthoHeight }) as CameraFrameState),
+      objectIds: buildObjectIdMap(doc),
+      posePeople: [],
+      createdAt: '2026-01-02T03:04:05.000Z',
+      files: { count: perCamera - 1, bytes: 1000 },
+    };
+    const alone = buildMetadata(input) as Record<string, any>;
+    const inSet = buildMetadata({ ...input, cameraSet: { folder: plan.cameras[1].folder, position: 2, count: 3 } }) as Record<string, any>;
+    expect(alone.cameraSet).toBeUndefined();
+    expect(inSet.cameraSet).toMatchObject({ folder: 'totale', position: 2, count: 3, index: '../metadata.json' });
+    expect(inSet.format).toBe(EXPORT_FORMAT);
+    expect(inSet.camera.id).toBe(cameras[0].id);
+    expect(inSet.passes.rgb.files).toBe('rgb/frame_%06d.png');
+    expect(inSet.files).toEqual({ count: perCamera, bytesWithoutMetadata: 1000, metadata: METADATA_FILE });
+    const { cameraSet: _set, notes: setNotes, ...restInSet } = inSet;
+    const { notes: aloneNotes, ...restAlone } = alone;
+    expect(restInSet).toEqual(restAlone);
+    expect(setNotes).toHaveLength(aloneNotes.length + 1);
+    expect(setNotes.join(' ')).toMatch(/Alle Kameras dieses Exports zeigen je Frame denselben Szenenzustand/);
+
+    const readme = buildReadme({ doc, plan, settings, camera: cameras[0], cameraSet: { folder: 'totale', position: 2, count: 3 } });
+    expect(readme).toContain('Kamera: „Totale“ (Kamera 2 von 3 dieses Exports)');
+    expect(buildReadme({ doc, plan, settings })).not.toContain('Kamera 2 von 3');
+
+    // Übersicht im obersten Ordner
+    const order = plan.cameras.map((c) => doc.nodes[c.id] as CameraNode);
+    const indexCameras: IndexCamera[] = plan.cameras.map((planned, i) => ({ ...planned, node: order[i], videos: [], files: { count: perCamera, bytes: 2000 + i } }));
+    const index = buildExportIndex({ doc, settings, plan, cameras: indexCameras, createdAt: '2026-01-02T03:04:05.000Z', files: { count: plan.totalFiles - 1, bytes: 9999 } }) as Record<string, any>;
+    expect(index.format).toBe(EXPORT_INDEX_FORMAT);
+    expect(index.format).not.toBe(EXPORT_FORMAT);
+    expect(index.schemaVersion).toBe(EXPORT_SCHEMA_VERSION);
+    expect(index.resolution).toEqual({ width: plan.width, height: plan.height });
+    expect([index.fps, index.frames.count, index.frames.first, index.frames.last]).toEqual([24, 5, 0, 4]);
+    expect(index.cameras.map((c: { folder: string }) => c.folder)).toEqual(plan.cameras.map((c) => c.folder));
+    expect(index.cameras[1]).toMatchObject({
+      position: 2,
+      id: plan.cameras[1].id,
+      name: plan.cameras[1].name,
+      folder: plan.cameras[1].folder,
+      projection: 'perspective',
+      metadata: `${plan.cameras[1].folder}/metadata.json`,
+      readme: `${plan.cameras[1].folder}/LIESMICH.txt`,
+      videos: [],
+      files: { count: perCamera, bytes: 2001 },
+    });
+    expect(index.passes.map((p: { folder: string }) => p.folder)).toEqual(plan.outputs.map((o) => o.folder));
+    expect(index.passes[0].files).toBe('<kamera>/rgb/frame_%06d.png');
+    expect(index.layout.images).toBe('<kamera>/<durchlauf>/frame_%06d.png');
+    expect(index.layout.poseJson).toBe('<kamera>/pose_keypoints/frame_%06d.json');
+    expect(index.layout.videos).toBeNull();
+    expect(index.files).toEqual({ count: plan.totalFiles, bytesWithoutIndex: 9999, index: METADATA_FILE });
+    const text = JSON.stringify(index);
+    expect(JSON.parse(text)).toEqual(index);
+    expect(text).not.toMatch(/NaN|Infinity|undefined/);
+
+    const video = { file: 'video/rgb.mp4', pass: 'rgb', folder: 'rgb', container: 'mp4' as const, codec: 'avc', mimeType: 'video/mp4', width: 1280, height: 720, fps: 24, frames: 5, bytes: 4321 };
+    const withVideo = buildExportIndex({ doc, settings, plan, cameras: indexCameras.map((c) => ({ ...c, videos: [video] })), createdAt: 'x', files: { count: 1, bytes: 1 } }) as Record<string, any>;
+    expect(withVideo.cameras[2].videos).toEqual([`${plan.cameras[2].folder}/video/rgb.mp4`]);
+    expect(withVideo.layout.videos).toMatch(/^<kamera>\/video\//);
+
+    const overview = buildIndexReadme({ doc, plan, settings, cameras: indexCameras.map((c) => ({ ...c, videos: [video] })) });
+    expect(overview).toContain('mit 3 Kameras');
+    for (const camera of plan.cameras) expect(overview).toContain(`  ${camera.folder}/`);
+    for (const output of plan.outputs) expect(overview).toContain(`  ${output.folder}/`);
+    expect(overview).toContain('video/rgb.mp4');
+    expect(overview).toContain('Jeder Kameraordner ist für sich vollständig');
+    expect(overview.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
   });
 });
 

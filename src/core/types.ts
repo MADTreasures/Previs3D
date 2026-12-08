@@ -511,8 +511,16 @@ export interface ExportSettings {
    * und stehen deshalb nicht hier (siehe src/bridge/settings.ts).
    */
   target: ExportTarget;
-  /** Kamera für den Export; null = aktive Ausgabekamera. */
+  /** Kamera für den Export; null = aktive Ausgabekamera. Gilt, solange `multiCamera` aus ist. */
   cameraId: string | null;
+  /**
+   * Mehrere Kameras in einem Exportlauf: Jede Kamera aus `cameraIds` erhält alle Durchläufe –
+   * je Frame aus demselben Szenenzustand. Bei mehr als einer Kamera bekommt jede einen eigenen
+   * Ordner im Paket.
+   */
+  multiCamera: boolean;
+  /** Bei `multiCamera`: die gewählten Kameras. Exportiert wird in der Reihenfolge des Szenenbaums. */
+  cameraIds: string[];
 }
 
 export interface SavedPose {

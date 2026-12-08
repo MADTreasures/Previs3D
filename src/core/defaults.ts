@@ -92,6 +92,8 @@ export function defaultExportSettings(): ExportSettings {
     video: { enabled: false, format: 'auto', passes: ['rgb'], quality: 'medium', only: false },
     target: 'zip',
     cameraId: null,
+    multiCamera: false,
+    cameraIds: [],
   };
 }
 

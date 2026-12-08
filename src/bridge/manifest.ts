@@ -57,7 +57,6 @@ export function manifestPasses(plan: Pick<ExportPlan, 'outputs'>, settings: Pick
 }
 
 export function buildBridgeManifest(doc: ProjectDoc, plan: ExportPlan, settings: ExportSettings): BridgeManifest {
-  const camera = plan.cameraId ? doc.nodes[plan.cameraId] : undefined;
   return {
     format: BRIDGE_MANIFEST_FORMAT,
     version: BRIDGE_MANIFEST_VERSION,
@@ -67,12 +66,12 @@ export function buildBridgeManifest(doc: ProjectDoc, plan: ExportPlan, settings:
     width: plan.width,
     height: plan.height,
     frames: [...plan.frames],
-    views: [
-      {
-        camera: { id: plan.cameraId ?? '', name: camera?.name ?? 'Kamera' },
-        folder: '',
-        passes: manifestPasses(plan, settings),
-      },
-    ],
+    // Je Kamera des Exports eine Ansicht. Bei mehreren liegt jede in ihrem eigenen Ordner; die
+    // Node wählt sie über ihr Feld „kamera“ (Name, Ordner oder laufende Nummer).
+    views: plan.cameras.map((camera) => ({
+      camera: { id: camera.id, name: camera.name },
+      folder: camera.folder,
+      passes: manifestPasses(plan, settings),
+    })),
   };
 }
