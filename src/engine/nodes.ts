@@ -236,6 +236,7 @@ export class FigureObject extends NodeObject<FigureNode> {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       if (part.material === 'joint') mesh.userData.clayRole = 'joint';
+      mesh.userData.lineRegion = figureLineRegion(part.joint);
       this.skeleton.bones[part.joint].add(mesh);
       this.meshes.push(mesh);
     }
@@ -250,6 +251,19 @@ export class FigureObject extends NodeObject<FigureNode> {
     this.body.dispose();
     this.joint.dispose();
   }
+}
+
+/**
+ * Bereich eines Körperteils für Konturen und Lineart: Arme und Beine erhalten je Seite einen eigenen
+ * Bereich, Rumpf, Hals und Kopf bilden gemeinsam Bereich 0. Zwischen zwei Bereichen entsteht eine
+ * innere Kontur – auch dort, wo ein Arm am Körper anliegt und kein Tiefensprung zu messen ist.
+ */
+export function figureLineRegion(joint: JointId): number {
+  const side = joint.endsWith('_l') ? 0 : joint.endsWith('_r') ? 1 : -1;
+  if (side < 0) return 0;
+  if (joint.startsWith('upperarm') || joint.startsWith('forearm') || joint.startsWith('hand')) return 1 + side;
+  if (joint.startsWith('thigh') || joint.startsWith('shin') || joint.startsWith('foot')) return 3 + side;
+  return 0;
 }
 
 // ---------------------------------------------------------------------------

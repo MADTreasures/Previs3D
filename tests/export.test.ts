@@ -22,11 +22,11 @@ import {
   type PoseProjection,
   type ViewPoint,
 } from '../src/export/openpose';
-import { MAX_EXPORT_SIDE, METADATA_FILE, README_FILE, buildObjectIdMap, objectIdColor, outputPath, planExport, resolveMaskLayers, slugify } from '../src/export/plan';
+import { MAX_EXPORT_SIDE, METADATA_FILE, PASS_ORDER, README_FILE, buildObjectIdMap, objectIdColor, outputPath, planExport, resolveMaskLayers, selectPasses, slugify } from '../src/export/plan';
 import { FolderSink, MemorySink, ZipBlobSink, ZipFileSink, type DirectoryHandleLike, type FileHandleLike } from '../src/export/sinks';
 
 const allPasses = (settings: ExportSettings): ExportSettings => {
-  settings.passes = { rgb: true, depth: true, pose: true, mask: true, normal: true, objectId: true };
+  settings.passes = selectPasses('rgb', 'depth', 'pose', 'mask', 'normal', 'objectId');
   return settings;
 };
 
@@ -105,14 +105,14 @@ describe('Exportplan', () => {
   it('speichert genau ein Bild ohne weitere Dateien als einzelnes PNG', () => {
     const { doc, settings } = sample();
     settings.range.mode = 'current';
-    settings.passes = { rgb: true, depth: false, pose: false, mask: false, normal: false, objectId: false };
+    settings.passes = selectPasses('rgb');
     let plan = planExport(doc, settings, 57);
     expect(plan.frames).toEqual([57]);
     expect(plan.singleImage).toBe(true);
     expect(plan.totalFiles).toBe(1);
 
     // Pose mit Keypoint-JSON besteht aus zwei Dateien und ist deshalb kein Einzelbild
-    settings.passes = { rgb: false, depth: false, pose: true, mask: false, normal: false, objectId: false };
+    settings.passes = selectPasses('pose');
     plan = planExport(doc, settings, 57);
     expect(plan.singleImage).toBe(false);
     expect(plan.totalFiles).toBe(1 + 1 + 2);
@@ -132,7 +132,7 @@ describe('Exportplan', () => {
 
     const { doc } = sample();
     const none = structuredClone(doc.exportSettings);
-    none.passes = { rgb: false, depth: false, pose: false, mask: false, normal: false, objectId: false };
+    none.passes = selectPasses();
     expect(planExport(doc, none, 0).problems).toEqual(['Es ist kein Durchlauf ausgewählt.']);
 
     const depth = structuredClone(doc.exportSettings);
@@ -422,7 +422,7 @@ describe('metadata.json', () => {
     expect(meta.passes.normal.background).toEqual([128, 128, 255]);
 
     const only = structuredClone(doc.exportSettings);
-    only.passes = { rgb: false, depth: true, pose: false, mask: false, normal: false, objectId: false };
+    only.passes = selectPasses('depth');
     only.depth = { ...only.depth, invert: true, bitDepth: 16, curve: 'inverse' };
     const reduced = metadataFor(doc, only).meta;
     expect(Object.keys(reduced.passes)).toEqual(['depth']);

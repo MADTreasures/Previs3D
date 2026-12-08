@@ -350,6 +350,20 @@ export class Engine {
   }
 
   /**
+   * Kennbild für Konturen und Lineart: wie das Objekt-ID-Bild, die Farbe wird aber je Netz erfragt.
+   * So lassen sich neben den Objekten auch Bereiche eines Objekts unterscheiden (Arme, Beine und
+   * Rumpf einer Figur, siehe `lineRegion`). Hintergrund und Boden schwarz; der Boden verdeckt.
+   */
+  renderLineIds(camera: Camera, target: WebGLRenderTarget, colorOf: (nodeId: string, region: number) => readonly [number, number, number] | null): void {
+    this.dataPass(camera, target, [0, 0, 0], this.groundRole('occluder'), (mesh, nodeId, original) => {
+      if (!isSolidForData(original)) return null;
+      const region = typeof mesh.userData.lineRegion === 'number' ? mesh.userData.lineRegion : 0;
+      const c = nodeId ? colorOf(nodeId, region) : null;
+      return c ? this.flat.get(c[0], c[1], c[2], original) : this.flat.get(0, 0, 0, original);
+    });
+  }
+
+  /**
    * Normalenbild im Kameraraum: RGB = Normale · 0,5 + 0,5; Hintergrund (128, 128, 255).
    * Für den Boden gilt dasselbe wie beim Tiefenbild.
    */

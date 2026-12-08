@@ -4,13 +4,13 @@ import { defaultExportSettings } from '../src/core/defaults';
 import { parseProject, serializeProject } from '../src/core/project/serialize';
 import { createSampleProject } from '../src/examples/sample';
 import { buildMetadata, buildReadme, type VideoFileInfo } from '../src/export/metadata';
-import { VIDEO_FOLDER, buildObjectIdMap, planExport } from '../src/export/plan';
+import { VIDEO_FOLDER, buildObjectIdMap, planExport, selectPasses } from '../src/export/plan';
 import { describeTarget, imageToVideoRgba, resolveVideoTarget, videoEncodingAvailable, videoUnavailableMessage } from '../src/export/video';
 
 function sample(): { doc: ProjectDoc; settings: ExportSettings } {
   const doc = createSampleProject();
   const settings = structuredClone(doc.exportSettings);
-  settings.passes = { rgb: true, depth: true, pose: true, mask: false, normal: false, objectId: false };
+  settings.passes = selectPasses('rgb', 'depth', 'pose');
   return { doc, settings };
 }
 

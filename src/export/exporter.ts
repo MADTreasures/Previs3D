@@ -4,6 +4,7 @@ import { evaluateDocument } from '../core/animation/tracks';
 import { frameToTime } from '../core/timeline';
 import type { Engine } from '../engine/engine';
 import { createByteTarget } from '../engine/pipeline';
+import { canny, detectLines, drawLines, lineSupersampling, lineWidthPx, resolveLines, type LineSources } from './edges';
 import { buildMetadata, buildReadme, type CameraFrameState, type PosePersonInfo, type VideoFileInfo } from './metadata';
 import { drawPose, toOpenPoseJson } from './openpose';
 import { METADATA_FILE, PASS_FOLDERS, README_FILE, buildObjectIdMap, outputPath, type ExportPlan, type PassId, type PlannedVideo } from './plan';
@@ -23,6 +24,8 @@ import { VideoWriter, imageToVideoRgba, resolveVideoTarget, videoUnavailableMess
  *    aus genau diesem Zustand, mit derselben Kamera, Projektion und Auflösung.
  *  - Erst wenn alle Bilder eines Frames ausgelesen sind, wird kodiert und geschrieben.
  *  - Es liegt immer nur ein Frame im Arbeitsspeicher; die Dateien gehen sofort an das Ziel.
+ *  - Konturen und Lineart werden aus Objekt-IDs, Tiefe und Normalen desselben Frames berechnet,
+ *    Canny-Kanten aus dem Farbbild desselben Frames.
  *  - Vorschauvideos entstehen aus genau den Pixeln, die auch als PNG geschrieben werden; Bild i
  *    der Sequenz liegt im Video bei i ÷ Bilder pro Sekunde.
  */
@@ -167,6 +170,19 @@ export function encodeDepthValues(
   return out;
 }
 
+/**
+ * Wandelt das 24-Bit-Tiefenbild der Engine in den Kehrwert der Entfernung um (Zeilenfolge bleibt).
+ * Der Kehrwert ändert sich auf einer ebenen Fläche im perspektivischen Bild gleichmäßig von
+ * Bildpunkt zu Bildpunkt – Grundlage für die Suche nach Tiefensprüngen.
+ */
+export function decodeInverseDepth(pixels: Uint8Array, out: Float32Array, near: number, far: number): Float32Array {
+  const span = (far - near) / 16777215;
+  for (let i = 0, o = 0; o < out.length; i += 4, o++) {
+    out[o] = 1 / (near + (pixels[i] * 65536 + pixels[i + 1] * 256 + pixels[i + 2]) * span);
+  }
+  return out;
+}
+
 let poseCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
 
 function getPoseContext(width: number, height: number): OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D {
@@ -239,23 +255,44 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
   checkCancelled();
 
   const enabled = new Set(plan.outputs.map((o) => o.pass));
-  const objectIds = enabled.has('objectId') ? buildObjectIdMap(doc) : [];
+  const wantContour = enabled.has('contour');
+  const wantLineart = enabled.has('lineart');
+  const wantLines = wantContour || wantLineart;
+  const wantCanny = enabled.has('canny');
+  const objectIds = enabled.has('objectId') || wantLines ? buildObjectIdMap(doc) : [];
   const idColors = new Map(objectIds.map((entry) => [entry.id, entry.color] as const));
+  // Kennfarben für Konturen und Lineart: Rot und Grün tragen die Nummer des Objekts, Blau den Bereich darin.
+  const lineNumbers = new Map(objectIds.map((entry, index) => [entry.id, index + 1] as const));
+  const lineColor = (nodeId: string, region: number): [number, number, number] | null => {
+    const number = lineNumbers.get(nodeId);
+    return number === undefined ? null : [number & 255, (number >> 8) & 255, region & 255];
+  };
   const maskSets = plan.maskLayers.map((layer) => new Set(layer.resolvedIds));
   const needOcclusion = enabled.has('pose') && settings.pose.occlusion !== 'none';
 
   // Zielbilder: Farbbild (Kantenglättung übernimmt die Pipeline), Datenbild ohne Kantenglättung,
   // geglättetes Datenbild für Masken (optional) und Normalen.
   const targets: WebGLRenderTarget[] = [];
-  const make = (samples: number, depth: boolean): WebGLRenderTarget => {
-    const target = createByteTarget(width, height, engine.pipeline.clampSamples(samples), depth);
+  const make = (samples: number, depth: boolean, scale = 1): WebGLRenderTarget => {
+    const target = createByteTarget(width * scale, height * scale, engine.pipeline.clampSamples(samples), depth);
     targets.push(target);
     return target;
   };
-  const beautyTarget = enabled.has('rgb') ? make(0, false) : null;
+  const beautyTarget = enabled.has('rgb') || wantCanny ? make(0, false) : null;
   const dataTarget = make(0, true);
   const smoothTarget = enabled.has('normal') || (enabled.has('mask') && settings.mask.antialias) ? make(4, true) : null;
   const pixels = new Uint8Array(width * height * 4);
+
+  // Konturen und Lineart: Die Daten entstehen ohne Kantenglättung, bis Full HD in doppelter
+  // Auflösung. Geglättet wird erst beim Verkleinern des fertigen Linienbilds.
+  const lineScale = wantLines && lineSupersampling(width, height) === 2 && 2 * Math.max(width, height) <= engine.renderer.capabilities.maxTextureSize ? 2 : 1;
+  const lineWidth = width * lineScale;
+  const lineHeight = height * lineScale;
+  const lineTarget = wantLines ? (lineScale === 1 ? dataTarget : make(0, true, lineScale)) : null;
+  const lineSources: LineSources | null = wantLines
+    ? { width: lineWidth, height: lineHeight, ids: new Uint8Array(lineWidth * lineHeight * 4), inverseDepth: new Float32Array(lineWidth * lineHeight), normals: null }
+    : null;
+  const lineScratch = wantLines ? (lineScale === 1 ? pixels : new Uint8Array(lineWidth * lineHeight * 4)) : null;
 
   const cameraFrames: CameraFrameState[] = [];
   let posePeople: PosePersonInfo[] = [];
@@ -299,18 +336,29 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
       // --- 2. Alle Durchläufe aus diesem Zustand rendern und auslesen -----------------------
       const images: RawImage[] = [];
       let poseJson: string | null = null;
+      /** Farbbild mit deckendem Hintergrund (RGB, Zeilen von oben nach unten) – Grundlage der Canny-Kanten. */
+      let opaqueRgb: Uint8Array | null = null;
 
       if (beautyTarget) {
         engine.prepare(true);
-        engine.renderBeauty(camera, beautyTarget, settings.rgb.transparentBackground);
-        engine.readTarget(beautyTarget, pixels);
-        const channels = settings.rgb.transparentBackground ? 4 : 3;
-        images.push({
-          folder: PASS_FOLDERS.rgb,
-          path: outputPath(PASS_FOLDERS.rgb, frame),
-          image: { width, height, channels, bitDepth: 8, data: extractChannels(pixels, width, height, channels) },
-          options: { level, filter: 'adaptive', srgb: true },
-        });
+        if (enabled.has('rgb')) {
+          engine.renderBeauty(camera, beautyTarget, settings.rgb.transparentBackground);
+          engine.readTarget(beautyTarget, pixels);
+          const channels = settings.rgb.transparentBackground ? 4 : 3;
+          const data = extractChannels(pixels, width, height, channels);
+          if (channels === 3) opaqueRgb = data;
+          images.push({
+            folder: PASS_FOLDERS.rgb,
+            path: outputPath(PASS_FOLDERS.rgb, frame),
+            image: { width, height, channels, bitDepth: 8, data },
+            options: { level, filter: 'adaptive', srgb: true },
+          });
+        }
+        if (wantCanny && !opaqueRgb) {
+          engine.renderBeauty(camera, beautyTarget, false);
+          engine.readTarget(beautyTarget, pixels);
+          opaqueRgb = extractChannels(pixels, width, height, 3);
+        }
       }
 
       if (enabled.has('depth')) {
@@ -381,6 +429,44 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
           folder: PASS_FOLDERS.objectId,
           path: outputPath(PASS_FOLDERS.objectId, frame),
           image: { width, height, channels: 3, bitDepth: 8, data: extractChannels(pixels, width, height, 3) },
+          options: { level, filter: 'up' },
+        });
+      }
+
+      if (lineTarget && lineSources && lineScratch) {
+        engine.renderLineIds(camera, lineTarget, lineColor);
+        engine.readTarget(lineTarget, lineSources.ids);
+        // Tiefe über den gesamten Sichtbereich der Kamera – unabhängig von den Grenzen des Depth-Durchlaufs.
+        engine.renderOcclusionDepth(camera, lineTarget, node.near, node.far);
+        engine.readTarget(lineTarget, lineScratch);
+        decodeInverseDepth(lineScratch, lineSources.inverseDepth, node.near, node.far);
+        if (wantLineart) {
+          engine.renderNormal(camera, lineTarget, true);
+          engine.readTarget(lineTarget, lineScratch);
+          lineSources.normals = lineScratch;
+        }
+        const strokeWidth = lineWidthPx(width, height, settings.lines.width) * lineScale;
+        const lineImage = (pass: 'contour' | 'lineart', inner: boolean, creaseAngle: number | null): void => {
+          const mask = detectLines(lineSources, { inner, creaseAngle });
+          const data = resolveLines(drawLines(mask, lineWidth, lineHeight, strokeWidth), lineWidth, lineHeight, lineScale, settings.lines.invert);
+          images.push({
+            folder: PASS_FOLDERS[pass],
+            path: outputPath(PASS_FOLDERS[pass], frame),
+            image: { width, height, channels: 1, bitDepth: 8, data },
+            options: { level, filter: 'up' },
+          });
+        };
+        if (wantContour) lineImage('contour', settings.lines.innerContours, null);
+        if (wantLineart) lineImage('lineart', true, settings.lines.creaseAngle);
+        await yieldToBrowser();
+        checkCancelled();
+      }
+
+      if (wantCanny && opaqueRgb) {
+        images.push({
+          folder: PASS_FOLDERS.canny,
+          path: outputPath(PASS_FOLDERS.canny, frame),
+          image: { width, height, channels: 1, bitDepth: 8, data: canny(opaqueRgb, width, height, 3, settings.canny.low, settings.canny.high) },
           options: { level, filter: 'up' },
         });
       }

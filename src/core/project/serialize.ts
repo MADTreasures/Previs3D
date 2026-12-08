@@ -542,6 +542,8 @@ export function parseProject(input: string | unknown): ParsedProject {
   const poseSettings = isObject(e.pose) ? e.pose : {};
   const mask = isObject(e.mask) ? e.mask : {};
   const video = isObject(e.video) ? e.video : {};
+  const lines = isObject(e.lines) ? e.lines : {};
+  const cannySettings = isObject(e.canny) ? e.canny : {};
   const passIds = Object.keys(eD.passes) as (keyof typeof eD.passes)[];
   const near = num(depth.near, eD.depth.near, 0.001, 100000);
   doc.exportSettings = {
@@ -552,6 +554,9 @@ export function parseProject(input: string | unknown): ParsedProject {
       mask: bool(passes.mask, eD.passes.mask),
       normal: bool(passes.normal, eD.passes.normal),
       objectId: bool(passes.objectId, eD.passes.objectId),
+      contour: bool(passes.contour, eD.passes.contour),
+      lineart: bool(passes.lineart, eD.passes.lineart),
+      canny: bool(passes.canny, eD.passes.canny),
     },
     range: {
       mode: oneOf(range.mode, ['all', 'custom', 'current'] as const, eD.range.mode),
@@ -582,6 +587,16 @@ export function parseProject(input: string | unknown): ParsedProject {
           nodeIds: Array.isArray(l.nodeIds) ? l.nodeIds.filter(isStr) : [],
         })),
       antialias: bool(mask.antialias, eD.mask.antialias),
+    },
+    lines: {
+      width: num(lines.width, eD.lines.width, 0.5, 20),
+      invert: bool(lines.invert, eD.lines.invert),
+      innerContours: bool(lines.innerContours, eD.lines.innerContours),
+      creaseAngle: num(lines.creaseAngle, eD.lines.creaseAngle, 1, 180),
+    },
+    canny: {
+      low: num(cannySettings.low, eD.canny.low, 0, 2000),
+      high: num(cannySettings.high, eD.canny.high, 0, 2000),
     },
     video: {
       enabled: bool(video.enabled, eD.video.enabled),

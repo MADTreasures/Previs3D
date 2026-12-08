@@ -436,7 +436,7 @@ export type PoseOcclusionRule = 'none' | 'face' | 'all';
 export type DepthCurve = 'linear' | 'inverse';
 
 /** Durchläufe, die der Export als Bildfolge erzeugt. */
-export type ExportPassId = 'rgb' | 'depth' | 'pose' | 'mask' | 'normal' | 'objectId';
+export type ExportPassId = 'rgb' | 'depth' | 'pose' | 'mask' | 'normal' | 'objectId' | 'contour' | 'lineart' | 'canny';
 
 /** Dateiformat des Vorschauvideos; 'auto' = MP4 (H.264), wenn der Browser es kodieren kann, sonst WebM. */
 export type VideoFormat = 'auto' | 'mp4' | 'webm';
@@ -477,6 +477,22 @@ export interface ExportSettings {
     layers: MaskLayer[];
     antialias: boolean;
   };
+  /**
+   * Linienbilder „Konturen“ und „Lineart“: aus Objekt-IDs, Tiefe und Normalen desselben Frames
+   * berechnet – unabhängig von Licht, Schatten, Farben und Texturen.
+   */
+  lines: {
+    /** Linienstärke in Bildpunkten bei 512 px kurzer Bildseite; wächst mit der Auflösung, mindestens 1 px. */
+    width: number;
+    /** false: helle Linien auf schwarzem Grund (Standard). true: dunkle Linien auf weißem Grund. */
+    invert: boolean;
+    /** Konturen: auch innere Konturen zeichnen (Überdeckungen innerhalb eines Objekts, Arme und Beine einer Figur). */
+    innerContours: boolean;
+    /** Lineart: Flächenknicke ab diesem Winkel in Grad zeichnen. */
+    creaseAngle: number;
+  };
+  /** Canny-Kanten des Farbbilds; Schwellen wie bei `cv2.Canny(bild, low, high)` von OpenCV. */
+  canny: { low: number; high: number };
   /** Vorschauvideo: je gewähltem Durchlauf eine Videodatei aus genau den exportierten Bildern. */
   video: {
     enabled: boolean;

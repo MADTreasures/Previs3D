@@ -1,11 +1,13 @@
 # Previs Studio – Funktionsstand
 
-Stand: 7. Dezember 2026 · Projektformat Version 1
+Stand: 8. Dezember 2026 · Projektformat Version 2 (Projekte der Version 1 werden weiter geöffnet)
 
-Umgesetzt sind **Etappe 1** (statischer Editor) und **Etappe 2** (Animation und Sequenzexport).
-**Etappe 3** (Erweiterungen) steht aus. Dieselbe Einteilung zeigt die Anwendung unter
-**Funktionsübersicht** (Listen-Symbol oben rechts); ausstehende Einträge tragen dort und in den
-Menüs die Marke „ausstehend“ und lassen sich nicht auslösen.
+Umgesetzt sind **Etappe 1** (statischer Editor), **Etappe 2** (Animation und Sequenzexport) und
+aus **Etappe 3** (Erweiterungen) bisher: importierte Skelette posieren und Gelenke zuordnen,
+Kurveneditor und Überblenden von Clips, Vorschauvideo, FBX- und OBJ-Import sowie Konturen,
+Lineart und Canny im Export. Was noch aussteht, steht in Abschnitt 2. Denselben Stand zeigt die
+Anwendung unter **Funktionsübersicht** (Listen-Symbol oben rechts); ausstehende Einträge tragen
+dort und in den Menüs die Marke „ausstehend“ und lassen sich nicht auslösen.
 
 Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 [Bekannte Grenzen](#3-bekannte-grenzen) · [Prüfungen](#4-prüfungen)
@@ -117,7 +119,15 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 
 - Durchläufe: **RGB** (auf Wunsch mit transparentem Hintergrund), **Depth** (8 oder 16 Bit),
   **Pose** (OpenPose BODY_18 als Bild und als JSON), **Masken** je Ebene, **Normalen**,
-  **Objekt-IDs**.
+  **Objekt-IDs**, **Konturen**, **Lineart**, **Canny-Kanten**.
+- **Konturen und Lineart** sind Linienbilder aus der Geometrie, unabhängig von Licht, Schatten,
+  Farben und Texturen: Konturen zeigen Umrisse und – abschaltbar – innere Konturen (wo ein Teil
+  einen anderen desselben Objekts verdeckt); Lineart zeigt zusätzlich die Kanten der Formen ab
+  einem einstellbaren Knickwinkel. Linienstärke (bezogen auf die Bildgröße) und Darstellung
+  (Weiß auf Schwarz oder Schwarz auf Weiß) sind einstellbar.
+- **Canny-Kanten** entstehen aus dem Farbbild desselben Frames und stimmen Bildpunkt für Bildpunkt
+  mit `cv2.Canny` bei denselben Schwellen überein – auch wenn der RGB-Durchlauf abgeschaltet oder
+  transparent ist.
 - Einzelbild oder nummerierte Sequenz; als ZIP, direkt als ZIP-Datei auf den Datenträger oder in
   einen Ordner; je Durchlauf ein eigener Unterordner, dazu `metadata.json` und `LIESMICH.txt`.
 - Alle Durchläufe eines Frames stammen aus demselben Szenenzustand mit derselben Kamera und
@@ -145,7 +155,6 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 | Lichter und Kameras aus Modelldateien übernehmen | Werden beim Import ausgelassen und im Importbericht genannt. |
 | Finger- und Gesichtssteuerung | Hände und Gesicht der Gliederpuppe sind starr; es gibt keine Finger- und Gesichtsgelenke. |
 | Hand- und Gesichtspunkte im Pose-Export | Nur die 18 Körperpunkte; `hand_*` und `face_keypoints_2d` bleiben leer. |
-| Konturen/Lineart, Canny | Nicht enthalten; lässt sich in ComfyUI aus dem RGB- oder Normalenbild ableiten. |
 | Mehrere Kameras in einem Exportlauf | Ein Lauf verwendet eine Kamera; für weitere Kameras erneut exportieren. |
 | Direkte Verbindung zu ComfyUI | Übergabe über Dateien, siehe [COMFYUI.md](COMFYUI.md). |
 | Schärfentiefe und weitere Bildeffekte | Nicht enthalten. |
@@ -195,6 +204,17 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Depth und Objekt-IDs haben bewusst keine Kantenglättung, RGB und Normalen schon. Ein Objekt,
   das weniger als einen halben Bildpunkt ins Bild ragt, kann deshalb im RGB-Bild schwach sichtbar
   sein und in Depth und Objekt-IDs fehlen.
+- **Konturen und Lineart** entstehen aus Objekt-, Tiefen- und Normalenbild. Was nur aufgemalt ist
+  (Texturen, Muster, Schrift), ergibt keine Linie. Die Gliederpuppe ist in Rumpf, Arme und Beine
+  unterteilt; ein importiertes Modell zählt als ein Stück: Wo sich seine Teile ohne Tiefensprung
+  berühren (etwa ein anliegender Arm), entsteht im Konturenbild keine Linie, im Lineart nur, wenn
+  die Flächen dort einen Knick bilden. Im Lineart erscheinen auch die Gelenkkugeln der
+  Gliederpuppe und die Facetten kantig schattierter, grob unterteilter Modelle.
+- Linienbilder werden bis 1920 × 1080 Bildpunkte in doppelter Auflösung gerechnet und geglättet,
+  darüber in einfacher – die Linien sind dort etwas stufiger. Die Vorschau im Exportdialog zeigt
+  ein verkleinertes Bild; Linienstärke und Canny-Kanten fallen im Export feiner aus.
+- **Canny** hängt am Farbbild: Schattenränder, Texturen und Bildrauschen an schwachen Kanten
+  können von Frame zu Frame flackern. Das liegt am Verfahren, nicht am Export.
 - Höchstens 8192 Bildpunkte je Seite.
 - Das Vorschauvideo wird mit den Video-Encodern des Browsers kodiert (WebCodecs). Welche Formate
   und Bildgrößen möglich sind, hängt von Browser und Rechner ab; der Dialog zeigt es vor dem Start
@@ -233,12 +253,12 @@ Alle Angaben stammen aus Läufen auf dem ausgelieferten Stand (Linux, Node 22).
 | Prüfung | Befehl | Ergebnis |
 | --- | --- | --- |
 | Typprüfung | `npm run typecheck` | ohne Meldungen |
-| Modultests | `npm test` | 215 Tests in 10 Dateien bestanden |
+| Modultests | `npm test` | 241 Tests in 11 Dateien bestanden |
 | Produktions-Build | `npm run build` | erfolgreich |
 | Abnahmeprüfung im Browser | `npm run test:abnahme` | 118 Einzelprüfungen, 0 Fehler |
 | Importprüfung im Browser | `npm run test:import` | 78 Einzelprüfungen, 0 Fehler (11 Fälle) |
 | Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 148 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
-| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 168 Einzelprüfungen, 0 Fehler (5 Abschnitte) |
+| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 201 Einzelprüfungen, 0 Fehler (6 Abschnitte) |
 
 Die vier Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
 Maus, Tastatur, Dateidialoge und Downloads und werten die erzeugten Dateien aus. Die genannten
@@ -295,8 +315,12 @@ ganzen Lauf.
 | Animationsclips überblenden | zweiten Clip über den Grundclip legen; Ein- und Ausblendzeit, Gewicht und Dauer gegen berechnete Mischungen; nicht bewegte Knochen folgen dem Grundclip; Clip-Balken in der Timeline verschieben; bytegleiche Bilder nach Sprüngen auf der Timeline; Speichern und Öffnen; Clip entfernen | 18/18 |
 | Vorschauvideo exportieren | Einstellungen und Hinweise im Exportdialog; MP4 (H.264) und WebM (VP9), je Durchlauf eine Datei, zusätzlich zu den Bildern oder allein; kein Video beim Einzelbild; Angaben in `metadata.json` und `LIESMICH.txt`; Aufbau der Dateien (Bildzahl, Auflösung, Zeitstempel, Schlüsselbild); jedes mit ffmpeg dekodierte Videobild gegen das PNG desselben Frames; Bildfolgen mit und ohne Video bytegleich; Qualitätsstufen; ungerade Auflösung; Speichern und Öffnen | 32/32 |
 | Weitere Importformate: FBX und OBJ | FBX (binär aus Blender 4.0, als Text aus Assimp 5.3) mit Skelett, zwei Clips und Textur – eingebettet, beigelegt oder im Unterordner; Knochenlage beider Clips gegen eine in Blender ausgewertete Referenz und gegen dieselbe Figur als GLB; Einheiten; Posieren; OBJ mit und ohne Materialdatei, mit PNG- und TGA-Textur; fehlende und beschädigte Begleitdateien; beschädigte, veraltete und leere Dateien; Ablegen von GLB, FBX und OBJ in einem Zug; Speichern und Öffnen | 49/49 |
+| Konturen, Lineart und Canny exportieren | Ordner und Bildformat; Linien nur an Objekträndern und lückenlos um jedes Objekt; keine Linie am Boden und am Horizont; innere Konturen der Figur ein und aus; Lineart enthält die Konturen und zusätzlich die Würfelkanten, die Kugel bleibt innen frei; Knickwinkel; Umkehren Bildpunkt für Bildpunkt; Linienstärke und ihr Mitwachsen mit der Auflösung; Canny Bildpunkt für Bildpunkt gegen `cv2.Canny` am exportierten RGB-Bild (zwei Schwellenpaare), ohne RGB-Durchlauf und mit transparentem RGB; Linien unabhängig von Licht, Farbe, Schatten und Hintergrund; Sequenz; `metadata.json` und `LIESMICH.txt`; Karten, Vorschaubilder und Einstellungen im Dialog, Einzelbild-Download; Speichern und Öffnen | 33/33 |
 
-Die 168. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen.
+Die 201. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
+mit `cv2.Canny` braucht ein Python mit OpenCV (hier OpenCV 5.1.0, über `PREVIS_PYTHON` angegeben);
+ohne ein solches entfallen diese beiden Vergleiche, und der Lauf vermerkt das. Die Modultests
+vergleichen das Verfahren unabhängig davon mit gespeicherten OpenCV-Ergebnissen.
 
 **Importprüfung:** Jede komprimierte Fassung der beiden Beispielmodelle (Draco, Meshopt, KTX2 in
 zwei Verfahren) wird mit ihrem Original verglichen: Dreieckszahl, Skelett, Clips, geladene Textur,
@@ -321,7 +345,8 @@ Modelldatei nicht in die Szene gelangen und im Importbericht genannt werden.
   und mit ffmpeg gelesen und ausgewertet, aber nicht in Schnittprogrammen oder Videoplayern
   anderer Systeme geöffnet.
 - **ComfyUI:** Die exportierten Dateien wurden nicht in einem ComfyUI-Workflow verwendet. Geprüft
-  ist, dass sie der dokumentierten Kodierung entsprechen.
+  ist, dass sie der dokumentierten Kodierung entsprechen. Das gilt auch für die Linienbilder: Wie
+  gut ein bestimmtes Lineart- oder Canny-ControlNet ihnen folgt, wurde nicht ausprobiert.
 - **Große Lasten:** Sehr lange Sequenzen, Auflösungen ab 4K und Szenen mit Hunderten Objekten
   wurden nicht gemessen (größter geprüfter Export: 120 Frames, 7 Bildordner, 640 × 360).
 - **Bedienbarkeit:** Es gab keine Tests mit Anwenderinnen und Anwendern.

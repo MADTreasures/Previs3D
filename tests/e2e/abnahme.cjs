@@ -1374,11 +1374,13 @@ async function k10(c) {
   await tid(page, 'open-export').click();
   await page.waitForSelector('[data-testid="export-dialog"]');
   const exportMarken = await tid(page, 'export-dialog').locator('.badge-pending').evaluateAll((els) => els.map((el) => (el.parentElement?.textContent ?? '').replace(/\s+/g, ' ').trim()));
-  const karte = tid(page, 'export-dialog').locator('.pass-card.is-pending');
-  const karteOhneSchalter = (await karte.count()) === 1 && (await karte.locator('input:not([disabled])').count()) === 0;
   const alleTexte = exportMarken.join(' | ');
-  b.pruefe('Exportdialog: Mehrkamera-Export, Hand-/Gesichtspunkte, Konturen/Canny und Direktübergabe sind als ausstehend markiert', ['Mehrere Kameras', 'Hand- und Gesichtskonturen', 'Canny', 'ComfyUI-Server'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
-  b.pruefe('Die ausstehende Durchlauf-Karte hat keinen einschaltbaren Schalter', karteOhneSchalter);
+  b.pruefe('Exportdialog: Mehrkamera-Export, Hand-/Gesichtspunkte und Direktübergabe sind als ausstehend markiert', ['Mehrere Kameras', 'Hand- und Gesichtskonturen', 'ComfyUI-Server'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
+  // Konturen, Lineart und Canny waren früher eine ausstehende Karte – jetzt sind es einschaltbare Durchläufe.
+  const ausstehendeKarten = await tid(page, 'export-dialog').locator('.pass-card.is-pending').count();
+  const linienSchalter = [];
+  for (const pass of ['contour', 'lineart', 'canny']) linienSchalter.push(await tid(page, `pass-${pass}`).count());
+  b.pruefe('Keine Durchlauf-Karte ist mehr ausstehend: Konturen, Lineart und Canny lassen sich einschalten', ausstehendeKarten === 0 && linienSchalter.every((n) => n === 1) && !alleTexte.includes('Canny'), `Schalter: ${linienSchalter.join(', ')}`);
   await page.keyboard.press('Escape');
   await pause(page, 200);
   if ((await A(page, 'zustand')).dialog) await page.evaluate(() => window.__previs.store.setDialog(null));

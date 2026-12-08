@@ -81,12 +81,14 @@ export function defaultTimeline(): TimelineSettings {
 
 export function defaultExportSettings(): ExportSettings {
   return {
-    passes: { rgb: true, depth: true, pose: true, mask: false, normal: false, objectId: false },
+    passes: { rgb: true, depth: true, pose: true, mask: false, normal: false, objectId: false, contour: false, lineart: false, canny: false },
     range: { mode: 'all', startFrame: 0, endFrame: 119 },
     rgb: { transparentBackground: false },
     depth: { near: 0.5, far: 12, invert: false, curve: 'linear', bitDepth: 8, includeGround: true },
     pose: { lineScale: 1, occlusion: 'face', includeMappedAssets: true, writeJson: true },
     mask: { layers: [], antialias: false },
+    lines: { width: 1.5, invert: false, innerContours: true, creaseAngle: 30 },
+    canny: { low: 100, high: 200 },
     video: { enabled: false, format: 'auto', passes: ['rgb'], quality: 'medium', only: false },
     target: 'zip',
     cameraId: null,

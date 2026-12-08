@@ -10,7 +10,16 @@ import { frameFileName, frameToTime, resolveExportFrames } from '../core/timelin
 
 export type PassId = ExportPassId;
 
-export const PASS_ORDER: readonly PassId[] = ['rgb', 'depth', 'pose', 'mask', 'normal', 'objectId'];
+export const PASS_ORDER: readonly PassId[] = ['rgb', 'depth', 'pose', 'mask', 'normal', 'objectId', 'contour', 'lineart', 'canny'];
+
+/** Auswahl der Durchläufe: die genannten eingeschaltet, alle anderen aus. */
+export function selectPasses(...ids: PassId[]): Record<PassId, boolean> {
+  const wanted = new Set<PassId>(ids);
+  return Object.fromEntries(PASS_ORDER.map((pass) => [pass, wanted.has(pass)])) as Record<PassId, boolean>;
+}
+
+/** Alle Durchläufe eingeschaltet (Vorschau im Exportdialog). */
+export const allPasses = (): Record<PassId, boolean> => selectPasses(...PASS_ORDER);
 
 export const PASS_LABELS: Record<PassId, string> = {
   rgb: 'RGB / Beauty',
@@ -19,6 +28,9 @@ export const PASS_LABELS: Record<PassId, string> = {
   mask: 'Masken',
   normal: 'Normalen',
   objectId: 'Objekt-IDs',
+  contour: 'Konturen',
+  lineart: 'Lineart',
+  canny: 'Canny-Kanten',
 };
 
 /** Ordnernamen im Exportpaket. */
@@ -29,6 +41,9 @@ export const PASS_FOLDERS = {
   poseJson: 'pose_keypoints',
   normal: 'normal',
   objectId: 'object_id',
+  contour: 'contour',
+  lineart: 'lineart',
+  canny: 'canny',
   maskPrefix: 'mask_',
 } as const;
 

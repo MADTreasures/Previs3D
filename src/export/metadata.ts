@@ -12,6 +12,7 @@ import {
   OPENPOSE_REF_STICK,
   stickHalfWidth,
 } from './openpose';
+import { LINE_REF_SHORT_SIDE, lineSupersampling, lineWidthPx } from './edges';
 import { METADATA_FILE, PASS_FOLDERS, type ExportPlan, type ObjectIdEntry } from './plan';
 
 /** Schema-Version der Datei metadata.json. Erhöht sich bei inkompatiblen Änderungen. */
@@ -238,6 +239,67 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
     };
   }
 
+  // Konturen und Lineart teilen sich Darstellung und Herkunft; sie unterscheiden sich nur im Inhalt.
+  const lineBase = (folder: string): Record<string, unknown> => ({
+    folder,
+    files: pattern(folder),
+    channels: 'Graustufen',
+    bitDepth: 8,
+    lines: settings.lines.invert ? 'dunkel auf hellem Grund' : 'hell auf dunklem Grund',
+    lineValue: settings.lines.invert ? 0 : 255,
+    backgroundValue: settings.lines.invert ? 255 : 0,
+    values: 'Linien mit geglätteten Kanten (Zwischenwerte möglich)',
+    lineWidthPx: r(lineWidthPx(plan.width, plan.height, settings.lines.width), 3),
+    lineWidthSetting: settings.lines.width,
+    lineWidthRule: `Linienstärke in Pixeln = Einstellung · (kurze Bildseite / ${LINE_REF_SHORT_SIDE}), mindestens 1`,
+    source:
+      'Aus Objekt-IDs, Tiefe und Normalen desselben Frames berechnet – unabhängig von Licht, Schatten, Farben und Texturen. Die Linie liegt auf dem Rand des jeweils vorderen Objekts.',
+    sampling:
+      lineSupersampling(plan.width, plan.height) === 2
+        ? 'Kanten in doppelter Auflösung ermittelt, Linien beim Verkleinern geglättet'
+        : 'Kanten in Ausgabeauflösung ermittelt (oberhalb von Full HD ohne Überabtastung)',
+    ground: 'Der Boden erhält keine Linien und keinen Umriss; eine deckende Bodenfläche verdeckt wie im Farbbild, was unter ihr liegt.',
+  });
+  const innerText =
+    'Überdeckungen innerhalb eines Objekts (Sprung in der Entfernung, der nicht zum Verlauf der Fläche passt); bei Standardfiguren zusätzlich die Grenzen zwischen Armen, Beinen und Rumpf';
+  if (enabled.has('contour')) {
+    passes.contour = {
+      ...lineBase(PASS_FOLDERS.contour),
+      content: ['Umriss jedes Objekts gegenüber dem Hintergrund und gegenüber anderen Objekten', ...(settings.lines.innerContours ? [innerText] : [])],
+      innerContours: settings.lines.innerContours,
+      description: 'Konturbild: Umrisse der Objekte' + (settings.lines.innerContours ? ' und innere Konturen.' : ', ohne Linien im Inneren.'),
+    };
+  }
+  if (enabled.has('lineart')) {
+    passes.lineart = {
+      ...lineBase(PASS_FOLDERS.lineart),
+      content: [
+        'Umriss jedes Objekts gegenüber dem Hintergrund und gegenüber anderen Objekten',
+        innerText,
+        `Flächenknicke: Nachbarflächen, deren Normalen um mehr als ${r(settings.lines.creaseAngle, 2)}° voneinander abweichen`,
+      ],
+      creaseAngle: r(settings.lines.creaseAngle, 2),
+      description: 'Linienzeichnung der Szene: Umrisse, innere Konturen und Kanten der Formen.',
+    };
+  }
+  if (enabled.has('canny')) {
+    const low = Math.floor(Math.min(settings.canny.low, settings.canny.high));
+    const high = Math.floor(Math.max(settings.canny.low, settings.canny.high));
+    passes.canny = {
+      folder: PASS_FOLDERS.canny,
+      files: pattern(PASS_FOLDERS.canny),
+      channels: 'Graustufen',
+      bitDepth: 8,
+      values: 'ausschließlich 0 (keine Kante) und 255 (Kante), Linien ein Pixel breit, keine Kantenglättung',
+      lowThreshold: low,
+      highThreshold: high,
+      method:
+        'Canny-Verfahren wie cv2.Canny(bild, low, high) von OpenCV: Sobel-Ableitungen 3 × 3, Betrag als Summe der Beträge (L1), je Bildpunkt der Farbkanal mit dem größten Betrag, Unterdrückung der Nicht-Maxima, Hysterese mit beiden Schwellen.',
+      source: 'Farbbild (RGB, 8 Bit, sRGB) desselben Frames in Ausgabeauflösung, immer mit deckendem Hintergrund – auch wenn das RGB-Bild transparent exportiert wird.',
+      note: 'Anders als Konturen und Lineart hängt das Ergebnis von Licht, Schatten, Farben und Texturen ab.',
+    };
+  }
+
   return {
     format: EXPORT_FORMAT,
     schemaVersion: EXPORT_SCHEMA_VERSION,
@@ -348,6 +410,12 @@ export function buildReadme(input: Pick<MetadataInput, 'doc' | 'plan' | 'setting
     else if (output.pass === 'mask') text = `Maske (weiß = sichtbarer Teil der gewählten Objekte): ${output.layer?.name ?? ''}`;
     else if (output.pass === 'normal') text = 'Normalen im Kameraraum';
     else if (output.pass === 'objectId') text = 'Objekt-IDs als feste Farben (Zuordnung in metadata.json)';
+    else if (output.pass === 'contour')
+      text = `Konturen: Umrisse der Objekte${settings.lines.innerContours ? ' und innere Konturen' : ''}, ${settings.lines.invert ? 'dunkle Linien auf weißem Grund' : 'weiße Linien auf schwarzem Grund'}`;
+    else if (output.pass === 'lineart')
+      text = `Lineart: Umrisse, innere Konturen und Flächenknicke ab ${settings.lines.creaseAngle}°, ${settings.lines.invert ? 'dunkle Linien auf weißem Grund' : 'weiße Linien auf schwarzem Grund'}`;
+    else if (output.pass === 'canny')
+      text = `Canny-Kanten des Farbbilds wie cv2.Canny, Schwellen ${Math.floor(Math.min(settings.canny.low, settings.canny.high))} und ${Math.floor(Math.max(settings.canny.low, settings.canny.high))}`;
     lines.push(`  ${output.folder}/`.padEnd(24) + text);
   }
   if (plan.poseJson) lines.push(`  ${PASS_FOLDERS.poseJson}/`.padEnd(24) + 'Pose-Keypoints je Frame als JSON (OpenPose-Format mit Zusatzangaben)');

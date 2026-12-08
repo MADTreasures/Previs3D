@@ -291,6 +291,15 @@ nach ihrer eigenen Zeitsteuerung mit und lassen sich überblenden (Abschnitt 5).
    - **Masken** – je Ebene ein Schwarz-Weiß-Bild; Ebenen aus der Auswahl oder aus allen Figuren
      anlegen.
    - **Normalen** und **Objekt-IDs**.
+   - **Konturen** – Umrisslinien der Objekte, auf Wunsch mit inneren Konturen (Arm vor dem
+     Körper, Arme und Beine einer Figur). **Lineart** zeigt zusätzlich die Kanten der Formen ab
+     dem eingestellten **Knickwinkel**. Beide entstehen aus der Geometrie und hängen nicht von
+     Licht, Schatten oder Texturen ab. **Linienstärke** und **Darstellung** (Weiß auf Schwarz
+     oder Schwarz auf Weiß) gelten für beide gemeinsam.
+   - **Canny-Kanten** – Kanten des Farbbilds mit unterer und oberer **Schwelle**, Bildpunkt für
+     Bildpunkt wie `cv2.Canny` aus OpenCV. Sie folgen dem RGB-Bild, also auch Schatten und
+     Texturen. Die Vorschau im Dialog rechnet auf dem verkleinerten Bild und zeigt deshalb
+     weniger Einzelheiten als der Export.
 4. **Vorschauvideo** (nur für Sequenzen): **Aus den Bildern zusätzlich ein Video erzeugen**
    schreibt je gewähltem Durchlauf eine Videodatei in den Ordner `video/` – aus genau den
    exportierten Bildern, Bild für Bild, mit der Bildrate der Timeline.

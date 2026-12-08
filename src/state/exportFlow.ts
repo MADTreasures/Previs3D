@@ -1,6 +1,6 @@
 import type { ExportSettings } from '../core/types';
 import { ExportCancelled, measureDepthRange, runExport, type ExportProgress, type ExportSummary } from '../export/exporter';
-import { planExport, slugify, type ExportPlan } from '../export/plan';
+import { allPasses, planExport, slugify, type ExportPlan } from '../export/plan';
 import {
   FolderSink,
   MemorySink,
@@ -244,7 +244,7 @@ export async function renderExportPreview(maxSide = 360): Promise<PreviewImage[]
     const doc = state.doc;
     const settings: ExportSettings = {
       ...doc.exportSettings,
-      passes: { rgb: true, depth: true, pose: true, mask: true, normal: true, objectId: true },
+      passes: allPasses(),
       range: { ...doc.exportSettings.range, mode: 'current' },
     };
     const plan = planExport(doc, settings, currentFrame(state));

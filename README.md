@@ -3,8 +3,8 @@
 Previs Studio ist ein 3D-Previsualisierungswerkzeug für den Browser. Man baut damit Szenen aus
 posierbaren Figuren, einfachen Formen, Requisiten und eigenen 3D-Modellen, legt Licht und
 Ausgabekamera fest, animiert bei Bedarf mit Keyframes und exportiert daraus Referenzbilder und
-synchrone Bildfolgen – **RGB, Depth, Pose, Masken, Normalen und Objekt-IDs** – für die spätere
-KI-Videogenerierung in **ComfyUI**.
+synchrone Bildfolgen – **RGB, Depth, Pose, Masken, Normalen, Objekt-IDs, Konturen, Lineart und
+Canny-Kanten** – für die spätere KI-Videogenerierung in **ComfyUI**.
 
 Die Anwendung läuft vollständig lokal: kein Konto, kein Server, kein kostenpflichtiger Dienst.
 Oberfläche und Anleitung sind auf Deutsch.
@@ -28,6 +28,8 @@ Kulisse, 5 Sekunden Animation mit Kamerafahrt). Über **Exportieren** oben recht
 sofort Referenzbilder erzeugen:
 
 ![RGB, Depth, Pose, Maske, Normalen und Objekt-IDs eines Frames](docs/bilder/durchlaeufe.jpg)
+
+![Konturen, Lineart und Canny-Kanten desselben Frames](docs/bilder/linienbilder.jpg)
 
 Für eine gebaute Fassung ohne Entwicklungsserver:
 
@@ -61,11 +63,11 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
 | `npm run preview` | gebaute Fassung lokal ausliefern |
 | `npm run typecheck` | nur die Typprüfung (`tsc --noEmit`) |
-| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Export, PNG, Asset-Analyse |
+| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Export, Linienbilder und Canny, PNG, Asset-Analyse |
 | `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
 | `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
 | `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
-| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import …) |
+| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und Canny …) |
 | `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen (GLB und glTF; die FBX- und OBJ-Fassungen entstehen daraus mit Blender, siehe `scripts/make-fbx-obj-beispiele.py`) |
 
 ### Prüfungen im Browser
@@ -98,8 +100,11 @@ dekodiert und Bild für Bild mit den PNG-Dateien verglichen. Der Abschnitt zu FB
 importiert die Beispielmodelle in beiden Formaten und vergleicht sie mit den glTF-Fassungen
 (Skelett, Clips, Gelenklagen je Frame gegen die Auswertung in Blender, Silhouette, Farben,
 Pose-Export), dazu Dateien mit fehlenden, fremd benannten oder beschädigten Texturen, eine
-FBX-Textdatei, von Hand geschriebene OBJ-Dateien und Fehlerfälle. Mit
-`PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
+FBX-Textdatei, von Hand geschriebene OBJ-Dateien und Fehlerfälle. Der Abschnitt zu Konturen,
+Lineart und Canny wertet die Linienbilder gegen Objekt-IDs und Masken derselben Frames aus (Linien
+nur an Objekträndern, lückenlos, unabhängig von Licht und Farbe, Linienstärke, Umkehren) und
+vergleicht die Canny-Bilder Bildpunkt für Bildpunkt mit `cv2.Canny`, sofern ein Python mit OpenCV
+vorhanden ist. Mit `PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
 
 Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
 bewusst nicht zu den Abhängigkeiten des Projekts, weil es nur für diese Prüfungen nötig ist:
@@ -119,7 +124,8 @@ npm run test:erweiterungen
 | `PREVIS_SICHTBAR=1` | Browserfenster anzeigen |
 | `PREVIS_GPU=1` | echte Grafikkarte statt Software-Rendering verwenden |
 | `PREVIS_BIS=k3` | nur Abnahmeprüfung: nach dem genannten Schritt aufhören (z. B. `k1`, `k5`, `k7`) |
-| `PREVIS_NUR=Draco` | Importprüfung und Rundgang: auf Fälle bzw. Abschnitte beschränken, deren Name den Text enthält |
+| `PREVIS_NUR=Draco` | Importprüfung, Rundgang und Erweiterungen: auf Fälle bzw. Abschnitte beschränken, deren Name den Text enthält |
+| `PREVIS_PYTHON=/pfad/zu/python` | Erweiterungen: Python mit OpenCV (`cv2`) und NumPy für den Gegenversuch zu den Canny-Kanten; ohne Angabe wird `python3` versucht |
 
 ## Aufbau des Quellcodes
 
@@ -129,7 +135,8 @@ src/
                (Szenendokument, Posen und IK, Keyframes, Zeitachse, Projektformat)
   engine/      3D-Darstellung mit Three.js: Figuren, Formen, Requisiten, Modelle,
                Beleuchtung, Render-Pipeline, Daten-Durchläufe für den Export
-  export/      Exportplanung, Durchläufe, Pose-Ermittlung, PNG-Kodierung, Metadaten, Ausgabeziele
+  export/      Exportplanung, Durchläufe, Pose-Ermittlung, Linienbilder und Canny, PNG-Kodierung,
+               Metadaten, Ausgabeziele
   storage/     lokaler Browser-Speicher (IndexedDB) für Modelldateien und Sicherung
   state/       Anwendungszustand (Zustand-Store), Projekt- und Exportabläufe
   ui/          Oberfläche in React: Leisten, Viewport, Timeline, Dialoge
@@ -159,7 +166,8 @@ Umgesetzt sind der statische Editor (Etappe 1) sowie Animation und Sequenzexport
 Seit Version 0.2 lassen sich importierte Skelette posieren und Gelenke von Hand zuordnen; die
 Timeline hat einen Kurveneditor mit frei formbaren Übergängen, mehrere Animationsclips eines
 Modells lassen sich überblenden, der Export schreibt auf Wunsch ein Vorschauvideo (MP4 oder
-WebM), und neben GLB und glTF werden FBX und OBJ importiert.
-Ausstehend sind unter anderem Hand- und Gesichtspunkte, Konturen/Canny, der Export mehrerer
-Kameras und die direkte Verbindung zu ComfyUI. Die vollständige Liste samt bekannter Grenzen steht in
+WebM), neben GLB und glTF werden FBX und OBJ importiert, und der Export liefert zusätzlich
+Konturen, Lineart und Canny-Kanten.
+Ausstehend sind unter anderem Finger- und Gesichtssteuerung mit Hand- und Gesichtspunkten, der
+Export mehrerer Kameras und die direkte Verbindung zu ComfyUI. Die vollständige Liste samt bekannter Grenzen steht in
 [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md).

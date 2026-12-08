@@ -4,7 +4,8 @@ import type { DepthCurve, ExportSettings, MaskLayer, PoseOcclusionRule, ProjectD
 import { orderedNodeIds } from '../../core/document';
 import { ID_PREFIX, newId } from '../../core/ids';
 import { formatTimecode, frameFileName, frameToTime, lastFrame } from '../../core/timeline';
-import { METADATA_FILE, PASS_FOLDERS, README_FILE, isRenderableNode, planExport, slugify, type ExportPlan, type PassId, type PlannedOutput } from '../../export/plan';
+import { lineWidthPx } from '../../export/edges';
+import { METADATA_FILE, PASS_FOLDERS, README_FILE, allPasses, isRenderableNode, planExport, slugify, type ExportPlan, type PassId, type PlannedOutput } from '../../export/plan';
 import { canPickDirectory, canPickSaveFile } from '../../export/sinks';
 import { VIDEO_CODEC_LABELS, VIDEO_QUALITY_LABELS, resolveVideoTarget, videoUnavailableMessage, type VideoTarget } from '../../export/video';
 import {
@@ -26,10 +27,20 @@ import { OutputSection } from '../panels/inspector/SceneSettings';
 /** Längere Bildseite der Vorschau im Dialog (Pixel). */
 const PREVIEW_SIDE = 448;
 
-const ALL_PASSES: ExportSettings['passes'] = { rgb: true, depth: true, pose: true, mask: true, normal: true, objectId: true };
+const ALL_PASSES: ExportSettings['passes'] = allPasses();
 
 /** Kurznamen aller Durchläufe (Auswahl für das Vorschauvideo). */
-const PASS_NAMES: Record<PassId, string> = { rgb: 'RGB', depth: 'Depth', pose: 'Pose', mask: 'Masken', normal: 'Normalen', objectId: 'Objekt-IDs' };
+const PASS_NAMES: Record<PassId, string> = {
+  rgb: 'RGB',
+  depth: 'Depth',
+  pose: 'Pose',
+  mask: 'Masken',
+  normal: 'Normalen',
+  objectId: 'Objekt-IDs',
+  contour: 'Konturen',
+  lineart: 'Lineart',
+  canny: 'Canny',
+};
 
 const SHORT_LABELS: Record<Exclude<PassId, 'mask'>, string> = {
   rgb: 'RGB',
@@ -37,6 +48,9 @@ const SHORT_LABELS: Record<Exclude<PassId, 'mask'>, string> = {
   pose: 'Pose',
   normal: 'Normalen',
   objectId: 'Objekt-IDs',
+  contour: 'Konturen',
+  lineart: 'Lineart',
+  canny: 'Canny',
 };
 
 // ---------------------------------------------------------------------------
@@ -190,6 +204,32 @@ function PassCard({
       <div className="note">{description}</div>
       {on && children && <div className="pass-options">{children}</div>}
     </div>
+  );
+}
+
+/** Gemeinsame Darstellung von Konturen und Lineart (dieselben Einstellungen in beiden Karten). */
+function LineOptions({ settings, set, testId }: { settings: ExportSettings; set: (recipe: (s: ExportSettings) => void) => void; testId: string }) {
+  const plan = useStore((s) => s.doc.output);
+  const px = lineWidthPx(plan.width, plan.height, settings.lines.width);
+  return (
+    <>
+      <Row label="Linienstärke" title="Bezogen auf 512 Pixel kurze Bildseite; wächst mit der Auflösung, mindestens ein Pixel">
+        <Slider value={settings.lines.width} min={0.5} max={8} step={0.25} precision={2} testId={`${testId}-width`} onChange={(v) => set((s) => void (s.lines.width = v))} />
+      </Row>
+      <Row label="Darstellung">
+        <Segmented<'light' | 'dark'>
+          value={settings.lines.invert ? 'dark' : 'light'}
+          options={[
+            { value: 'light', label: 'Weiß auf Schwarz', title: 'Üblich für Lineart- und Kanten-ControlNets' },
+            { value: 'dark', label: 'Schwarz auf Weiß', title: 'Wie eine Zeichnung auf Papier' },
+          ]}
+          onChange={(v) => set((s) => void (s.lines.invert = v === 'dark'))}
+        />
+      </Row>
+      <div className="note" data-testid={`${testId}-line-note`}>
+        Linienstärke im Export: {de(px, px < 10 ? 1 : 0)} Pixel bei {plan.width} × {plan.height}. Stärke und Darstellung gelten für Konturen und Lineart gemeinsam.
+      </div>
+    </>
   );
 }
 
@@ -814,13 +854,52 @@ export function ExportDialog() {
               description="Jedes Objekt in einer festen, eindeutigen Farbe; die Zuordnung steht in metadata.json. Hintergrund und Boden sind schwarz."
             />
 
-            <div className="pass-card is-pending">
-              <span />
-              <div className="pass-title">
-                Konturen / Lineart, Canny-Kanten <PendingBadge />
+            <PassCard
+              pass="contour"
+              title="Konturen"
+              on={settings.passes.contour}
+              onToggle={(v) => set((s) => void (s.passes.contour = v))}
+              description="Umrisslinien der Objekte, aus der Geometrie berechnet – unabhängig von Licht, Schatten, Farben und Texturen."
+            >
+              <Toggle
+                checked={settings.lines.innerContours}
+                label="Innere Konturen zeichnen"
+                title="Linien auch dort, wo sich Teile eines Objekts überdecken – etwa ein Arm vor dem Körper. Bei Standardfiguren werden Arme, Beine und Rumpf immer voneinander abgegrenzt."
+                testId="lines-inner"
+                onChange={(v) => set((s) => void (s.lines.innerContours = v))}
+              />
+              <LineOptions settings={settings} set={set} testId="contour" />
+            </PassCard>
+
+            <PassCard
+              pass="lineart"
+              title="Lineart"
+              on={settings.passes.lineart}
+              onToggle={(v) => set((s) => void (s.passes.lineart = v))}
+              description="Linienzeichnung der Szene: Umrisse, innere Konturen und zusätzlich die Kanten der Formen (Flächenknicke), ebenfalls aus der Geometrie berechnet."
+            >
+              <Row label="Knickwinkel" title="Eine Kante wird gezeichnet, wenn zwei benachbarte Flächen um mehr als diesen Winkel gegeneinander geneigt sind. Kleinere Werte zeigen mehr Kanten.">
+                <Slider value={settings.lines.creaseAngle} min={5} max={120} step={1} precision={0} unit="°" testId="lines-crease" onChange={(v) => set((s) => void (s.lines.creaseAngle = v))} />
+              </Row>
+              <LineOptions settings={settings} set={set} testId="lineart" />
+            </PassCard>
+
+            <PassCard
+              pass="canny"
+              title="Canny-Kanten"
+              on={settings.passes.canny}
+              onToggle={(v) => set((s) => void (s.passes.canny = v))}
+              description="Kanten des Farbbilds nach dem Canny-Verfahren – Bildpunkt für Bildpunkt dasselbe Ergebnis wie cv2.Canny (OpenCV) mit denselben Schwellen."
+            >
+              <Row label="Schwellen" title="Wie bei cv2.Canny: Kanten oberhalb der oberen Schwelle zählen sicher, Kanten zwischen den Schwellen nur, wenn sie an einer sicheren Kante hängen.">
+                <NumberField label="untere" value={settings.canny.low} min={0} max={2000} step={5} precision={0} testId="canny-low" onChange={(v) => set((s) => void (s.canny.low = v))} />
+                <NumberField label="obere" value={settings.canny.high} min={0} max={2000} step={5} precision={0} testId="canny-high" onChange={(v) => set((s) => void (s.canny.high = v))} />
+              </Row>
+              <div className="note" data-testid="canny-note">
+                Anders als Konturen und Lineart hängt das Ergebnis von Licht, Schatten, Farben und Texturen ab. Gerechnet wird auf dem Farbbild in Ausgabeauflösung, immer mit deckendem
+                Hintergrund. Die Vorschau rechts entsteht aus dem verkleinerten Bild und zeigt deshalb weniger Einzelheiten als der Export.
               </div>
-              <div className="note">Kantenbilder werden noch nicht erzeugt. Sie lassen sich in ComfyUI aus dem RGB-Bild berechnen.</div>
-            </div>
+            </PassCard>
           </div>
 
           <div className="export-group" data-testid="export-video">

@@ -1698,6 +1698,357 @@ async function formate(page, h, check) {
 // ---------------------------------------------------------------------------------------------
 // Ablauf
 // ---------------------------------------------------------------------------------------------
+// 6. Konturen, Lineart und Canny exportieren
+// ---------------------------------------------------------------------------------------------
+
+/** Python mit OpenCV für den Gegenversuch zu den Canny-Kanten: PREVIS_PYTHON oder python3, sofern `import cv2` gelingt. */
+function pythonMitOpenCv() {
+  for (const programm of [process.env.PREVIS_PYTHON, 'python3', 'python'].filter(Boolean)) {
+    const r = spawnSync(programm, ['-c', 'import cv2, numpy; print(cv2.__version__)'], { encoding: 'utf8' });
+    if (r.status === 0) return { programm, version: r.stdout.trim() };
+  }
+  return null;
+}
+
+/** Rechnet `cv2.Canny` auf einer PNG-Datei und liefert das Kantenbild als Graustufenwerte. */
+function cannyMitOpenCv(python, rgbPng, low, high) {
+  const ablage = fs.mkdtempSync(path.join(os.tmpdir(), 'previs-canny-'));
+  try {
+    const ein = path.join(ablage, 'rgb.png');
+    const aus = path.join(ablage, 'canny.png');
+    fs.writeFileSync(ein, H.puffer(rgbPng));
+    const skript = [
+      'import sys, cv2',
+      'bild = cv2.cvtColor(cv2.imread(sys.argv[1], cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)',
+      'cv2.imwrite(sys.argv[2], cv2.Canny(bild, float(sys.argv[3]), float(sys.argv[4])))',
+    ].join('\n');
+    const r = spawnSync(python.programm, ['-c', skript, ein, aus, String(low), String(high)], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error('OpenCV: ' + String(r.stderr).trim().split('\n').pop());
+    return H.lesePng(fs.readFileSync(aus));
+  } finally {
+    fs.rmSync(ablage, { recursive: true, force: true });
+  }
+}
+
+async function linien(page, h, check) {
+  const schalter = (id) => page.locator('label.toggle', { has: page.locator(`[data-testid="${id}"]`) });
+  const text = async (id) => (await h.tid(id).innerText()).replace(/\s+/g, ' ').trim();
+  const ALLE = ['rgb', 'depth', 'pose', 'mask', 'normal', 'objectId', 'contour', 'lineart', 'canny'];
+  const NUR = (...an) => Object.fromEntries(ALLE.map((pass) => [pass, an.includes(pass)]));
+  const W = 640;
+  const HH = 360;
+
+  // Szene: links ein gedrehter Würfel (drei sichtbare Flächen), in der Mitte eine Figur, rechts eine Kugel.
+  await neuesProjekt(h);
+  await h.ev(() =>
+    window.__previs.store.commit('Auflösung', (d) => {
+      d.output.aspect = '16:9';
+      d.output.width = 640;
+      d.output.height = 360;
+    }),
+  );
+  await h.tid('library-tab-shapes').click();
+  await h.tid('add-shape-box').click();
+  await h.wait(250);
+  await feld(h, 'pos-0', -1.7);
+  await feld(h, 'pos-2', 0);
+  await feld(h, 'rot-1', 30);
+  const wuerfel = (await zustand(h)).auswahl[0];
+  await h.tid('add-shape-sphere').click();
+  await h.wait(250);
+  await feld(h, 'pos-0', 1.7);
+  await feld(h, 'pos-2', 0);
+  const kugel = (await zustand(h)).auswahl[0];
+  await h.tid('library-tab-figures').click();
+  await h.tid('add-figure-stand').click();
+  await h.wait(300);
+  await feld(h, 'pos-0', 0);
+  await feld(h, 'pos-2', 0);
+  const figur = (await zustand(h)).auswahl[0];
+  await h.ev(() => window.__previs.store.clearSelection());
+
+  const exportiere = async (patch) => {
+    const r = await h.exportiere({ range: { mode: 'current' }, ...patch });
+    const namen = Object.keys(r.files);
+    const datei = (ordner, frame = null) => {
+      const name = namen.find((n) => n.startsWith(ordner + '/') && (frame === null || n.includes(String(frame).padStart(6, '0'))));
+      return name ? r.files[name] : null;
+    };
+    const meta = r.files['metadata.json'] ? JSON.parse(Buffer.from(r.files['metadata.json'], 'base64').toString('utf8')) : null;
+    return { r, namen, datei, meta };
+  };
+  /** Graustufenwerte einer PNG-Datei (ein Wert je Bildpunkt). */
+  const grau = (daten) => {
+    const bild = H.lesePng(daten);
+    const out = new Uint8Array(bild.width * bild.height);
+    for (let i = 0; i < out.length; i++) out[i] = bild.data[i * 4];
+    return out;
+  };
+  const ab = (werte, schwelle) => {
+    const out = new Uint8Array(werte.length);
+    for (let i = 0; i < werte.length; i++) out[i] = werte[i] >= schwelle ? 1 : 0;
+    return out;
+  };
+  const summe = (werte) => werte.reduce((n, v) => n + v, 0);
+  const gemeinsam = (a, b) => {
+    let n = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] && b[i]) n++;
+    return n;
+  };
+  const gleich = (a, b) => !!a && !!b && H.puffer(a).equals(H.puffer(b));
+
+  // --- Grundlage: alle drei Linienbilder samt Objekt-IDs und Farbbild aus einem Lauf --------------
+  const basis = await exportiere({ passes: NUR('rgb', 'objectId', 'contour', 'lineart', 'canny') });
+  const koepfe = ['contour', 'lineart', 'canny'].map((ordner) => (basis.datei(ordner) ? H.pngKopf(basis.datei(ordner)) : null));
+  check(
+    'Konturen, Lineart und Canny entstehen als eigene Ordner mit 8-Bit-Graustufenbildern in Ausgabegröße',
+    koepfe.every((k) => k && k.width === W && k.height === HH && k.bitDepth === 8 && k.colorType === 0),
+    basis.namen.filter((n) => n.endsWith('.png')).join(', '),
+  );
+  const ids = H.lesePng(basis.datei('object_id'));
+  const farben = Object.fromEntries(basis.meta.passes.objectId.objects.map((o) => [o.id, o.color]));
+  const maskeVon = (id) => H.maske(ids, (r, g, b) => r === farben[id][0] && g === farben[id][1] && b === farben[id][2]);
+  const kennung = new Int32Array(W * HH);
+  for (let i = 0; i < kennung.length; i++) kennung[i] = (ids.data[i * 4] << 16) | (ids.data[i * 4 + 1] << 8) | ids.data[i * 4 + 2];
+  // Ränder im Objekt-ID-Bild: Bildpunkte, deren Kennung von einem der vier Nachbarn abweicht.
+  const rand = new Uint8Array(W * HH);
+  const randObjekt = new Uint8Array(W * HH);
+  for (let y = 0; y < HH; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const anders = (x > 0 && kennung[i - 1] !== kennung[i]) || (x + 1 < W && kennung[i + 1] !== kennung[i]) || (y > 0 && kennung[i - W] !== kennung[i]) || (y + 1 < HH && kennung[i + W] !== kennung[i]);
+      if (anders) rand[i] = 1;
+      if (anders && kennung[i] !== 0) randObjekt[i] = 1;
+    }
+  }
+  const objekte = H.maske(ids, (r, g, b) => r + g + b > 0);
+  const kontur = grau(basis.datei('contour'));
+  const lineart = grau(basis.datei('lineart'));
+  const kanten = grau(basis.datei('canny'));
+
+  // --- Konturen ------------------------------------------------------------------------------------
+  const ohneInnen = await exportiere({ passes: NUR('contour'), lines: { innerContours: false } });
+  const umriss = grau(ohneInnen.datei('contour'));
+  const fremd = H.ausserhalb(ab(umriss, 128), H.dilatiere(rand, W, HH, 2));
+  const offen = H.ausserhalb(randObjekt, H.dilatiere(ab(umriss, 40), W, HH, 2));
+  check(
+    'Konturen ohne innere Linien: Jede Linie liegt auf einem Objektrand, und jeder Objektrand trägt eine Linie',
+    H.zaehle(ab(umriss, 128)) > 800 && fremd === 0 && offen <= H.zaehle(randObjekt) * 0.005,
+    `${H.zaehle(ab(umriss, 128))} Linienpunkte, ${fremd} abseits der Ränder, ${offen} von ${H.zaehle(randObjekt)} Randpunkten ohne Linie`,
+  );
+  let innen = 0;
+  let gesamt = 0;
+  for (let i = 0; i < umriss.length; i++) {
+    gesamt += umriss[i];
+    if (objekte[i]) innen += umriss[i];
+  }
+  check('Die Linie sitzt auf dem Rand des Objekts: Ihr größerer Teil liegt innerhalb, nicht daneben auf dem Hintergrund', innen / gesamt > 0.6, `${((100 * innen) / gesamt).toFixed(0)} % der Linienhelligkeit innerhalb der Objekte`);
+  check('Der Boden und der Horizont ergeben keine Linie', fremd === 0 && H.ausserhalb(ab(umriss, 40), H.dilatiere(rand, W, HH, 3)) === 0);
+
+  const figurInnen = H.erodiere(maskeVon(figur), W, HH, 3);
+  const innenMit = gemeinsam(ab(kontur, 128), figurInnen);
+  const innenOhne = gemeinsam(ab(umriss, 128), figurInnen);
+  check('Innere Konturen grenzen Arme und Beine der Figur vom Rumpf ab – ohne die Option bleibt nur der Umriss', innenMit > 40 && innenOhne === 0, `${innenMit} Linienpunkte im Inneren der Figur, ohne die Option ${innenOhne}`);
+
+  // --- Lineart -------------------------------------------------------------------------------------
+  let darunter = 0;
+  for (let i = 0; i < kontur.length; i++) if (lineart[i] < kontur[i]) darunter++;
+  const wuerfelInnen = H.erodiere(maskeVon(wuerfel), W, HH, 3);
+  const kugelInnen = H.erodiere(maskeVon(kugel), W, HH, 3);
+  const kantenLineart = gemeinsam(ab(lineart, 128), wuerfelInnen);
+  const kantenKontur = gemeinsam(ab(kontur, 128), wuerfelInnen);
+  check('Lineart enthält alle Konturlinien', darunter === 0 && summe(lineart) > summe(kontur));
+  check('Die Kanten des Würfels erscheinen nur im Lineart, nicht in den Konturen', kantenLineart > 60 && kantenKontur === 0, `${kantenLineart} Linienpunkte im Inneren des Würfels, in den Konturen ${kantenKontur}`);
+  check('Die gewölbte Kugel bleibt im Inneren frei von Linien', gemeinsam(ab(lineart, 64), kugelInnen) === 0 && H.zaehle(kugelInnen) > 2000, `${H.zaehle(kugelInnen)} Bildpunkte geprüft`);
+  const stumpf = await exportiere({ passes: NUR('lineart'), lines: { creaseAngle: 100 } });
+  check('Mit einem Knickwinkel über 90° verschwinden die Würfelkanten wieder', gemeinsam(ab(grau(stumpf.datei('lineart')), 128), wuerfelInnen) === 0);
+
+  // --- Darstellung: Umkehrung und Linienstärke -----------------------------------------------------
+  const invertiert = await exportiere({ passes: NUR('contour', 'lineart', 'canny'), lines: { invert: true } });
+  const konturInv = grau(invertiert.datei('contour'));
+  const lineartInv = grau(invertiert.datei('lineart'));
+  let abweichung = 0;
+  for (let i = 0; i < kontur.length; i++) if (konturInv[i] !== 255 - kontur[i] || lineartInv[i] !== 255 - lineart[i]) abweichung++;
+  check('„Schwarz auf Weiß“ kehrt Konturen und Lineart genau um; Canny bleibt davon unberührt', abweichung === 0 && gleich(invertiert.datei('canny'), basis.datei('canny')));
+  const duenn = summe(grau((await exportiere({ passes: NUR('contour'), lines: { width: 0.5 } })).datei('contour')));
+  const dick = summe(grau((await exportiere({ passes: NUR('contour'), lines: { width: 4.5 } })).datei('contour')));
+  check('Die dreifache Linienstärke ergibt etwa dreimal so viel Linie; dünner als ein Bildpunkt wird sie nie', dick / summe(kontur) > 2.3 && dick / summe(kontur) < 3.4 && duenn / summe(kontur) > 0.9, `×${(dick / summe(kontur)).toFixed(2)} bei 4,5 statt 1,5; ×${(duenn / summe(kontur)).toFixed(2)} bei 0,5`);
+  await h.ev(() =>
+    window.__previs.store.commit('Auflösung', (d) => {
+      d.output.width = 1280;
+      d.output.height = 720;
+    }),
+  );
+  const gross = await exportiere({ passes: NUR('contour') });
+  const grossBild = grau(gross.datei('contour'));
+  check(
+    'Bei doppelter Auflösung werden die Linien doppelt so breit (gleiche Wirkung im Bild)',
+    Math.abs(gross.meta.passes.contour.lineWidthPx - (1.5 * 720) / 512) < 0.01 && summe(grossBild) / summe(kontur) > 3.3 && summe(grossBild) / summe(kontur) < 4.7,
+    `${gross.meta.passes.contour.lineWidthPx} px bei 1280 × 720 gegenüber ${basis.meta.passes.contour.lineWidthPx} px; Linienmenge ×${(summe(grossBild) / summe(kontur)).toFixed(2)}`,
+  );
+  await h.ev(() =>
+    window.__previs.store.commit('Auflösung', (d) => {
+      d.output.width = 640;
+      d.output.height = 360;
+    }),
+  );
+
+  // --- Canny ---------------------------------------------------------------------------------------
+  let andere = 0;
+  for (let i = 0; i < kanten.length; i++) if (kanten[i] !== 0 && kanten[i] !== 255) andere++;
+  check('Canny: Das Bild enthält nur Schwarz und Weiß', andere === 0 && H.zaehle(ab(kanten, 255)) > 300, `${H.zaehle(ab(kanten, 255))} Kantenpunkte`);
+  const python = pythonMitOpenCv();
+  if (python) {
+    const vergleich = cannyMitOpenCv(python, basis.datei('rgb'), 100, 200);
+    let verschieden = 0;
+    for (let i = 0; i < kanten.length; i++) if (vergleich.data[i * 4] !== kanten[i]) verschieden++;
+    check('Canny: Bildpunkt für Bildpunkt dasselbe wie cv2.Canny auf dem exportierten Farbbild', vergleich.width === W && vergleich.height === HH && verschieden === 0, `OpenCV ${python.version}, ${verschieden} abweichende Bildpunkte`);
+  } else {
+    h.log('Kein Python mit OpenCV gefunden (PREVIS_PYTHON) – der Gegenversuch mit cv2.Canny am exportierten Bild entfällt; die Modultests vergleichen das Verfahren mit gespeicherten OpenCV-Ergebnissen.');
+  }
+  const fein = await exportiere({ passes: NUR('rgb', 'canny'), canny: { low: 20, high: 60 } });
+  const feinBild = grau(fein.datei('canny'));
+  let verloren = 0;
+  for (let i = 0; i < kanten.length; i++) if (kanten[i] && !feinBild[i]) verloren++;
+  check('Canny: Niedrigere Schwellen ergeben mehr Kanten und behalten alle bisherigen', verloren === 0 && H.zaehle(ab(feinBild, 255)) > H.zaehle(ab(kanten, 255)), `${H.zaehle(ab(kanten, 255))} → ${H.zaehle(ab(feinBild, 255))} Kantenpunkte`);
+  if (python) {
+    const vergleich = cannyMitOpenCv(python, fein.datei('rgb'), 20, 60);
+    let verschieden = 0;
+    for (let i = 0; i < feinBild.length; i++) if (vergleich.data[i * 4] !== feinBild[i]) verschieden++;
+    check('Canny: auch mit den Schwellen 20 und 60 deckungsgleich mit cv2.Canny', verschieden === 0, `${verschieden} abweichende Bildpunkte`);
+  }
+  const kugelRand = new Uint8Array(W * HH);
+  const kugelMaske = maskeVon(kugel);
+  for (let i = 0; i < kugelRand.length; i++) kugelRand[i] = kugelMaske[i] && randObjekt[i] ? 1 : 0;
+  const getroffen = H.zaehle(kugelRand) - H.ausserhalb(kugelRand, H.dilatiere(ab(feinBild, 255), W, HH, 2));
+  check('Canny: Der Umriss der Kugel wird gefunden', getroffen / H.zaehle(kugelRand) > 0.8, `${getroffen} von ${H.zaehle(kugelRand)} Randpunkten`);
+  const vertauscht = await exportiere({ passes: NUR('canny'), canny: { low: 200, high: 100 } });
+  check('Canny: Vertauschte Schwellen werden geordnet; ohne RGB-Durchlauf entsteht dasselbe Bild', gleich(vertauscht.datei('canny'), basis.datei('canny')) && vertauscht.meta.passes.canny.lowThreshold === 100 && vertauscht.meta.passes.canny.highThreshold === 200);
+  const transparent = await exportiere({ passes: NUR('rgb', 'canny'), rgb: { transparentBackground: true } });
+  check('Canny: Auch bei transparent exportiertem RGB wird mit deckendem Hintergrund gerechnet', gleich(transparent.datei('canny'), basis.datei('canny')) && H.pngKopf(transparent.datei('rgb')).colorType === 6);
+
+  // --- Unabhängigkeit von Licht, Farben und Schatten -----------------------------------------------
+  await h.ev(([id]) => {
+    window.__previs.store.commit('Licht und Farben ändern', (d) => {
+      for (const node of Object.values(d.nodes)) {
+        if (node.type !== 'light') continue;
+        node.intensity *= 0.3;
+        node.color = '#ff7040';
+      }
+      d.nodes[id].material.color = '#b01818';
+      d.environment.background = { mode: 'color', color: '#e8e8e8', colorTop: '#e8e8e8', colorBottom: '#e8e8e8' };
+      d.render.shadows = !d.render.shadows;
+    });
+  }, [wuerfel]);
+  const anderesLicht = await exportiere({ passes: NUR('rgb', 'contour', 'lineart', 'canny') });
+  check(
+    'Konturen und Lineart hängen nicht von Licht, Farben, Schatten und Hintergrund ab – Farbbild und Canny schon',
+    gleich(anderesLicht.datei('contour'), basis.datei('contour')) && gleich(anderesLicht.datei('lineart'), basis.datei('lineart')) && !gleich(anderesLicht.datei('rgb'), basis.datei('rgb')) && !gleich(anderesLicht.datei('canny'), basis.datei('canny')),
+  );
+  await h.ev(() => window.__previs.store.undo());
+
+  // --- Sequenz -------------------------------------------------------------------------------------
+  await h.ev(([id]) => window.__previs.store.select([id]), [wuerfel]);
+  await h.wait(150);
+  await setzeFrame(h, 0);
+  await h.tid('key-position').click();
+  await setzeFrame(h, 2);
+  await feld(h, 'pos-0', -1.3);
+  await h.tid('key-position').click();
+  await h.ev(() => window.__previs.store.clearSelection());
+  await setzeFrame(h, 1);
+  const folge = await exportiere({ passes: NUR('contour', 'lineart', 'canny'), range: { mode: 'custom', startFrame: 0, endFrame: 2 } });
+  const jeOrdner = ['contour', 'lineart', 'canny'].map((ordner) => folge.namen.filter((n) => n.startsWith(ordner + '/')).length);
+  check('Sequenz: je Frame ein Bild in jedem der drei Ordner, fortlaufend nummeriert', jeOrdner.every((n) => n === 3) && ['contour/frame_000000.png', 'lineart/frame_000001.png', 'canny/frame_000002.png'].every((n) => folge.namen.includes(n)), folge.namen.filter((n) => n.endsWith('.png')).join(', '));
+  check('Sequenz: Die Linien folgen der Bewegung', !gleich(folge.datei('contour', 0), folge.datei('contour', 2)) && !gleich(folge.datei('canny', 0), folge.datei('canny', 2)));
+  const einzeln = await exportiere({ passes: NUR('contour', 'lineart', 'canny') });
+  check(
+    'Sequenz und Einzelbild desselben Frames sind Byte für Byte gleich',
+    gleich(einzeln.datei('contour'), folge.datei('contour', 1)) && gleich(einzeln.datei('lineart'), folge.datei('lineart', 1)) && gleich(einzeln.datei('canny'), folge.datei('canny', 1)),
+  );
+  const m = folge.meta.passes;
+  const liesmich = Buffer.from(folge.r.files['LIESMICH.txt'], 'base64').toString('utf8');
+  check(
+    'metadata.json beschreibt die drei Durchläufe (Linienstärke, Knickwinkel, Schwellen, Herkunft)',
+    !!m.contour && !!m.lineart && !!m.canny && Math.abs(m.contour.lineWidthPx - (1.5 * 360) / 512) < 0.01 && m.contour.innerContours === true && m.lineart.creaseAngle === 30 && m.canny.lowThreshold === 100 && m.canny.highThreshold === 200 && m.contour.files === 'contour/frame_%06d.png' && /cv2\.Canny/.test(m.canny.method),
+    m.contour ? `Linienstärke ${m.contour.lineWidthPx} px, Knickwinkel ${m.lineart.creaseAngle}°, Schwellen ${m.canny.lowThreshold}/${m.canny.highThreshold}` : '',
+  );
+  check('LIESMICH.txt nennt die drei Ordner', /contour\/\s+Konturen/.test(liesmich) && /lineart\/\s+Lineart/.test(liesmich) && /canny\/\s+Canny-Kanten/.test(liesmich));
+
+  // --- Exportdialog --------------------------------------------------------------------------------
+  await h.tid('open-export').click();
+  await page.waitForSelector('[data-testid="export-dialog"]');
+  await h.tid('pass-card-contour').scrollIntoViewIfNeeded();
+  const anfangs = [];
+  for (const pass of ['contour', 'lineart', 'canny']) anfangs.push(await h.tid(`pass-${pass}`).isChecked());
+  check('Der Exportdialog führt Konturen, Lineart und Canny als eigene Durchläufe – in einem neuen Projekt ausgeschaltet', anfangs.every((v) => v === false) && !(await text('export-files')).includes('contour/'));
+  await page.waitForSelector('[data-testid="thumb-contour"] img, [data-testid="thumb-contour"]', { timeout: 30000 });
+  check('Die Vorschau zeigt alle drei Linienbilder, auch solange sie ausgeschaltet sind', (await h.tid('thumb-contour').count()) === 1 && (await h.tid('thumb-lineart').count()) === 1 && (await h.tid('thumb-canny').count()) === 1);
+  for (const pass of ['contour', 'lineart', 'canny']) await schalter(`pass-${pass}`).click();
+  await h.wait(300);
+  const liste = await text('export-files');
+  check('Eingeschaltet erscheinen die Ordner contour/, lineart/ und canny/ im Paket', ['contour/', 'lineart/', 'canny/'].every((o) => liste.includes(o)), liste.slice(0, 300));
+  const hinweis = await text('contour-line-note');
+  check('Der Dialog nennt die Linienstärke in Bildpunkten für die gewählte Auflösung', hinweis.includes('1,1 Pixel bei 640 × 360'), hinweis);
+  await h.tid('pass-card-contour').locator('button', { hasText: 'Schwarz auf Weiß' }).click();
+  await schalter('lines-inner').click();
+  await feld(h, 'canny-low', 50);
+  await feld(h, 'canny-high', 150);
+  await h.wait(200);
+  let einstellungen = await h.ev(() => {
+    const e = window.__previs.store.useStore.getState().doc.exportSettings;
+    return { lines: e.lines, canny: e.canny, passes: e.passes };
+  });
+  check(
+    'Die Einstellungen im Dialog wirken auf das Projekt (Darstellung, innere Konturen, Schwellen)',
+    einstellungen.lines.invert === true && einstellungen.lines.innerContours === false && einstellungen.canny.low === 50 && einstellungen.canny.high === 150 && einstellungen.passes.contour && einstellungen.passes.lineart && einstellungen.passes.canny,
+    JSON.stringify(einstellungen.lines) + ' ' + JSON.stringify(einstellungen.canny),
+  );
+  check('Die Darstellung gilt für beide Linienbilder: auch die Lineart-Karte zeigt „Schwarz auf Weiß“', (await h.tid('pass-card-lineart').locator('button[aria-pressed="true"], button.is-active', { hasText: 'Schwarz auf Weiß' }).count()) === 1);
+
+  // Einzelbild über den echten Download: nur Konturen, aktueller Frame
+  for (const pass of ['rgb', 'depth', 'pose', 'lineart', 'canny']) if (await h.tid(`pass-${pass}`).isChecked()) await schalter(`pass-${pass}`).click();
+  await page.locator('[data-testid="export-dialog"] button', { hasText: 'Aktueller Frame' }).click();
+  await h.wait(300);
+  const knopf = await text('export-start');
+  const download = page.waitForEvent('download', { timeout: 120000 });
+  await h.tid('export-start').click();
+  const datei = await download;
+  const ablage = fs.mkdtempSync(path.join(os.tmpdir(), 'previs-download-'));
+  let geladen;
+  try {
+    const pfad = path.join(ablage, datei.suggestedFilename());
+    await datei.saveAs(pfad);
+    geladen = fs.readFileSync(pfad);
+  } finally {
+    fs.rmSync(ablage, { recursive: true, force: true });
+  }
+  await page.waitForSelector('[data-testid="export-result"]', { timeout: 60000 });
+  const kopf = H.pngKopf(geladen);
+  const erwartet = await exportiere({});
+  check(
+    'Ein einzelnes Konturbild wird über den Dialog als PNG-Datei gespeichert – dunkle Linien auf weißem Grund',
+    /_contour_frame_000001\.png$/.test(datei.suggestedFilename()) && kopf.width === W && kopf.height === HH && kopf.colorType === 0 && gleich(geladen, erwartet.datei('contour')) && grau(geladen)[0] === 255,
+    `${datei.suggestedFilename()}, Knopf „${knopf}“`,
+  );
+  await page.keyboard.press('Escape');
+  await h.wait(200);
+  if ((await zustand(h)).dialog) await h.ev(() => window.__previs.store.setDialog(null));
+
+  // --- Speichern und Öffnen ------------------------------------------------------------------------
+  const vorher = await h.ev(() => {
+    const e = window.__previs.store.useStore.getState().doc.exportSettings;
+    return JSON.stringify({ lines: e.lines, canny: e.canny, passes: e.passes });
+  });
+  await speichernUndOeffnen(page, h, 'linien.previs');
+  const nachher = await h.ev(() => {
+    const e = window.__previs.store.useStore.getState().doc.exportSettings;
+    return JSON.stringify({ lines: e.lines, canny: e.canny, passes: e.passes });
+  });
+  check('Speichern und Öffnen erhält die Einstellungen der Linienbilder', vorher === nachher && JSON.parse(nachher).passes.contour === true && JSON.parse(nachher).lines.invert === true, nachher);
+}
+
+// ---------------------------------------------------------------------------------------------
 
 const ABSCHNITTE = [
   { titel: 'Importierte Skelette posieren, Gelenke von Hand zuordnen', lauf: rigs },
@@ -1705,6 +2056,7 @@ const ABSCHNITTE = [
   { titel: 'Animationsclips überblenden', lauf: clips },
   { titel: 'Vorschauvideo exportieren', lauf: video },
   { titel: 'Weitere Importformate: FBX und OBJ', lauf: formate },
+  { titel: 'Konturen, Lineart und Canny exportieren', lauf: linien },
 ].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
 
 async function main() {

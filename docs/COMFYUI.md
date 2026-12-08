@@ -32,12 +32,15 @@ selbst, passend zum verwendeten Modell.
 | `mask_<ebene>/` | Bereiche festlegen: Inpainting, regionale Prompts, eine Figur getrennt vom Hintergrund behandeln, Compositing | keiner |
 | `normal/` | Oberflächenrichtung (Normal-ControlNet) | keiner |
 | `object_id/` | einzelne Objekte über ihre Farbe auswählen, z. B. um daraus weitere Masken zu bilden | Farbe → Maske |
+| `contour/`, `lineart/` | Formsteuerung über Linien (Lineart-, Scribble- oder Kanten-ControlNet, liniengesteuerte Videomodelle): Umrisse und Kanten ohne Licht und Textur | **keiner** – das Bild ist bereits ein Linienbild |
+| `canny/` | Kantensteuerung (Canny-ControlNet) | **keiner** – das Bild ist bereits ein Canny-Bild |
 | `metadata.json` | Nachschlagen: Auflösung, Bildrate, Tiefenbereich, Kamerawerte je Frame, Farbe je Objekt | – |
 
 Die genaue Kodierung jedes Durchlaufs steht in [EXPORTFORMATE.md](EXPORTFORMATE.md).
 
-Weil Depth- und Pose-Bilder fertig vorliegen, schaltet man im Workflow den jeweiligen
-Präprozessor (Tiefenschätzung, Pose-Erkennung) **aus** bzw. lässt ihn weg. Ein Präprozessor würde
+Weil Depth-, Pose-, Linien- und Canny-Bilder fertig vorliegen, schaltet man im Workflow den
+jeweiligen Präprozessor (Tiefenschätzung, Pose-Erkennung, Lineart, Canny) **aus** bzw. lässt ihn
+weg. Ein Präprozessor würde
 das Referenzbild wie ein Foto behandeln und daraus erneut – und schlechter – schätzen.
 
 ## 2. Bilder und Bildfolgen laden
@@ -134,12 +137,29 @@ Ergebnis mit einer anderen Bildrate ab, läuft die Bewegung entsprechend schnell
   Normalenmodell erwartet, ist nicht einheitlich; wirkt die Beleuchtung im Ergebnis seitenverkehrt
   oder auf dem Kopf, den roten bzw. grünen Kanal invertieren.
 
+### Konturen, Lineart und Canny
+
+- **Konturen und Lineart** sind die ruhigste Liniensteuerung: Sie stammen aus der Geometrie und
+  flackern nicht mit Licht oder Schatten. *Konturen* zeigen nur Umrisse und Überdeckungen –
+  passend, wenn das Modell die Flächen frei füllen soll. *Lineart* zeigt zusätzlich die Kanten der
+  Formen und legt Möbel, Räume und Requisiten genauer fest.
+- **Weiß auf Schwarz** ist die Vorgabe und das, was Lineart-, Scribble- und Kanten-ControlNets als
+  Eingabe erwarten (ihre Präprozessoren liefern dasselbe). Ein Modell, das eine Zeichnung auf
+  weißem Papier erwartet, braucht **Schwarz auf Weiß**.
+- **Linienstärke:** Lineart-Modelle sind an dünne Linien gewöhnt (Vorgabe 1,5), Scribble-Modelle
+  an kräftige (etwa 3 bis 5).
+- **Canny** entspricht dem, was ein Canny-Präprozessor (OpenCV) mit denselben Schwellen aus der
+  RGB-Folge machen würde – Bildpunkt für Bildpunkt. Canny folgt dem Farbbild: Schattenränder und
+  Texturen werden zu Kanten. Soll nur die Form zählen, eignen sich Konturen oder Lineart besser,
+  oder das RGB-Bild wird im Darstellungsmodus **Ton** und ohne Schatten gerendert.
+- Die Figuren sind Gliederpuppen: Im Lineart erscheinen auch ihre Gelenkkugeln. Stört das, die
+  Konturen verwenden oder den Knickwinkel erhöhen.
+
 ### RGB
 
 - Im Darstellungsmodus **Ton** entsteht ein neutrales, mattes Bild ohne ablenkende Farben – gut
-  als Kompositionsvorlage oder für Kanten-Präprozessoren.
-- Konturen-, Lineart- und Canny-Bilder erzeugt Previs Studio noch nicht selbst. In ComfyUI lassen
-  sie sich mit einem Präprozessor aus der RGB-Folge berechnen.
+  als Kompositionsvorlage oder für Präprozessoren, die Previs Studio nicht selbst ersetzt (etwa
+  weiche Kanten oder Segmentierung).
 
 ## 5. Empfohlener Ablauf
 
@@ -147,7 +167,7 @@ Ergebnis mit einer anderen Bildrate ab, läuft die Bewegung entsprechend schnell
 2. Zuerst **ein Einzelbild** exportieren (Umfang „Aktueller Frame“) und den Workflow damit
    einrichten: Stimmen Bildausschnitt, Tiefenbereich und Pose?
 3. Dann die **Sequenz** exportieren, das ZIP entpacken und je Durchlauf den Unterordner laden.
-4. Präprozessoren für Depth und Pose abschalten, Auflösung und Bildanzahl im Workflow auf die
+4. Präprozessoren für Depth, Pose, Lineart und Canny abschalten, Auflösung und Bildanzahl im Workflow auf die
    Werte aus `LIESMICH.txt` stellen.
 5. Mit wenigen Frames testen, dann die ganze Länge rechnen.
 

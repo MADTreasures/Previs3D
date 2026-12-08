@@ -24,9 +24,10 @@ Szene anpassen“ bestimmt; die Maske stammt von der Ebene „Alle Figuren“.*
   also genau 120 Frames (0 bis 119); der Zeitpunkt 5,0 s selbst gehört nicht mehr dazu.
 - **Keine Editor-Hilfen.** Raster, Achsen, Gizmos, Auswahlkonturen, Gelenkpunkte, Licht- und
   Kamerasymbole, Bildrahmen und Kompositionslinien erscheinen in keinem Durchlauf.
-- **Datenbilder bleiben Daten.** Depth, Pose, Masken, Normalen und Objekt-IDs entstehen ohne
-  Beleuchtung, Schatten, Tonwertkorrektur, Belichtung, Schärfentiefe und Farbraumumrechnung.
-  Tonwerte und Belichtung wirken nur auf das RGB-Bild.
+- **Datenbilder bleiben Daten.** Depth, Pose, Masken, Normalen, Objekt-IDs, Konturen und Lineart
+  entstehen ohne Beleuchtung, Schatten, Tonwertkorrektur, Belichtung, Schärfentiefe und
+  Farbraumumrechnung. Tonwerte und Belichtung wirken nur auf das RGB-Bild – und auf die
+  Canny-Kanten, die aus dem RGB-Bild berechnet werden.
 - **Verdeckung wie im Farbbild.** Was im RGB-Bild verdeckt ist, ist in allen Durchläufen verdeckt.
   Das gilt auch für den Boden: Ein sichtbarer Boden verdeckt in jedem Durchlauf, was unter ihm
   liegt – auch dort, wo er selbst keinen Wert erhält (Masken, Objekt-IDs, Depth ohne Boden). In
@@ -51,6 +52,9 @@ pose_keypoints/frame_000000.json
 mask_<ebene>/frame_000000.png
 normal/frame_000000.png
 object_id/frame_000000.png
+contour/frame_000000.png
+lineart/frame_000000.png
+canny/frame_000000.png
 video/rgb.mp4
 metadata.json
 LIESMICH.txt
@@ -65,7 +69,10 @@ LIESMICH.txt
 | `mask_<ebene>/` | Maske, ein Ordner je Ebene | PNG, Graustufen, 8 Bit |
 | `normal/` | Normalen | PNG, 8 Bit RGB |
 | `object_id/` | Objekt-IDs | PNG, 8 Bit RGB |
-| `video/` | Vorschauvideos (nur wenn eingeschaltet) | MP4 (H.264) oder WebM (VP9), siehe Abschnitt 9 |
+| `contour/` | Konturen | PNG, Graustufen, 8 Bit |
+| `lineart/` | Lineart | PNG, Graustufen, 8 Bit |
+| `canny/` | Canny-Kanten | PNG, Graustufen, 8 Bit |
+| `video/` | Vorschauvideos (nur wenn eingeschaltet) | MP4 (H.264) oder WebM (VP9), siehe Abschnitt 11 |
 
 - **Dateinamen:** `frame_` und die sechsstellige Frame-Nummer der Timeline, also sortierbar. Bei
   einem Teilbereich behalten die Dateien ihre Timeline-Nummern (Bereich 48–71 →
@@ -273,7 +280,65 @@ Eine Datei je Frame im OpenPose-Ausgabeformat, ergänzt um den Block `previs`:
   ab. Sie bleiben über die gesamte Sequenz gleich. Die Zuordnung Farbe → Objekt steht in
   `metadata.json` unter `passes.objectId.objects`.
 
-## 9. Vorschauvideo
+## 9. Konturen und Lineart
+
+![Konturen, Lineart und Canny-Kanten eines Frames der Beispielszene](bilder/linienbilder.jpg)
+
+*Derselbe Frame wie oben als Linienbilder. Konturen und Lineart stammen aus der Geometrie, die
+Canny-Kanten aus dem Farbbild – dort erscheinen deshalb auch Schattenränder.*
+
+Beide Durchläufe sind Linienbilder, die **aus der Geometrie** berechnet werden: aus den Objekten,
+ihrer Entfernung und ihren Flächenrichtungen im selben Frame. Licht, Schatten, Farben, Texturen
+und Hintergrund haben keinen Einfluss; die Linien bleiben deshalb über eine Sequenz ruhig und
+ändern sich nur, wenn sich Objekte oder Kamera bewegen.
+
+- Graustufen, 8 Bit. Vorgabe: **helle Linien (255) auf schwarzem Grund (0)**; mit der Darstellung
+  „Schwarz auf Weiß“ genau umgekehrt. Die Linien haben geglättete Kanten (Zwischenwerte).
+- **Konturen** (`contour/`) enthalten
+  - den **Umriss jedes Objekts** gegenüber dem Hintergrund und gegenüber anderen Objekten,
+  - mit **Innere Konturen zeichnen** (Vorgabe: ein) zusätzlich Überdeckungen innerhalb eines
+    Objekts – etwa einen Arm vor dem Körper oder eine zurückgesetzte Fläche. Bei den
+    Standardfiguren werden Arme, Beine und Rumpf stets gegeneinander abgegrenzt, auch wenn ein
+    Arm am Körper anliegt.
+- **Lineart** (`lineart/`) enthält alles aus den Konturen (immer mit inneren Konturen) und
+  zusätzlich die **Kanten der Formen**: Linien dort, wo zwei benachbarte Flächen um mehr als den
+  **Knickwinkel** (Vorgabe 30°) gegeneinander geneigt sind – Würfelkanten, Stufen, Tischkanten.
+  Gewölbte Flächen bleiben frei.
+- **Lage der Linie:** Sie liegt auf dem Rand des jeweils vorderen Objekts, nicht mittig auf der
+  Grenze. Eine Maske oder ein Objekt-ID-Bild desselben Frames schließt mit der Außenkante der
+  Linie ab.
+- **Linienstärke:** Die Einstellung gilt für 512 Pixel kurze Bildseite und wächst mit der
+  Auflösung: `stärke_in_pixeln = einstellung · kurze_bildseite / 512`, mindestens 1 Pixel. Der
+  tatsächliche Wert steht im Dialog und in `metadata.json` (`lineWidthPx`). Stärke und Darstellung
+  gelten für beide Durchläufe gemeinsam.
+- **Boden:** Der Boden erhält weder Umriss noch Linien (auch kein Horizont). Ein sichtbarer Boden
+  verdeckt aber wie im Farbbild, was unter ihm liegt.
+- **Genauigkeit:** Bis zur Größe Full HD werden die Kanten in doppelter Auflösung ermittelt und
+  die Linien beim Verkleinern geglättet; darüber in Ausgabeauflösung.
+- Als Überdeckung zählt ein Sprung in der Entfernung, der nicht zum Verlauf der Fläche passt.
+  Schräge und gewölbte Flächen sowie Knicke zwischen zusammenhängenden Flächen ergeben in den
+  Konturen keine Linie. Liegen zwei Teile desselben Objekts fast gleich weit entfernt
+  aneinander (etwa die Finger eines importierten Modells an seinem Bein), fehlt dort die Linie.
+
+## 10. Canny-Kanten
+
+- Graustufen, 8 Bit, ausschließlich die Werte **0** (keine Kante) und **255** (Kante); die Linien
+  sind einen Pixel breit und nicht geglättet.
+- Berechnet aus dem **RGB-Bild desselben Frames** in Ausgabeauflösung – stets mit deckendem
+  Hintergrund, auch wenn das RGB-Bild transparent exportiert wird.
+- Das Verfahren entspricht `cv2.Canny(bild, untere_schwelle, obere_schwelle)` aus OpenCV mit
+  dessen Vorgaben (Sobel-Ableitungen 3 × 3, Betrag als Summe der Beträge, je Bildpunkt der
+  Farbkanal mit dem größten Betrag). Das Ergebnis stimmt **Bildpunkt für Bildpunkt** mit OpenCV
+  überein. Wer in ComfyUI denselben Canny-Präprozessor auf `rgb/` anwendet, erhält also dasselbe
+  Bild – der Durchlauf erspart diesen Schritt und legt die Kanten passend nummeriert bei.
+- **Schwellen:** Vorgabe 100 und 200. Kanten oberhalb der oberen Schwelle zählen sicher; Kanten
+  zwischen den Schwellen nur, wenn sie an einer sicheren Kante hängen. Vertauschte Werte werden
+  geordnet, Nachkommastellen abgeschnitten.
+- Anders als Konturen und Lineart hängen Canny-Kanten von **Licht, Schatten, Farben und
+  Texturen** ab: Schattenränder und Muster ergeben Kanten, ein Objekt in der Farbe des
+  Hintergrunds verliert seinen Umriss. Über eine Sequenz können einzelne Kanten flackern.
+
+## 11. Vorschauvideo
 
 Für Sequenzen kann der Export zusätzlich Videodateien schreiben (Exportdialog, Gruppe
 „Vorschauvideo“). Sie sind zum Ansehen, Prüfen der Bewegung und Weitergeben gedacht; maßgebliche
@@ -303,7 +368,7 @@ Referenz bleiben die verlustfreien Bildfolgen.
 `metadata.json` führt die Videos unter `videos.files` auf: Datei, Durchlauf, Quellordner,
 Container, Codec, Bildgröße, Bildrate, Bildzahl, Dauer und Dateigröße.
 
-## 10. `metadata.json`
+## 12. `metadata.json`
 
 Die Datei beschreibt den Export vollständig. Wichtigste Felder:
 
@@ -320,6 +385,8 @@ Die Datei beschreibt den Export vollständig. Wichtigste Felder:
 | `passes.pose` | Topologie, Punkte mit Farben, Verbindungen, Zeichenregeln, Verdeckungsregel, Zustände, Liste der Personen |
 | `passes.mask.layers` | je Ebene Name, Ordner und die enthaltenen Objekte |
 | `passes.objectId.objects` | Kennung, Name, Typ und Farbe jedes Objekts |
+| `passes.contour`, `passes.lineart` | Darstellung (`lineValue`, `backgroundValue`), Linienstärke in Pixeln (`lineWidthPx`) samt Regel, Inhalt (`content`), `innerContours` bzw. `creaseAngle`, Herkunft |
+| `passes.canny` | `lowThreshold`, `highThreshold`, Verfahren, Quelle |
 | `objects` | alle Objekte der Szene mit Kennung, Name, Typ, übergeordnetem Objekt |
 | `imageSequences` | `true`, wenn Bildfolgen geschrieben wurden; `false` bei „Nur das Video speichern“ |
 | `videos` | `null` oder die Vorschauvideos: Zeitregel und unter `files` je Datei Pfad, Durchlauf, Quellordner, Container, Codec, Größe, Bildrate, Bildzahl, Dauer, Bytes |
@@ -331,12 +398,11 @@ ihrer lokalen −Z-Achse. Die Brennweite bezieht sich auf 24 mm Sensorhöhe:
 
 `LIESMICH.txt` fasst dieselben Angaben in wenigen Zeilen für Menschen zusammen.
 
-## 11. Was nicht exportiert wird
+## 13. Was nicht exportiert wird
 
 Die folgenden Ausgaben sind geplant, aber noch nicht enthalten und in der Anwendung als
 „ausstehend“ gekennzeichnet:
 
 - Hand- und Gesichtspunkte im Pose-Durchlauf
-- Konturen/Lineart und Canny-Kanten (lassen sich in ComfyUI aus dem RGB-Bild berechnen)
 - mehrere Kameras in einem Export
 - direkte Übergabe an einen ComfyUI-Server
