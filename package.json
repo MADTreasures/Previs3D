@@ -16,6 +16,7 @@
     "test:rundgang": "node tests/e2e/rundgang.cjs",
     "test:erweiterungen": "node tests/e2e/erweiterungen.cjs",
     "test:bridge": "node scripts/pruefe-bridge.mjs",
+    "test:comfyui": "node tests/e2e/comfyui.cjs",
     "mcp": "node mcp/previs-mcp.mjs",
     "mcp:http": "node mcp/previs-mcp.mjs --http",
     "assets:beispiele": "node scripts/make-test-assets.mjs"

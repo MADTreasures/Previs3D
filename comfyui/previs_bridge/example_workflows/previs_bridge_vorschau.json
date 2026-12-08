@@ -7,7 +7,7 @@
       "type": "PrevisBridge",
       "pos": [
         40,
-        330
+        420
       ],
       "size": [
         340,
@@ -204,11 +204,11 @@
       "type": "CreateVideo",
       "pos": [
         440,
-        440
+        590
       ],
       "size": [
         270,
-        80
+        180
       ],
       "flags": {},
       "order": 4,
@@ -256,11 +256,11 @@
       "type": "SaveVideo",
       "pos": [
         740,
-        440
+        590
       ],
       "size": [
         440,
-        420
+        460
       ],
       "flags": {},
       "order": 5,
@@ -288,11 +288,11 @@
       "type": "PreviewAny",
       "pos": [
         440,
-        580
+        820
       ],
       "size": [
         270,
-        180
+        230
       ],
       "flags": {},
       "order": 6,
@@ -359,11 +359,11 @@
       "type": "PreviewImage",
       "pos": [
         1200,
-        580
+        590
       ],
       "size": [
         360,
-        300
+        460
       ],
       "flags": {},
       "order": 8,
@@ -392,7 +392,7 @@
       ],
       "size": [
         340,
-        270
+        300
       ],
       "flags": {},
       "order": 9,
@@ -498,9 +498,9 @@
       "title": "Als Video mit der Bildrate der Szene",
       "bounding": [
         430,
-        400,
+        520,
         760,
-        480
+        550
       ],
       "color": "#3f789e",
       "font_size": 24,
@@ -511,9 +511,9 @@
       "title": "Masken (stummgeschaltet)",
       "bounding": [
         1190,
-        400,
+        420,
         380,
-        500
+        650
       ],
       "color": "#8A8",
       "font_size": 24,

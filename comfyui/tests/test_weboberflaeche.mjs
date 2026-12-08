@@ -115,10 +115,11 @@ const erweiterung = comfy.erweiterungen[0];
 await erweiterung.setup(comfy.app);
 const neuerStand = (daten) => comfy.lauscher.get('previs_bridge.stand')({ detail: daten });
 const geladen = (daten) => comfy.lauscher.get('previs_bridge.geladen')({ detail: daten });
+const fehler = (daten) => comfy.lauscher.get('execution_error')({ detail: daten });
 
 // ---------------------------------------------------------------------------------------------
 
-test('Die Erweiterung meldet sich mit Namen, zwei Einstellungen und zwei Lauschern an', () => {
+test('Die Erweiterung meldet sich mit Namen, zwei Einstellungen und drei Lauschern an', () => {
   assert.equal(comfy.erweiterungen.length, 1);
   assert.equal(erweiterung.name, 'PrevisStudio.PrevisBridge');
   assert.deepEqual(
@@ -129,7 +130,10 @@ test('Die Erweiterung meldet sich mit Namen, zwei Einstellungen und zwei Lausche
     ],
   );
   for (const eintrag of erweiterung.settings) assert.ok(eintrag.name.length > 10);
-  assert.deepEqual([...comfy.lauscher.keys()].sort(), ['previs_bridge.geladen', 'previs_bridge.stand']);
+  // Rubrik und Abschnitt im Einstellungsdialog: ausgeschrieben, sonst zeigt ComfyUI die Kennung »PrevisBridge«.
+  for (const eintrag of erweiterung.settings) assert.deepEqual(eintrag.category.slice(0, 2), ['Previs Bridge', 'Verbindung']);
+  assert.equal(new Set(erweiterung.settings.map((e) => e.category.join('/'))).size, 2);
+  assert.deepEqual([...comfy.lauscher.keys()].sort(), ['execution_error', 'previs_bridge.geladen', 'previs_bridge.stand']);
 });
 
 test('Die Bridge-Node erhält den Knopf „Verbindung prüfen“, der nicht gespeichert und nicht gesendet wird', async () => {
@@ -293,6 +297,40 @@ test('„Stand geladen“ wird gemeldet – außer die Meldungen sind abgeschalt
   zuruecksetzen();
   comfy.einstellungen[MELDUNGEN] = false;
   geladen({ channel: 'standard', revision: '000004', outputs: ['rgb'], frames: 12, fps: 24 });
+  assert.equal(comfy.meldungen.length, 0);
+});
+
+test('Scheitert die Bridge-Node, erscheint ihr Grund sofort als Meldung – Fehler anderer Nodes bleiben ComfyUI überlassen', () => {
+  // So meldet ComfyUI einen Fehler bei der Ausführung (Ereignis „execution_error“).
+  const ereignis = (zusatz = {}) => ({
+    prompt_id: 'c7bd2dc8',
+    node_id: '1',
+    node_type: 'PrevisBridge',
+    executed: [],
+    exception_message: 'Im Kanal „niemand“ liegt noch kein Referenzstand. In Previs Studio im Exportdialog das Ziel „ComfyUI“ wählen und senden.\n',
+    exception_type: 'RuntimeError',
+    traceback: [],
+    ...zusatz,
+  });
+  zuruecksetzen();
+  fehler(ereignis());
+  assert.equal(comfy.meldungen.length, 1);
+  assert.equal(comfy.meldungen[0].severity, 'error');
+  assert.equal(comfy.meldungen[0].summary, 'Previs Bridge');
+  assert.equal(comfy.meldungen[0].detail, 'Im Kanal „niemand“ liegt noch kein Referenzstand. In Previs Studio im Exportdialog das Ziel „ComfyUI“ wählen und senden.');
+  assert.ok(comfy.meldungen[0].life >= 10000, 'lange genug zum Lesen');
+
+  // Die Meldungen über Stände lassen sich abschalten, Fehler nicht.
+  zuruecksetzen();
+  comfy.einstellungen[MELDUNGEN] = false;
+  fehler(ereignis({ node_id: '12:3' })); // Node in einem Untergraphen
+  assert.equal(comfy.meldungen.length, 1);
+
+  zuruecksetzen();
+  fehler(ereignis({ node_type: 'KSampler', exception_message: 'CUDA out of memory' }));
+  fehler(ereignis({ exception_message: '  \n' }));
+  fehler(ereignis({ exception_message: undefined }));
+  fehler(undefined);
   assert.equal(comfy.meldungen.length, 0);
 });
 

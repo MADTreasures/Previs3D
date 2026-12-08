@@ -60,8 +60,10 @@ Der Editor bleibt eine eigene Anwendung; das Custom-Node-Paket **Previs Bridge**
 
 Installation, Verbindungsarten (anderer Rechner, Zugangsschlüssel), Fehlermeldungen und drei
 Beispielworkflows beschreibt [`comfyui/previs_bridge/LIESMICH.md`](comfyui/previs_bridge/LIESMICH.md).
-Geprüft ist das Paket mit einem nachgestellten ComfyUI, nicht in einer echten Installation – siehe
-[docs/COMFYUI.md](docs/COMFYUI.md#stand-der-prüfung).
+Geprüft ist das Paket in einer echten ComfyUI-Installation (ComfyUI 0.47.0, ohne Modelle) und mit
+einem nachgestellten ComfyUI – siehe [docs/COMFYUI.md](docs/COMFYUI.md#stand-der-prüfung).
+
+![Beispielworkflow „Vorschau“ in ComfyUI mit den Referenzen einer gesendeten Szene](docs/bilder/comfyui-vorschau.jpg)
 
 ## Steuerung durch Claude und ChatGPT (MCP)
 
@@ -123,6 +125,7 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
 | `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und Canny, direkte Übertragung an ComfyUI, mehrere Kameras, Finger und Gesicht, KI-Anbindung über MCP) |
 | `npm run test:bridge` | Custom-Node-Paket „Previs Bridge“ ohne ComfyUI prüfen: Python-Tests des Pakets und Test der Erweiterung der ComfyUI-Oberfläche (braucht Python mit NumPy und Pillow) |
+| `npm run test:comfyui` | Custom-Node-Paket in einer echten ComfyUI-Installation prüfen: Editor im Browser, laufendes ComfyUI und dessen Oberfläche (braucht `PREVIS_COMFYUI=/pfad/zu/ComfyUI`, siehe unten) |
 | `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen (GLB und glTF; die FBX- und OBJ-Fassungen entstehen daraus mit Blender, siehe `scripts/make-fbx-obj-beispiele.py`) |
 
 ### Prüfungen im Browser
@@ -185,7 +188,24 @@ und Öffnen, gemeinsamer Verlauf von Benutzer und KI, „Nur lesen“, das Proto
 zweites Editorfenster sowie der Neustart des Servers und das Neuladen der Seite. Mit
 `PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
 
-Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
+`npm run test:comfyui` prüft die direkte Verbindung in einer **echten ComfyUI-Installation**. Der
+Ordner der Installation (der mit `main.py`) wird mit `PREVIS_COMFYUI` angegeben; das Python dazu
+findet die Prüfung in `venv` oder `.venv` dieses Ordners oder über `PREVIS_COMFYUI_PYTHON`. Sie
+startet ComfyUI mit einem eigenen, leeren Arbeitsordner (`--base-directory`) auf freien Ports,
+kopiert das Paket in dessen `custom_nodes` und räumt am Ende wieder auf – die Installation selbst
+bleibt unverändert, Modelle und eine Grafikkarte sind nicht nötig (Vorgabe `--cpu`). Geprüft
+werden Start und Anmeldung des Pakets, das Senden aus dem Editor, alle Ausgänge der Node in echten
+Ausführungen Bildpunkt für Bildpunkt gegen die gesendeten Bilder, der feste Stand je Ausführung,
+mehrere Kameras, die Fehlermeldungen, in der Oberfläche von ComfyUI die Erweiterung, der Start des
+geöffneten Workflows auf Wunsch des Editors und die drei Beispielworkflows (Laden, Anordnung;
+die beiden mit Modellen werden nicht gerechnet) sowie die Verbindung über den Port von ComfyUI
+mit Zugangsschlüssel. Der Lauf dauert auf der CPU etwa drei Minuten.
+
+```bash
+PREVIS_COMFYUI=/pfad/zu/ComfyUI npm run test:comfyui
+```
+
+Für alle fünf wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
 bewusst nicht zu den Abhängigkeiten des Projekts, weil es nur für diese Prüfungen nötig ist:
 
 ```bash
@@ -203,10 +223,13 @@ npm run test:erweiterungen
 | `PREVIS_SICHTBAR=1` | Browserfenster anzeigen |
 | `PREVIS_GPU=1` | echte Grafikkarte statt Software-Rendering verwenden |
 | `PREVIS_BIS=k3` | nur Abnahmeprüfung: nach dem genannten Schritt aufhören (z. B. `k1`, `k5`, `k7`) |
-| `PREVIS_NUR=Draco` | Importprüfung, Rundgang und Erweiterungen: auf Fälle bzw. Abschnitte beschränken, deren Name den Text enthält |
+| `PREVIS_NUR=Draco` | Importprüfung, Rundgang, Erweiterungen und `test:comfyui`: auf Fälle bzw. Abschnitte beschränken, deren Name den Text enthält |
 | `PREVIS_PYTHON=/pfad/zu/python` | Erweiterungen: Python mit OpenCV (`cv2`) und NumPy für den Gegenversuch zu den Canny-Kanten; ohne Angabe wird `python3` versucht |
 | `PREVIS_BRIDGE_PYTHON=/pfad/zu/python` | Erweiterungen und `test:bridge`: Python für das Custom-Node-Paket (NumPy, Pillow, aiohttp, wahlweise PyTorch); ohne Angabe wird `python3` versucht |
-| `PREVIS_BILDER=/pfad/zu/ordner` | Erweiterungen: einzelne Pose-Bilder der Hand- und Gesichtsprüfung und die Vorschaubilder der KI-Anbindung zur Ansicht in diesem (vorhandenen) Ordner ablegen |
+| `PREVIS_BILDER=/pfad/zu/ordner` | Erweiterungen: einzelne Pose-Bilder der Hand- und Gesichtsprüfung und die Vorschaubilder der KI-Anbindung zur Ansicht in diesem (vorhandenen) Ordner ablegen; `test:comfyui`: Bildschirmfotos der ComfyUI-Oberfläche im Unterordner `comfyui` |
+| `PREVIS_COMFYUI=/pfad/zu/ComfyUI` | `test:comfyui`: Ordner der ComfyUI-Installation (enthält `main.py`); ohne die Angabe endet die Prüfung mit einem Hinweis |
+| `PREVIS_COMFYUI_PYTHON=/pfad/zu/python` | `test:comfyui`: Python mit den Paketen von ComfyUI; ohne Angabe `venv` bzw. `.venv` im Ordner der Installation, sonst `python3` |
+| `PREVIS_COMFYUI_ARGS="--cpu"` | `test:comfyui`: Startoptionen für ComfyUI (Vorgabe `--cpu`) |
 
 ## Aufbau des Quellcodes
 

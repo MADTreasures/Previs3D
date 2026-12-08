@@ -1109,6 +1109,59 @@ class PackageFilesTest(unittest.TestCase):
                         # Offen bleiben dürfen nur wahlfreie Eingänge.
                         self.assertEqual(entry.get("shape"), 7, "%s: %s.%s ist nicht verbunden" % (name, node["type"], entry["name"]))
 
+    def test_anordnung_der_beispielworkflows(self):
+        """Nichts überdeckt sich – nachgerechnet an den ausgelieferten Dateien mit den in ComfyUI gemessenen Mindestgrößen."""
+        title = beispielworkflows.TITEL
+
+        def cut(a, b):
+            return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+        for name in beispielworkflows.WORKFLOWS:
+            with open(os.path.join(PACKAGE, "example_workflows", name), "r", encoding="utf-8") as handle:
+                workflow = json.load(handle)
+            rects = []
+            for node in workflow["nodes"]:
+                least = beispielworkflows.MINDESTGROESSE[node["type"]]
+                self.assertGreaterEqual(node["size"][0], least[0], "%s: %s ist zu schmal gespeichert" % (name, node["type"]))
+                self.assertGreaterEqual(node["size"][1], least[1], "%s: %s ist zu niedrig gespeichert" % (name, node["type"]))
+                rects.append((node.get("title") or node["type"], (node["pos"][0], node["pos"][1] - title, node["size"][0], node["size"][1] + title)))
+            for index, (label, rect) in enumerate(rects):
+                for other, other_rect in rects[index + 1 :]:
+                    self.assertFalse(cut(rect, other_rect), "%s: %s und %s überdecken sich" % (name, label, other))
+                for group in workflow["groups"]:
+                    x, y, width, _height = group["bounding"]
+                    self.assertFalse(cut(rect, (x, y, width, title)), "%s: %s verdeckt den Titel der Gruppe %s" % (name, label, group["title"]))
+            self.assertEqual(len([node for node in workflow["nodes"] if node["type"] == "MarkdownNote"]), 1, name)
+
+    def test_der_erzeuger_weist_ueberdeckungen_zurueck(self):
+        workflow = beispielworkflows.Workflow
+
+        def build(nodes, groups=()):
+            wf = workflow()
+            for kind, pos, size, widgets in nodes:
+                wf.node(kind, pos, size, widgets)
+            for title, bounding in groups:
+                wf.group(title, bounding)
+            return wf.build()
+
+        preview = lambda pos, size=(200, 200): ("PreviewImage", pos, size, None)  # noqa: E731
+        # Nebeneinander und untereinander – auch auf Stoß – ist in Ordnung; die Titelleiste liegt über der Node.
+        self.assertEqual(len(build([preview((0, 0)), preview((200, 0)), preview((0, 230))])["nodes"]), 3)
+        with self.assertRaisesRegex(ValueError, "überdecken sich"):
+            build([preview((0, 0)), preview((100, 100))])
+        with self.assertRaisesRegex(ValueError, "überdecken sich"):
+            build([preview((0, 0)), preview((0, 210))])  # die Titelleiste der unteren Node ragt in die obere
+        self.assertEqual(len(build([preview((10, 70))], [("Gruppe", (0, 0, 400, 400))])["groups"]), 1)
+        with self.assertRaisesRegex(ValueError, "verdeckt den Titel der Gruppe"):
+            build([preview((10, 50))], [("Gruppe", (0, 0, 400, 400))])
+        with self.assertRaisesRegex(ValueError, "ragt über den Rand der Gruppe"):
+            build([preview((300, 100))], [("Gruppe", (0, 0, 400, 400))])
+        with self.assertRaisesRegex(ValueError, "Gruppen .* überdecken sich"):
+            build([], [("Eins", (0, 0, 400, 400)), ("Zwei", (300, 300, 400, 400))])
+        # In ComfyUI 0.47 braucht »Create Video« 174 Bildpunkte Höhe; kleiner gespeichert wüchse die Node beim Laden.
+        with self.assertRaisesRegex(ValueError, "Mindestgröße"):
+            build([("CreateVideo", (0, 0), (270, 80), [24])])
+
     def test_was_die_node_ausgibt_passt_zu_den_workflows(self):
         sys.path.insert(0, PACKAGE)
         try:
@@ -1119,32 +1172,34 @@ class PackageFilesTest(unittest.TestCase):
         types = node.PrevisBridge.INPUT_TYPES()
         self.assertEqual(list(types["required"]) + list(types["optional"]), beispielworkflows.BRIDGE_WIDGETS)
 
-    def test_uebersetzungen_und_hilfe(self):
+    def test_texte_der_node_und_hilfe(self):
+        """Beschreibung, Hinweistexte und Hilfeseite sind deutsch – Übersetzungen bringt das Paket nicht mit.
+
+        ComfyUI bietet (Stand 0.47, Oberfläche 1.61) kein Deutsch an. Mit Übersetzungsdateien für andere
+        Sprachen zeigte die Oberfläche deren Feldnamen, Hinweistexte und Hilfeseite: Die deutschen Texte
+        erschienen nirgends, und die Feldnamen passten nicht zu Anleitung und Fehlermeldungen
+        (»… im Feld „kanal“ …«). Ohne solche Dateien zeigt ComfyUI in jeder Sprache, was die Node selbst angibt.
+        """
         sys.path.insert(0, PACKAGE)
         try:
             from bridge import node
         finally:
             sys.path.remove(PACKAGE)
-        for language in ("de", "en"):
-            with open(os.path.join(PACKAGE, "locales", language, "nodeDefs.json"), "r", encoding="utf-8") as handle:
-                definitions = json.load(handle)["PrevisBridge"]
-            self.assertEqual(sorted(definitions["inputs"]), sorted(beispielworkflows.BRIDGE_WIDGETS))
-            self.assertEqual(sorted(definitions["outputs"], key=int), [str(index) for index in range(len(node.RETURN_NAMES))])
-            for index, name in enumerate(node.RETURN_NAMES):
-                self.assertEqual(definitions["outputs"][str(index)]["name"], name)
-                self.assertTrue(definitions["outputs"][str(index)]["tooltip"])
-            for name in ("main.json", "settings.json"):
-                with open(os.path.join(PACKAGE, "locales", language, name), "r", encoding="utf-8") as handle:
-                    self.assertTrue(json.load(handle))
-            self.assertTrue(os.path.isfile(os.path.join(PACKAGE, "web", "docs", "PrevisBridge", language + ".md")))
-        with open(os.path.join(PACKAGE, "locales", "de", "nodeDefs.json"), "r", encoding="utf-8") as handle:
-            german = json.load(handle)["PrevisBridge"]
-        self.assertEqual(tuple(german["outputs"][str(index)]["tooltip"] for index in range(len(node.RETURN_NAMES))), node.PrevisBridge.OUTPUT_TOOLTIPS)
-        self.assertEqual(german["description"], node.PrevisBridge.DESCRIPTION)
-        for name, (_, options) in list(node.PrevisBridge.INPUT_TYPES()["required"].items()) + list(node.PrevisBridge.INPUT_TYPES()["optional"].items()):
-            self.assertEqual(german["inputs"][name]["tooltip"], options["tooltip"])
-        with open(os.path.join(PACKAGE, "web", "docs", "PrevisBridge.md"), "r", encoding="utf-8") as fallback, open(os.path.join(PACKAGE, "web", "docs", "PrevisBridge", "de.md"), "r", encoding="utf-8") as german_page:
-            self.assertEqual(fallback.read(), german_page.read())
+        types = node.PrevisBridge.INPUT_TYPES()
+        for name, (_, options) in list(types["required"].items()) + list(types["optional"].items()):
+            self.assertTrue(options.get("tooltip"), name)
+        self.assertEqual(len(node.PrevisBridge.OUTPUT_TOOLTIPS), len(node.RETURN_NAMES))
+        self.assertTrue(all(node.PrevisBridge.OUTPUT_TOOLTIPS))
+        self.assertTrue(node.PrevisBridge.DESCRIPTION.startswith("Stellt die Referenzbilder bereit"))
+        self.assertFalse(os.path.exists(os.path.join(PACKAGE, "locales")), "Übersetzungen verdrängen in ComfyUI die deutschen Texte der Node")
+        docs = os.path.join(PACKAGE, "web", "docs")
+        self.assertEqual(sorted(os.listdir(docs)), ["PrevisBridge.md"], "eine Hilfeseite je Sprache verdrängt die deutsche")
+        with open(os.path.join(docs, "PrevisBridge.md"), "r", encoding="utf-8") as handle:
+            page = handle.read()
+        for name in beispielworkflows.BRIDGE_WIDGETS:
+            self.assertIn("**%s**" % name, page)
+        for name in node.RETURN_NAMES:
+            self.assertIn("`%s`" % name, page)
 
     def test_paketbeschreibung(self):
         with open(os.path.join(PACKAGE, "pyproject.toml"), "r", encoding="utf-8") as handle:

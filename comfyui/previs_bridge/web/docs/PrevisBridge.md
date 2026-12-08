@@ -41,3 +41,7 @@ Bildausgänge haben die Form `[Frames, Höhe, Breite, 3]`, die Maske `[Frames, H
 Beim Einreihen eines Workflows wird jede Previs-Bridge-Node auf den Stand festgelegt, der in diesem Augenblick aktuell ist. Sendet der Editor währenddessen einen neuen Stand, bleibt die laufende Ausführung bei ihrem; der neue gilt ab dem nächsten Einreihen. Liegt kein neuer Stand vor, verwendet ComfyUI die bereits geladenen Bilder weiter.
 
 Der Knopf **Verbindung prüfen** zeigt, welcher Stand im Kanal liegt und unter welcher Adresse der Editor den Bridge-Server erreicht.
+
+## Wenn etwas fehlt
+
+Liegt im Kanal noch kein Stand, enthält der Stand einen verbundenen Durchlauf nicht oder ist die Kamera unbekannt, bricht die Ausführung an dieser Node ab. Der Grund erscheint sofort als Meldung »Previs Bridge« – mit dem Hinweis, was im Editor zu senden oder in welchem Feld etwas zu ändern ist.

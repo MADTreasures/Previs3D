@@ -200,6 +200,9 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   und Zugangsschlüssel.
 - Drei Beispielworkflows (Vorschau, ControlNet mit Depth und Pose, Video mit Wan 2.1 VACE),
   Hilfeseite und Hinweistexte der Node, Anleitung in `comfyui/previs_bridge/LIESMICH.md`.
+- Scheitert die Node (kein Stand im Kanal, Durchlauf nicht gesendet, unbekannte Kamera), steht
+  der Grund in ComfyUI sofort als Meldung „Previs Bridge“ da. Feldnamen, Hinweistexte, Hilfeseite
+  und Einstellungen der Node sind in jeder Sprache der ComfyUI-Oberfläche deutsch.
 
 ### KI-Anbindung: MCP-Server für Claude und ChatGPT
 
@@ -363,9 +366,12 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 
 **ComfyUI-Anbindung**
 
-- Das Custom-Node-Paket wurde nicht in einer echten ComfyUI-Installation ausgeführt (siehe
-  Abschnitt 4). Welche Schnittstellen von ComfyUI es voraussetzt und welche es nur nutzt, wenn
-  sie vorhanden sind, steht in [COMFYUI.md](COMFYUI.md#stand-der-prüfung).
+- Das Custom-Node-Paket lief in ComfyUI 0.47.0 (siehe Abschnitt 4); andere Versionen sind nicht
+  geprüft. Die beiden Beispielworkflows mit Modellen wurden dort geladen, aber nicht gerechnet.
+  Welche Schnittstellen von ComfyUI das Paket voraussetzt und welche es nur nutzt, wenn sie
+  vorhanden sind, steht in [COMFYUI.md](COMFYUI.md#stand-der-prüfung).
+- ComfyUI bietet keine deutsche Oberfläche an. Die Node zeigt ihre deutschen Texte deshalb in
+  jeder Sprache; eine englische Fassung der Node-Texte gibt es nicht.
 - Eine Node gibt die Bilder einer Kamera aus. Enthält ein Stand mehrere Kameras, braucht ein
   Workflow je Kamera eine Node mit dem passenden Feld `kamera`.
 - Übertragen werden PNG-Folgen, keine Videos. Je Kanal bleiben die drei neuesten Stände im
@@ -441,14 +447,15 @@ Alle Angaben stammen aus Läufen auf dem ausgelieferten Stand (Linux, Node 22).
 | Importprüfung im Browser | `npm run test:import` | 78 Einzelprüfungen, 0 Fehler (11 Fälle) |
 | Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 148 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
 | Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 379 Einzelprüfungen, 0 Fehler (10 Abschnitte) |
-| Custom-Node-Paket „Previs Bridge“ ohne ComfyUI | `npm run test:bridge` | 45 Python-Tests des Pakets bestanden (mit PyTorch 2.15 und ohne PyTorch), 11 Tests der Oberflächenerweiterung bestanden |
+| Custom-Node-Paket „Previs Bridge“ ohne ComfyUI | `npm run test:bridge` | 47 Python-Tests des Pakets bestanden (mit PyTorch 2.15 und ohne PyTorch), 12 Tests der Oberflächenerweiterung bestanden |
+| Custom-Node-Paket in einer echten ComfyUI-Installation | `PREVIS_COMFYUI=… npm run test:comfyui` | 35 Einzelprüfungen, 0 Fehler (5 Abschnitte; ComfyUI 0.47.0, Oberfläche 1.61.13) |
 
-Die vier Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
-Maus, Tastatur, Dateidialoge und Downloads und werten die erzeugten Dateien aus. Die genannten
-Zahlen stammen aus Läufen gegen die gebaute Fassung (`npm run build`, mit `PREVIS_URL=…`
-angesteuert); einzelne Abschnitte liefen während der Entwicklung zusätzlich gegen den
-Entwicklungsserver. Gerendert wurde dabei mit Software-Rendering (SwiftShader), nicht mit einer
-Grafikkarte.
+Die Browser-Prüfungen (Abnahme, Import, Rundgang, Erweiterungen und die Prüfung in ComfyUI)
+bedienen die echte Anwendung in einem Chromium ohne Fenster über Maus, Tastatur, Dateidialoge und
+Downloads und werten die erzeugten Dateien aus. Die genannten Zahlen stammen aus Läufen gegen die
+gebaute Fassung (`npm run build`, mit `PREVIS_URL=…` angesteuert); einzelne Abschnitte liefen
+während der Entwicklung zusätzlich gegen den Entwicklungsserver. Gerendert wurde dabei mit
+Software-Rendering (SwiftShader), nicht mit einer Grafikkarte.
 
 **Abnahmekriterien** (Anzahl bestandener Einzelprüfungen je Kriterium):
 
@@ -513,12 +520,30 @@ Der Abschnitt zur direkten Übertragung lief gegen `comfyui/tests/mini_comfy.py`
 PyTorch 2.15, NumPy 2.5, Pillow 13 und aiohttp 3.14 (über `PREVIS_BRIDGE_PYTHON` angegeben) – ein
 nachgestelltes ComfyUI, das das Paket wie ein Custom Node lädt, Workflows mit der Bridge-Node
 einreiht und ausführt und die Regeln von ComfyUI für Herkunft und `--enable-cors-header`
-nachbildet. Eine echte ComfyUI-Installation ersetzt das nicht (siehe „Nicht durchgeführt“).
+nachbildet. Denselben Weg in einer echten ComfyUI-Installation prüft `npm run test:comfyui`:
+
+**Echte ComfyUI-Installation** (`PREVIS_COMFYUI=/pfad/zu/ComfyUI npm run test:comfyui`): ComfyUI
+0.47.0 aus dem Quelltext (Oberfläche 1.61.13, Linux, Python 3.13, PyTorch 2.15 auf der CPU,
+Start mit `--cpu`). Die Prüfung startet ComfyUI mit einem eigenen, leeren Arbeitsordner auf freien
+Ports, kopiert das Paket in dessen `custom_nodes` und bedient Editor und ComfyUI-Oberfläche in
+einem Chromium ohne Fenster. Die 35 Einzelprüfungen in fünf Abschnitten:
+
+| Abschnitt | Geprüft | Ergebnis |
+| --- | --- | --- |
+| Start | ComfyUI lädt das Paket ohne Fehlermeldung; Node mit vier Feldern und 14 Ausgängen in der dokumentierten Reihenfolge; Erweiterung, drei Vorlagen und deutsche Hilfeseite werden ausgeliefert; Bridge-Server auf eigenem Port und auf dem von ComfyUI, mit Version der Instanz | 4/4 |
+| Editor: verbinden und senden | Status „Verbunden“ mit Paket- und ComfyUI-Version; Sequenz mit neun Durchläufen und zwei Maskenebenen gesendet; abgelegte Dateien gleich dem Export des Editors; Stand im Kanal | 4/4 |
+| Ausführung in ComfyUI | alle Bild- und Maskenausgänge Bildpunkt für Bildpunkt gegen die gesendeten PNG-Dateien (8 Bit, Depth 16 Bit); Bildrate, Bildzahl, Größe, Beschreibung; Feld `maske`; Weitergabe an „Save Image“, „Convert Mask to Image“, „EmptyImage“, „Preview as Text“; kein erneutes Laden ohne neuen Stand; ein Stand je Ausführung, während der Editor in einen laufenden Workflow hinein sendet; fester Stand über die Nummer; zwei Kameras über das Feld `kamera`; vier Fehlermeldungen; Senden über das Werkzeug `run_export` der KI-Anbindung | 10/10 |
+| Oberfläche von ComfyUI | Erweiterung und Einstellungen; Beispielworkflow „Vorschau“ mit Feldern und Knopf; geöffnetes Fenster wird gezählt; Knopf „Verbindung prüfen“; Meldung über neuen Stand ohne Start; Start des geöffneten Workflows auf Wunsch des Editors mit 18 Vorschaubildern, vollständig lesbarer Beschreibung des Stands und einem MP4 (6 Bilder, 640 × 360, 24 Bilder/s); Fehlergrund sofort als Meldung; Workflows für ControlNet und Wan 2.1 VACE laden, alle Nodes bekannt, beanstandet nur fehlende Modelldateien; Anordnung aller drei Workflows in der Oberfläche nachgemessen; Feldnamen, Beschreibung, Hilfeseite und Einstellungen auf Deutsch; keine Meldung der Erweiterung in der Konsole | 12/12 |
+| Über den Port von ComfyUI | Erklärung im Editor ohne `--enable-cors-header`; mit der Option und abgeschaltetem eigenem Port verbunden, frühere Stände bleiben; Zugangsschlüssel fehlend, falsch und richtig; Senden und Laden des Stands | 3/3 |
+
+Dazu je eine Prüfung der Browser-Konsole des Editors und des Protokolls von ComfyUI auf
+Fehlermeldungen. Die Installation selbst bleibt bei dem Lauf unverändert.
 
 **KI-Anbindung:** Der Abschnitt im Browser startet den MCP-Server des Projekts als echten Prozess
 und steuert den Editor mit dem Client des offiziellen SDK (`@modelcontextprotocol/client` 2.4).
 Der Export an ComfyUI läuft dabei gegen dasselbe nachgestellte ComfyUI wie der Abschnitt zur
 direkten Übertragung; ohne passendes Python entfällt diese eine Prüfung, und der Lauf vermerkt das.
+Gegen eine echte ComfyUI-Installation prüft `npm run test:comfyui` dasselbe Werkzeug (siehe oben).
 Die Videos des Exports mit zwei Kameras werden wie im Abschnitt zum Vorschauvideo mit ffmpeg
 dekodiert und mit den PNG-Bildern verglichen; ohne ffmpeg bleibt es bei Aufbau, Bildzahl und
 Zeitstempeln der Dateien.
@@ -577,13 +602,15 @@ Modelldatei nicht in die Szene gelangen und im Importbericht genannt werden.
 - **Videodateien in anderen Programmen:** Die exportierten Vorschauvideos wurden mit dem Browser
   und mit ffmpeg gelesen und ausgewertet, aber nicht in Schnittprogrammen oder Videoplayern
   anderer Systeme geöffnet.
-- **ComfyUI:** Weder die exportierten Dateien noch das Custom-Node-Paket wurden in einer echten
-  ComfyUI-Installation verwendet; in der Prüfumgebung stand keine zur Verfügung. Das Paket lief
-  in einem nachgestellten ComfyUI (`comfyui/tests/mini_comfy.py`), das es wie ein Custom Node
-  lädt und die verwendeten Schnittstellen nachbildet; die Beispielworkflows wurden mit den
-  offiziellen Workflow-Vorlagen abgeglichen, aber nicht mit Modellen ausgeführt. Ob eine
-  bestimmte ComfyUI-Version das Paket lädt, wie sich die Node in deren Oberfläche darstellt und
-  wie gut ein bestimmtes ControlNet oder Videomodell den Referenzen folgt, ist damit nicht belegt.
+- **ComfyUI mit Modellen:** Das Custom-Node-Paket lief in einer echten ComfyUI-Installation
+  (0.47.0, auf der CPU), aber ohne Modelle. Die Beispielworkflows für ControlNet und für
+  Wan 2.1 VACE wurden geladen und von ComfyUI angenommen, nicht gerechnet – es standen weder
+  Modelldateien noch eine Grafikkarte zur Verfügung. Wie gut ein bestimmtes ControlNet oder
+  Videomodell den Referenzen folgt, ist damit nicht belegt.
+- **Andere ComfyUI-Umgebungen:** Nicht geprüft sind andere Versionen als 0.47.0, die Desktop-App
+  und die portable Fassung für Windows, ComfyUI auf einem anderen Rechner im Netzwerk (die Regeln
+  für Herkunft, Hostnamen und Schlüssel sind nur ohne ComfyUI geprüft) sowie das Laden
+  exportierter ZIP- und Ordner-Pakete mit Ladeknoten anderer Erweiterungen.
 - **Claude und ChatGPT im Gespräch:** Der MCP-Server wurde mit dem Client des offiziellen SDK
   bedient und der Verbindungsaufbau mit Claude Code geprüft. Eine echte Unterhaltung, in der
   Claude oder ChatGPT die Werkzeuge aufruft, gab es nicht; Claude Desktop, Claude im Web, die

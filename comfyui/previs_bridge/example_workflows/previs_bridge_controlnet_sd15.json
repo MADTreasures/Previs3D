@@ -4,17 +4,212 @@
   "nodes": [
     {
       "id": 1,
+      "type": "CheckpointLoaderSimple",
+      "pos": [
+        40,
+        60
+      ],
+      "size": [
+        340,
+        100
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            14
+          ]
+        },
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            1,
+            2
+          ]
+        },
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            19
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CheckpointLoaderSimple",
+        "cnr_id": "comfy-core"
+      },
+      "widgets_values": [
+        "v1-5-pruned-emaonly-fp16.safetensors"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "CLIPTextEncode",
+      "pos": [
+        440,
+        280
+      ],
+      "size": [
+        400,
+        110
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode",
+        "cnr_id": "comfy-core"
+      },
+      "widgets_values": [
+        "a dancer on a theatre stage, cinematic lighting, detailed, photograph"
+      ],
+      "title": "Prompt",
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 3,
+      "type": "CLIPTextEncode",
+      "pos": [
+        440,
+        440
+      ],
+      "size": [
+        400,
+        90
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            4
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode",
+        "cnr_id": "comfy-core"
+      },
+      "widgets_values": [
+        "blurry, deformed, low quality, text, watermark"
+      ],
+      "title": "Negativer Prompt",
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 4,
+      "type": "ControlNetLoader",
+      "pos": [
+        40,
+        640
+      ],
+      "size": [
+        340,
+        60
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CONTROL_NET",
+          "type": "CONTROL_NET",
+          "links": [
+            5
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ControlNetLoader",
+        "cnr_id": "comfy-core"
+      },
+      "widgets_values": [
+        "control_v11f1p_sd15_depth_fp16.safetensors"
+      ],
+      "title": "ControlNet Depth laden"
+    },
+    {
+      "id": 5,
+      "type": "ControlNetLoader",
+      "pos": [
+        40,
+        750
+      ],
+      "size": [
+        340,
+        60
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CONTROL_NET",
+          "type": "CONTROL_NET",
+          "links": [
+            9
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ControlNetLoader",
+        "cnr_id": "comfy-core"
+      },
+      "widgets_values": [
+        "control_v11p_sd15_openpose_fp16.safetensors"
+      ],
+      "title": "ControlNet OpenPose laden"
+    },
+    {
+      "id": 6,
       "type": "PrevisBridge",
       "pos": [
         40,
-        420
+        880
       ],
       "size": [
         340,
         430
       ],
       "flags": {},
-      "order": 0,
+      "order": 5,
       "mode": 0,
       "inputs": [],
       "outputs": [
@@ -110,206 +305,11 @@
       ]
     },
     {
-      "id": 2,
-      "type": "CheckpointLoaderSimple",
-      "pos": [
-        40,
-        250
-      ],
-      "size": [
-        340,
-        100
-      ],
-      "flags": {},
-      "order": 1,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "MODEL",
-          "type": "MODEL",
-          "links": [
-            14
-          ]
-        },
-        {
-          "name": "CLIP",
-          "type": "CLIP",
-          "links": [
-            1,
-            2
-          ]
-        },
-        {
-          "name": "VAE",
-          "type": "VAE",
-          "links": [
-            19
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "CheckpointLoaderSimple",
-        "cnr_id": "comfy-core"
-      },
-      "widgets_values": [
-        "v1-5-pruned-emaonly-fp16.safetensors"
-      ]
-    },
-    {
-      "id": 3,
-      "type": "CLIPTextEncode",
-      "pos": [
-        440,
-        60
-      ],
-      "size": [
-        400,
-        160
-      ],
-      "flags": {},
-      "order": 2,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "clip",
-          "type": "CLIP",
-          "link": 1
-        }
-      ],
-      "outputs": [
-        {
-          "name": "CONDITIONING",
-          "type": "CONDITIONING",
-          "links": [
-            3
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "CLIPTextEncode",
-        "cnr_id": "comfy-core"
-      },
-      "widgets_values": [
-        "a dancer on a theatre stage, cinematic lighting, detailed, photograph"
-      ],
-      "title": "Prompt",
-      "color": "#232",
-      "bgcolor": "#353"
-    },
-    {
-      "id": 4,
-      "type": "CLIPTextEncode",
-      "pos": [
-        440,
-        260
-      ],
-      "size": [
-        400,
-        120
-      ],
-      "flags": {},
-      "order": 3,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "clip",
-          "type": "CLIP",
-          "link": 2
-        }
-      ],
-      "outputs": [
-        {
-          "name": "CONDITIONING",
-          "type": "CONDITIONING",
-          "links": [
-            4
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "CLIPTextEncode",
-        "cnr_id": "comfy-core"
-      },
-      "widgets_values": [
-        "blurry, deformed, low quality, text, watermark"
-      ],
-      "title": "Negativer Prompt",
-      "color": "#322",
-      "bgcolor": "#533"
-    },
-    {
-      "id": 5,
-      "type": "ControlNetLoader",
-      "pos": [
-        440,
-        440
-      ],
-      "size": [
-        400,
-        60
-      ],
-      "flags": {},
-      "order": 4,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "CONTROL_NET",
-          "type": "CONTROL_NET",
-          "links": [
-            5
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "ControlNetLoader",
-        "cnr_id": "comfy-core"
-      },
-      "widgets_values": [
-        "control_v11f1p_sd15_depth_fp16.safetensors"
-      ],
-      "title": "ControlNet Depth laden"
-    },
-    {
-      "id": 6,
-      "type": "ControlNetLoader",
-      "pos": [
-        440,
-        700
-      ],
-      "size": [
-        400,
-        60
-      ],
-      "flags": {},
-      "order": 5,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "CONTROL_NET",
-          "type": "CONTROL_NET",
-          "links": [
-            9
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "ControlNetLoader",
-        "cnr_id": "comfy-core"
-      },
-      "widgets_values": [
-        "control_v11p_sd15_openpose_fp16.safetensors"
-      ],
-      "title": "ControlNet OpenPose laden"
-    },
-    {
       "id": 7,
       "type": "ControlNetApplyAdvanced",
       "pos": [
         900,
-        420
+        640
       ],
       "size": [
         320,
@@ -377,8 +377,8 @@
       "id": 8,
       "type": "ControlNetApplyAdvanced",
       "pos": [
-        900,
-        680
+        1280,
+        860
       ],
       "size": [
         320,
@@ -446,8 +446,8 @@
       "id": 9,
       "type": "EmptyLatentImage",
       "pos": [
-        900,
-        220
+        1280,
+        1100
       ],
       "size": [
         320,
@@ -506,8 +506,8 @@
       "id": 10,
       "type": "KSampler",
       "pos": [
-        1280,
-        220
+        1700,
+        60
       ],
       "size": [
         320,
@@ -565,8 +565,8 @@
       "id": 11,
       "type": "VAEDecode",
       "pos": [
-        1280,
-        540
+        1700,
+        400
       ],
       "size": [
         210,
@@ -606,8 +606,8 @@
       "id": 12,
       "type": "SaveImage",
       "pos": [
-        1280,
-        640
+        1700,
+        520
       ],
       "size": [
         420,
@@ -637,11 +637,11 @@
       "type": "MarkdownNote",
       "pos": [
         40,
-        -230
+        -330
       ],
       "size": [
         800,
-        250
+        300
       ],
       "flags": {},
       "order": 12,
@@ -657,23 +657,23 @@
   "links": [
     [
       1,
+      1,
+      1,
       2,
+      0,
+      "CLIP"
+    ],
+    [
+      2,
+      1,
       1,
       3,
       0,
       "CLIP"
     ],
     [
-      2,
-      2,
-      1,
-      4,
-      0,
-      "CLIP"
-    ],
-    [
       3,
-      3,
+      2,
       0,
       7,
       0,
@@ -681,7 +681,7 @@
     ],
     [
       4,
-      4,
+      3,
       0,
       7,
       1,
@@ -689,7 +689,7 @@
     ],
     [
       5,
-      5,
+      4,
       0,
       7,
       2,
@@ -697,7 +697,7 @@
     ],
     [
       6,
-      1,
+      6,
       1,
       7,
       3,
@@ -721,7 +721,7 @@
     ],
     [
       9,
-      6,
+      5,
       0,
       8,
       2,
@@ -729,7 +729,7 @@
     ],
     [
       10,
-      1,
+      6,
       2,
       8,
       3,
@@ -737,7 +737,7 @@
     ],
     [
       11,
-      1,
+      6,
       11,
       9,
       0,
@@ -745,7 +745,7 @@
     ],
     [
       12,
-      1,
+      6,
       12,
       9,
       1,
@@ -753,7 +753,7 @@
     ],
     [
       13,
-      1,
+      6,
       10,
       9,
       2,
@@ -761,7 +761,7 @@
     ],
     [
       14,
-      2,
+      1,
       0,
       10,
       0,
@@ -801,7 +801,7 @@
     ],
     [
       19,
-      2,
+      1,
       2,
       11,
       1,
@@ -821,10 +821,10 @@
       "id": 1,
       "title": "Referenzen aus Previs Studio steuern das Bild",
       "bounding": [
-        890,
-        340,
-        340,
-        540
+        30,
+        570,
+        1580,
+        760
       ],
       "color": "#3f789e",
       "font_size": 24,

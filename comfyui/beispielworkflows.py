@@ -7,6 +7,11 @@ Die Workflows stehen im Format 0.4 (das Format, in dem ComfyUI Workflows speiche
 auch die mitgelieferten Vorlagen von ComfyUI verwenden). Außer der Bridge-Node kommen nur
 Nodes vor, die zu ComfyUI selbst gehören; ihre Ein- und Ausgänge und die Reihenfolge ihrer
 Einstellfelder sind unten festgehalten, so wie die offiziellen Vorlagen sie speichern.
+
+Lage und Größe der Nodes richten sich nach dem, was die Oberfläche von ComfyUI tatsächlich zeichnet
+(vermessen mit ComfyUI 0.47, Frontend 1.61): Unter ihre Mindestgröße verkleinert die Oberfläche
+keine Node, eine zu klein gespeicherte wächst beim Laden und überdeckt dann ihre Nachbarn. Darum
+prüft `build()`, dass sich nichts überdeckt und kein Gruppentitel verdeckt wird.
 """
 
 from __future__ import annotations
@@ -76,6 +81,40 @@ CORE = {
 }
 
 
+#: Höhe der Titelleiste einer Node (sie liegt über `pos`) und des Titelstreifens einer Gruppe.
+TITEL = 30
+
+#: Kleinste Größe (Breite, Höhe), auf die die Oberfläche eine Node zusammenschieben lässt – gemessen in ComfyUI 0.47.
+MINDESTGROESSE = {
+    BRIDGE: (228, 414),
+    "PreviewImage": (150, 26),
+    "SaveImage": (210, 58),
+    "PreviewAny": (210, 122),
+    "MaskToImage": (193, 26),
+    "CreateVideo": (224, 174),
+    "SaveVideo": (210, 106),
+    "CheckpointLoaderSimple": (210, 98),
+    "CLIPTextEncode": (210, 88),
+    "ControlNetLoader": (224, 58),
+    "ControlNetApplyAdvanced": (232, 186),
+    "EmptyLatentImage": (270, 106),
+    "KSampler": (210, 262),
+    "VAEDecode": (140, 46),
+    "UNETLoader": (210, 82),
+    "CLIPLoader": (210, 106),
+    "VAELoader": (210, 58),
+    "ModelSamplingSD3": (210, 58),
+    "WanVaceToVideo": (238, 254),
+    "TrimVideoLatent": (210, 58),
+    "MarkdownNote": (210, 88),
+}
+
+
+def _schneiden(a, b) -> bool:
+    """Ob sich zwei Rechtecke (x, y, Breite, Höhe) überdecken; bloßes Berühren zählt nicht."""
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
 class Workflow:
     def __init__(self):
         self.nodes = []
@@ -92,6 +131,9 @@ class Workflow:
         widgets = list(widgets or [])
         if len(widgets) != len(fields):
             raise ValueError("%s: %d Werte für %d Einstellfelder" % (kind, len(widgets), len(fields)))
+        least = MINDESTGROESSE[kind]
+        if size[0] < least[0] or size[1] < least[1]:
+            raise ValueError("%s: %s ist kleiner als die Mindestgröße %s – die Node würde beim Laden wachsen" % (kind, tuple(size), least))
         entry = {
             "id": node_id,
             "type": kind,
@@ -144,7 +186,28 @@ class Workflow:
     def group(self, title, bounding, color="#3f789e"):
         self.groups.append({"id": len(self.groups) + 1, "title": title, "bounding": list(bounding), "color": color, "font_size": 24, "flags": {}})
 
+    def check_layout(self) -> None:
+        """Nichts überdeckt sich: weder zwei Nodes noch eine Node und der Titel einer Gruppe."""
+        rects = [(node, (node["pos"][0], node["pos"][1] - TITEL, node["size"][0], node["size"][1] + TITEL)) for node in self.nodes]
+        name = lambda node: node.get("title") or node["type"]  # noqa: E731
+        for index, (node, rect) in enumerate(rects):
+            for other, other_rect in rects[index + 1 :]:
+                if _schneiden(rect, other_rect):
+                    raise ValueError("»%s« und »%s« überdecken sich" % (name(node), name(other)))
+            for group in self.groups:
+                x, y, width, height = group["bounding"]
+                if _schneiden(rect, (x, y, width, TITEL)):
+                    raise ValueError("»%s« verdeckt den Titel der Gruppe »%s«" % (name(node), group["title"]))
+                inside = x <= rect[0] and y <= rect[1] and rect[0] + rect[2] <= x + width and rect[1] + rect[3] <= y + height
+                if not inside and _schneiden(rect, (x, y, width, height)):
+                    raise ValueError("»%s« ragt über den Rand der Gruppe »%s«" % (name(node), group["title"]))
+        for index, group in enumerate(self.groups):
+            for other in self.groups[index + 1 :]:
+                if _schneiden(group["bounding"], other["bounding"]):
+                    raise ValueError("Die Gruppen »%s« und »%s« überdecken sich" % (group["title"], other["title"]))
+
     def build(self) -> dict:
+        self.check_layout()
         # Reihenfolge der Ausführung: Vorgänger vor Nachfolgern.
         order = []
         done = set()
@@ -194,20 +257,24 @@ HINWEIS_VERBINDUNG = (
 
 
 def vorschau() -> dict:
+    # Links die Bridge, rechts oben die drei Vorschauen, darunter Video und Masken. Zwischen den Reihen bleibt ein
+    # Streifen frei: Durch ihn läuft die Verbindung vom Ausgang »mask« waagerecht zur Maskengruppe.
     wf = Workflow()
-    bridge = wf.node(BRIDGE, (40, 330), (340, 430), ["standard", "aktuell", "", ""])
+    bridge = wf.node(BRIDGE, (40, 420), (340, 430), ["standard", "aktuell", "", ""])
     rgb = wf.node("PreviewImage", (440, 60), (360, 300), title="Vorschau RGB")
     depth = wf.node("PreviewImage", (820, 60), (360, 300), title="Vorschau Depth")
     pose = wf.node("PreviewImage", (1200, 60), (360, 300), title="Vorschau Pose")
-    video = wf.node("CreateVideo", (440, 440), (270, 80), [24])
-    save = wf.node("SaveVideo", (740, 440), (440, 420), ["video/PrevisStudio_Vorschau", "auto", "auto"])
-    info = wf.node("PreviewAny", (440, 580), (270, 180), title="Geladener Stand")
+    video = wf.node("CreateVideo", (440, 590), (270, 180), [24])
+    save = wf.node("SaveVideo", (740, 590), (440, 460), ["video/PrevisStudio_Vorschau", "auto", "auto"])
+    # Das Textfeld von »Preview as Text« ist 70 Bildpunkte niedriger als die Node; die Beschreibung eines Stands
+    # braucht je nach Länge der Namen 90 bis 150 Bildpunkte (gemessen in ComfyUI 0.47).
+    info = wf.node("PreviewAny", (440, 820), (270, 230), title="Geladener Stand")
     to_image = wf.node("MaskToImage", (1200, 480), (240, 40), mode=2)
-    mask = wf.node("PreviewImage", (1200, 580), (360, 300), title="Vorschau Maske", mode=2)
+    mask = wf.node("PreviewImage", (1200, 590), (360, 460), title="Vorschau Maske", mode=2)
     wf.node(
         "MarkdownNote",
         (40, 20),
-        (340, 270),
+        (340, 300),
         [
             "## Previs Bridge – Vorschau\n\n"
             "Zeigt, was der Editor gesendet hat, und speichert die RGB-Bilder als Video mit der Bildrate der Szene. Braucht keine Modelle.\n\n"
@@ -225,29 +292,33 @@ def vorschau() -> dict:
     wf.link(bridge, "mask", to_image, "mask")
     wf.link(to_image, "IMAGE", mask, "images")
     wf.group("Referenzbilder aus Previs Studio", (430, -20, 1140, 400))
-    wf.group("Als Video mit der Bildrate der Szene", (430, 400, 760, 480))
-    wf.group("Masken (stummgeschaltet)", (1190, 400, 380, 500), "#8A8")
+    wf.group("Als Video mit der Bildrate der Szene", (430, 520, 760, 550))
+    wf.group("Masken (stummgeschaltet)", (1190, 420, 380, 650), "#8A8")
     return wf.build()
 
 
 def controlnet() -> dict:
+    # Oben der übliche Weg vom Checkpoint über die Prompts zum Sampler; die Prompts liegen so tief, dass die Verbindungen
+    # »MODEL« und »VAE« über ihnen frei nach rechts laufen. Darunter die Gruppe mit allem, was aus dem Editor kommt:
+    # links die Quellen (ControlNets, Bridge), rechts ihre Abnehmer – dazwischen bleibt Platz, damit keine Verbindung
+    # hinter einer Node verschwindet.
     wf = Workflow()
-    bridge = wf.node(BRIDGE, (40, 420), (340, 430), ["standard", "aktuell", "", ""])
-    checkpoint = wf.node("CheckpointLoaderSimple", (40, 250), (340, 100), ["v1-5-pruned-emaonly-fp16.safetensors"])
-    positive = wf.node("CLIPTextEncode", (440, 60), (400, 160), ["a dancer on a theatre stage, cinematic lighting, detailed, photograph"], title="Prompt", color=GRUEN)
-    negative = wf.node("CLIPTextEncode", (440, 260), (400, 120), ["blurry, deformed, low quality, text, watermark"], title="Negativer Prompt", color=ROT)
-    net_depth = wf.node("ControlNetLoader", (440, 440), (400, 60), ["control_v11f1p_sd15_depth_fp16.safetensors"], title="ControlNet Depth laden")
-    net_pose = wf.node("ControlNetLoader", (440, 700), (400, 60), ["control_v11p_sd15_openpose_fp16.safetensors"], title="ControlNet OpenPose laden")
-    apply_depth = wf.node("ControlNetApplyAdvanced", (900, 420), (320, 190), [0.8, 0, 1], title="ControlNet anwenden: Depth")
-    apply_pose = wf.node("ControlNetApplyAdvanced", (900, 680), (320, 190), [1, 0, 1], title="ControlNet anwenden: Pose")
-    latent = wf.node("EmptyLatentImage", (900, 220), (320, 110), [768, 432, 1], title="Leeres Bild in der Größe der Szene")
-    sampler = wf.node("KSampler", (1280, 220), (320, 270), [42, "fixed", 20, 7, "euler", "normal", 1])
-    decode = wf.node("VAEDecode", (1280, 540), (210, 50))
-    save = wf.node("SaveImage", (1280, 640), (420, 420), ["PrevisStudio/controlnet"])
+    checkpoint = wf.node("CheckpointLoaderSimple", (40, 60), (340, 100), ["v1-5-pruned-emaonly-fp16.safetensors"])
+    positive = wf.node("CLIPTextEncode", (440, 280), (400, 110), ["a dancer on a theatre stage, cinematic lighting, detailed, photograph"], title="Prompt", color=GRUEN)
+    negative = wf.node("CLIPTextEncode", (440, 440), (400, 90), ["blurry, deformed, low quality, text, watermark"], title="Negativer Prompt", color=ROT)
+    net_depth = wf.node("ControlNetLoader", (40, 640), (340, 60), ["control_v11f1p_sd15_depth_fp16.safetensors"], title="ControlNet Depth laden")
+    net_pose = wf.node("ControlNetLoader", (40, 750), (340, 60), ["control_v11p_sd15_openpose_fp16.safetensors"], title="ControlNet OpenPose laden")
+    bridge = wf.node(BRIDGE, (40, 880), (340, 430), ["standard", "aktuell", "", ""])
+    apply_depth = wf.node("ControlNetApplyAdvanced", (900, 640), (320, 190), [0.8, 0, 1], title="ControlNet anwenden: Depth")
+    apply_pose = wf.node("ControlNetApplyAdvanced", (1280, 860), (320, 190), [1, 0, 1], title="ControlNet anwenden: Pose")
+    latent = wf.node("EmptyLatentImage", (1280, 1100), (320, 110), [768, 432, 1], title="Leeres Bild in der Größe der Szene")
+    sampler = wf.node("KSampler", (1700, 60), (320, 270), [42, "fixed", 20, 7, "euler", "normal", 1])
+    decode = wf.node("VAEDecode", (1700, 400), (210, 50))
+    save = wf.node("SaveImage", (1700, 520), (420, 420), ["PrevisStudio/controlnet"])
     wf.node(
         "MarkdownNote",
-        (40, -230),
-        (800, 250),
+        (40, -330),
+        (800, 300),
         [
             "## Previs Bridge – ControlNet (Depth + Pose, SD 1.5)\n\n"
             "Die Tiefenbilder und Pose-Bilder des Editors steuern die Bildkomposition. Bildgröße und Zahl der Bilder kommen ebenfalls aus dem Editor "
@@ -279,7 +350,7 @@ def controlnet() -> dict:
     wf.link(sampler, "LATENT", decode, "samples")
     wf.link(checkpoint, "VAE", decode, "vae")
     wf.link(decode, "IMAGE", save, "images")
-    wf.group("Referenzen aus Previs Studio steuern das Bild", (890, 340, 340, 540))
+    wf.group("Referenzen aus Previs Studio steuern das Bild", (30, 570, 1580, 760))
     return wf.build()
 
 
@@ -287,8 +358,9 @@ WAN = "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/
 
 
 def wan_vace() -> dict:
+    # Oben der Weg der Modelle zum Sampler, darunter die Gruppe mit der Bridge (links) und der Node, die ihre Bilder
+    # als Steuervideo abnimmt (rechts); dazwischen bleibt Platz für die Verbindungen.
     wf = Workflow()
-    bridge = wf.node(BRIDGE, (40, 520), (340, 430), ["standard", "aktuell", "", ""])
     unet = wf.node(
         "UNETLoader",
         (40, 60),
@@ -305,24 +377,25 @@ def wan_vace() -> dict:
     )
     vae = wf.node(
         "VAELoader",
-        (40, 360),
+        (40, 480),
         (340, 60),
         ["wan_2.1_vae.safetensors"],
         models=[{"name": "wan_2.1_vae.safetensors", "url": WAN + "vae/wan_2.1_vae.safetensors", "directory": "vae"}],
     )
+    bridge = wf.node(BRIDGE, (40, 650), (340, 430), ["standard", "aktuell", "", ""])
     shift = wf.node("ModelSamplingSD3", (440, 60), (240, 60), [8])
-    positive = wf.node("CLIPTextEncode", (440, 180), (400, 160), ["a dancer moves across a theatre stage, cinematic lighting, detailed"], title="Prompt", color=GRUEN)
-    negative = wf.node("CLIPTextEncode", (440, 380), (400, 120), ["blurry, static, low quality, deformed, text, watermark"], title="Negativer Prompt", color=ROT)
-    vace = wf.node("WanVaceToVideo", (900, 300), (320, 260), [832, 480, 81, 1, 1], title="Steuervideo aus Previs Studio")
-    sampler = wf.node("KSampler", (1280, 60), (320, 270), [42, "fixed", 20, 6, "uni_pc", "simple", 1])
-    trim = wf.node("TrimVideoLatent", (1280, 380), (280, 60), [0])
-    decode = wf.node("VAEDecode", (1280, 490), (210, 50))
-    video = wf.node("CreateVideo", (1280, 590), (270, 80), [16])
-    save = wf.node("SaveVideo", (1640, 60), (520, 520), ["video/PrevisStudio_VACE", "auto", "auto"])
+    positive = wf.node("CLIPTextEncode", (440, 180), (400, 110), ["a dancer moves across a theatre stage, cinematic lighting, detailed"], title="Prompt", color=GRUEN)
+    negative = wf.node("CLIPTextEncode", (440, 340), (400, 90), ["blurry, static, low quality, deformed, text, watermark"], title="Negativer Prompt", color=ROT)
+    vace = wf.node("WanVaceToVideo", (900, 630), (320, 260), [832, 480, 81, 1, 1], title="Steuervideo aus Previs Studio")
+    sampler = wf.node("KSampler", (1320, 60), (320, 270), [42, "fixed", 20, 6, "uni_pc", "simple", 1])
+    trim = wf.node("TrimVideoLatent", (1320, 400), (280, 60), [0])
+    decode = wf.node("VAEDecode", (1320, 530), (210, 50))
+    video = wf.node("CreateVideo", (1320, 900), (270, 180), [16])
+    save = wf.node("SaveVideo", (1740, 60), (520, 420), ["video/PrevisStudio_VACE", "auto", "auto"])
     wf.node(
         "MarkdownNote",
-        (40, -260),
-        (800, 280),
+        (40, -370),
+        (800, 330),
         [
             "## Previs Bridge – Video mit Wan 2.1 VACE\n\n"
             "Die Pose-Bilder des Editors laufen als Steuervideo (`control_video`) in das Videomodell. Bildgröße, Länge und Bildrate kommen aus dem Editor "
@@ -357,7 +430,7 @@ def wan_vace() -> dict:
     wf.link(decode, "IMAGE", video, "images")
     wf.link(bridge, "fps", video, "fps")
     wf.link(video, "VIDEO", save, "video")
-    wf.group("Referenzen aus Previs Studio steuern das Video", (890, 220, 340, 350))
+    wf.group("Referenzen aus Previs Studio steuern das Video", (30, 560, 1200, 540))
     return wf.build()
 
 

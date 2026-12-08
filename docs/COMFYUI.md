@@ -92,6 +92,17 @@ Browsers und nicht in der Projektdatei. Im Projekt steht nur, dass das Ziel „C
 3. Den Workflow ausführen. Mit der Option **Nach dem Senden den in ComfyUI geöffneten Workflow
    ausführen** geschieht das von selbst, sobald der Stand angekommen ist.
 
+![Beispielworkflow „Vorschau“ in ComfyUI: Die Node „Previs Bridge“ liefert RGB, Depth und Pose der gesendeten Szene, darunter das Video mit der Bildrate des Editors](bilder/comfyui-vorschau.jpg)
+
+Die Felder der Node heißen `kanal`, `stand`, `maske` und `kamera` – in jeder Sprache der
+ComfyUI-Oberfläche. ComfyUI bietet kein Deutsch an; die Node zeigt deshalb überall ihre eigenen,
+deutschen Hinweistexte und ihre deutsche Hilfeseite (Node auswählen, Reiter **Info**).
+
+**Fehlt etwas** – kein Stand im Kanal, ein verbundener Durchlauf wurde nicht gesendet, die Kamera
+ist unbekannt –, bricht die Ausführung an der Node ab. Der Grund erscheint in ComfyUI sofort
+oben rechts als Meldung **Previs Bridge**, mit dem Hinweis, was im Editor zu senden oder in
+welchem Feld etwas zu ändern ist.
+
 **Szene geändert?** Erneut senden – jedes Senden legt einen neuen **Stand** an (`000001`,
 `000002`, …). Der Stand im Feld `stand` der Node ist in der Vorgabe `aktuell`; eine Nummer hält
 einen bestimmten Stand fest.
@@ -125,10 +136,45 @@ des Pakets:
 
 ### Stand der Prüfung
 
-Geprüft ist der ganze Weg vom Editor bis zu den Ausgängen der Node – allerdings **nicht in einer
-laufenden ComfyUI-Installation**, sondern mit einem Ersatz-Wirt (`comfyui/tests/mini_comfy.py`),
-der das Paket so lädt, wie ComfyUI Custom Nodes lädt, und die verwendeten Schnittstellen
-nachstellt:
+Geprüft ist der ganze Weg vom Editor bis zu den Ausgängen der Node – in einer echten
+ComfyUI-Installation und, für die Prüfungen ohne ComfyUI, mit einem Ersatz-Wirt.
+
+**In ComfyUI** (`PREVIS_COMFYUI=/pfad/zu/ComfyUI npm run test:comfyui`). Gelaufen mit
+ComfyUI 0.47.0 (Oberfläche 1.61.13, aus dem Quelltext installiert, Linux, Python 3.13,
+PyTorch 2.15 auf der CPU); alle 35 Einzelprüfungen bestanden:
+
+- **Start:** ComfyUI lädt das Paket ohne Fehlermeldung aus `custom_nodes`, meldet die Node mit
+  vier Feldern und 14 Ausgängen an und liefert Erweiterung, Vorlagen und Hilfeseite aus; der
+  Bridge-Server antwortet auf seinem eigenen Port und auf dem von ComfyUI.
+- **Editor:** Der Status zeigt „Verbunden“ samt ComfyUI-Version; eine Sequenz mit allen neun
+  Durchläufen wird gesendet, die abgelegten Dateien gleichen dem Export des Editors.
+- **Ausführung:** Alle Ausgänge der Node stimmen Bildpunkt für Bildpunkt mit den gesendeten
+  PNG-Dateien überein (Farbbilder in 8 Bit, Depth in 16 Bit, Maske), dazu Bildrate, Bildzahl und
+  Bildgröße. Die Ausgänge passen an die Nodes von ComfyUI („Save Image“, „Convert Mask to Image“,
+  „EmptyImage“, „Preview as Text“, „Create Video“ und „Save Video“). Ohne neuen Stand rechnet
+  ComfyUI die Node nicht erneut. Sendet der Editor während eines laufenden Workflows, bleibt
+  dieser bei seinem Stand; der nächste Lauf verwendet den neuen. Eine Nummer im Feld `stand` hält
+  einen Stand fest; das Feld `kamera` wählt aus zwei Kameras. Fehlermeldungen: unbekannte Kamera,
+  nicht gesendeter Durchlauf, leerer Kanal, unbrauchbare Angabe im Feld `stand`. Auch das Senden
+  über die KI-Anbindung (`run_export` mit dem Ziel ComfyUI) kommt an.
+- **Oberfläche von ComfyUI:** Erweiterung und Einstellungen sind angemeldet; der Knopf
+  **Verbindung prüfen** meldet Stand und Adresse; ein neuer Stand wird angezeigt; mit der Option
+  „Nach dem Senden … ausführen“ startet ComfyUI den geöffneten Beispielworkflow von selbst und
+  schreibt Vorschaubilder und ein MP4 mit der Bildrate der Szene; scheitert die Node, steht der
+  Grund sofort als Meldung da; Feldnamen, Beschreibung, Hilfeseite und Einstellungen erscheinen
+  auf Deutsch. Die drei Beispielworkflows lassen sich laden, ihre Anordnung ist in der Oberfläche
+  nachgemessen (keine überdeckten Nodes oder Gruppentitel, Notizen vollständig lesbar).
+- **Über den Port von ComfyUI:** Ohne `--enable-cors-header` erklärt der Editor, warum die
+  Verbindung scheitert; mit der Option und abgeschaltetem eigenem Port sendet er über die Adresse
+  von ComfyUI. Ein im Paket festgelegter Zugangsschlüssel wird verlangt und geprüft (fehlend,
+  falsch, richtig).
+
+Die Prüfung startet ComfyUI mit einem eigenen, leeren Arbeitsordner (`--base-directory`) auf
+freien Ports und kopiert das Paket dorthin; die Installation selbst bleibt unverändert. Modelle
+und eine Grafikkarte braucht sie nicht.
+
+**Ohne ComfyUI**, mit dem Ersatz-Wirt `comfyui/tests/mini_comfy.py`, der das Paket so lädt, wie
+ComfyUI Custom Nodes lädt, und die verwendeten Schnittstellen nachstellt:
 
 - Im Browser (`npm run test:erweiterungen`, Abschnitt „Direkte Übertragung an ComfyUI“): Senden
   aus dem Exportdialog, abgelegte Dateien, Ausgänge der Node als PyTorch-Tensoren im Vergleich
@@ -141,18 +187,29 @@ nachstellt:
 - Die Erweiterung der ComfyUI-Oberfläche (`node comfyui/tests/test_weboberflaeche.mjs`) gegen
   nachgestellte Module `app` und `api`.
 
+**Nicht geprüft:**
+
+- **Die beiden Beispielworkflows mit Modellen** (ControlNet mit Stable Diffusion 1.5, Video mit
+  Wan 2.1 VACE) wurden nicht gerechnet – es standen weder Modelldateien noch eine Grafikkarte zur
+  Verfügung. Belegt ist, dass ComfyUI 0.47.0 sie lädt, alle Nodes kennt und Verbindungen und
+  Einstellungen annimmt; beanstandet werden allein die fehlenden Modelldateien. Wie gut ein
+  bestimmtes ControlNet oder Videomodell den Referenzen folgt, ist damit nicht belegt.
+- **Andere ComfyUI-Versionen**, die Desktop-App und die portable Fassung für Windows.
+- **ComfyUI auf einem anderen Rechner:** Die echte Installation lief auf demselben Rechner wie der
+  Editor. Die Regeln für Netzwerkadressen, Herkunft und Hostnamen sind nur in den Prüfungen ohne
+  ComfyUI abgedeckt.
+
 Aufbau und Schnittstellen folgen der veröffentlichten Entwicklerdokumentation von ComfyUI; die
 Beispielworkflows sind mit den offiziellen Workflow-Vorlagen abgeglichen (Namen, Ein- und
-Ausgänge, Reihenfolge der Einstellfelder der verwendeten Nodes). **Nicht geprüft** ist, ob eine
-bestimmte ComfyUI-Version das Paket lädt und ob die Beispielworkflows mit den genannten Modellen
-durchlaufen.
+Ausgänge, Reihenfolge der Einstellfelder der verwendeten Nodes), Größe und Lage ihrer Nodes
+stammen aus Messungen in der Oberfläche von ComfyUI 0.47.0.
 
 Fest eingeplant sind dokumentierte Schnittstellen: Nodes über `NODE_CLASS_MAPPINGS`,
 `WEB_DIRECTORY`, eigene Routen über `PromptServer.instance.routes`, Meldungen über `send_sync`,
 die verborgenen Eingänge `PROMPT` und `UNIQUE_ID`, `IS_CHANGED`, der Eingabeordner über
 `folder_paths`, in der Oberfläche `registerExtension`, `api.addEventListener`, `api.fetchApi`
 sowie Meldungen und Einstellungen. Die folgenden nutzt das Paket **nur, wenn sie vorhanden sind**;
-fehlt eine, arbeitet es ohne sie weiter:
+fehlt eine, arbeitet es ohne sie weiter (in ComfyUI 0.47.0 sind alle vorhanden):
 
 | Schnittstelle von ComfyUI | Wofür | Ohne sie |
 | --- | --- | --- |
@@ -161,7 +218,8 @@ fehlt eine, arbeitet es ohne sie weiter:
 | `comfy.utils.ProgressBar` | Fortschrittsbalken der Node beim Laden | kein Balken |
 | `comfy.model_management.throw_exception_if_processing_interrupted` | Laden bei „Abbrechen“ sofort beenden | Der Abbruch wirkt nach dem Laden. |
 | `PromptServer.instance.port`, `.sockets`, `comfyui_version` | Statusanzeige im Editor (Version, geöffnete Fenster) | Die Angaben fehlen in der Anzeige. |
-| `OUTPUT_TOOLTIPS`, `SEARCH_ALIASES`, `DESCRIPTION`, `locales/`, `web/docs/`, `example_workflows/` | Hinweistexte, Suche, Hilfe und Vorlagen in der Oberfläche | Ältere Versionen übergehen die Angaben. |
+| `OUTPUT_TOOLTIPS`, `SEARCH_ALIASES`, `DESCRIPTION`, `web/docs/`, `example_workflows/` | Hinweistexte, Suche, Hilfe und Vorlagen in der Oberfläche | Ältere Versionen übergehen die Angaben. |
+| Ereignis `execution_error` (Oberfläche) | Grund eines Fehlers der Node sofort als Meldung anzeigen | Der Grund steht nur dort, wo ComfyUI Fehler anzeigt. |
 | `app.queuePrompt`, `app.rootGraph`, Untergraphen (Oberfläche) | Start des geöffneten Workflows auf Wunsch des Editors | Eine Meldung nennt den Grund; der Workflow wird von Hand gestartet. |
 | `navigator.locks` (Browser) | Start genau einmal, auch wenn ComfyUI in mehreren Fenstern geöffnet ist | Die Fenster stimmen sich über den Speicher des Browsers ab; in seltenen Fällen starten zwei zugleich. |
 
@@ -327,8 +385,9 @@ Ergebnis mit einer anderen Bildrate ab, läuft die Bewegung entsprechend schnell
 - Sehr kleine Figuren im Bild ergeben Posen, deren Punkte sich überdecken; die Steuerung ist dann
   ungenau. Größere Auflösung oder ein näherer Bildausschnitt helfen.
 - Previs Studio prüft nicht, ob ein bestimmtes Modell mit den Referenzen zurechtkommt, und wurde
-  nicht gegen einzelne ComfyUI-Versionen, Erweiterungen oder Modelle getestet. Das gilt auch für
-  das Paket Previs Bridge, siehe [Stand der Prüfung](#stand-der-prüfung).
+  mit keinem ControlNet oder Videomodell getestet. Das Paket Previs Bridge lief in ComfyUI 0.47.0;
+  andere Versionen und Erweiterungen anderer Anbieter sind nicht geprüft, siehe
+  [Stand der Prüfung](#stand-der-prüfung).
 - Die direkte Verbindung überträgt unkomprimierte PNG-Folgen über das Netzwerk bzw. die lokale
   Schnittstelle. Lange Sequenzen in hoher Auflösung brauchen entsprechend Zeit und Platz im
   Eingabeordner von ComfyUI; je Kanal bleiben die drei neuesten Stände liegen.

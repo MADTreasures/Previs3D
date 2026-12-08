@@ -1,9 +1,10 @@
 // Previs Bridge – Erweiterung für die ComfyUI-Oberfläche.
 //
 // Zeigt an, wenn der Editor Previs Studio einen neuen Referenzstand gesendet hat, startet
-// auf Wunsch des Editors den geöffneten Workflow und gibt der Node »Previs Bridge« einen
-// Knopf, der die Verbindung prüft. Verwendet nur die dokumentierten Erweiterungspunkte
-// (registerExtension, api.addEventListener, api.fetchApi, Toast- und Einstellungs-API).
+// auf Wunsch des Editors den geöffneten Workflow, gibt der Node »Previs Bridge« einen
+// Knopf, der die Verbindung prüft, und zeigt die Fehlermeldungen der Node im Klartext.
+// Verwendet nur die dokumentierten Erweiterungspunkte (registerExtension,
+// api.addEventListener, api.fetchApi, Toast- und Einstellungs-API).
 
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
@@ -12,6 +13,7 @@ const NODE = "PrevisBridge";
 const STATUS = "/previs_bridge/v1/status";
 const EVENT_STAND = "previs_bridge.stand";
 const EVENT_GELADEN = "previs_bridge.geladen";
+const EVENT_FEHLER = "execution_error";
 const SETTING_START = "PrevisBridge.Verbindung.StartErlauben";
 const SETTING_MELDUNGEN = "PrevisBridge.Verbindung.Meldungen";
 const TITEL = "Previs Bridge";
@@ -151,11 +153,23 @@ function geladen(event) {
   melde("info", `Kanal „${daten.channel}“: Stand ${daten.revision} geladen (${ausgaenge}; ${daten.frames} ${daten.frames === 1 ? "Frame" : "Frames"}, ${daten.fps} fps).`, 3500);
 }
 
+// Scheitert die Node, zeigt ComfyUI je nach Version nur »Previs Bridge … failed« und den Grund erst
+// unter »View details«. Der Grund ist aber gerade das, was weiterhilft (kein Stand im Kanal,
+// Durchlauf nicht gesendet, Kamera unbekannt …) – darum erscheint er hier sofort als Meldung.
+function fehler(event) {
+  const daten = event?.detail ?? {};
+  if (daten.node_type !== NODE) return;
+  const text = String(daten.exception_message ?? "").trim();
+  if (text) melde("error", text, 15000);
+}
+
 app.registerExtension({
   name: "PrevisStudio.PrevisBridge",
+  // Rubrik und Abschnitt stehen ausgeschrieben da: Ohne die Angabe bildet ComfyUI sie aus der Kennung (»PrevisBridge«).
   settings: [
     {
       id: SETTING_START,
+      category: [TITEL, "Verbindung", "Start erlauben"],
       name: "Start des Workflows durch den Editor erlauben",
       tooltip: "Previs Studio kann nach dem Senden verlangen, dass der geöffnete Workflow ausgeführt wird.",
       type: "boolean",
@@ -163,6 +177,7 @@ app.registerExtension({
     },
     {
       id: SETTING_MELDUNGEN,
+      category: [TITEL, "Verbindung", "Meldungen"],
       name: "Meldungen über neue und geladene Referenzstände anzeigen",
       type: "boolean",
       defaultValue: true,
@@ -172,6 +187,7 @@ app.registerExtension({
     try {
       api.addEventListener(EVENT_STAND, neuerStand);
       api.addEventListener(EVENT_GELADEN, geladen);
+      api.addEventListener(EVENT_FEHLER, fehler);
     } catch (error) {
       console.warn(`[${TITEL}] Die Meldungen des Bridge-Servers lassen sich nicht empfangen:`, error);
     }

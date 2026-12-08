@@ -1,9 +1,0 @@
-{
-  "PrevisBridge_Verbindung_StartErlauben": {
-    "name": "Start des Workflows durch den Editor erlauben",
-    "tooltip": "Previs Studio kann nach dem Senden verlangen, dass der geöffnete Workflow ausgeführt wird."
-  },
-  "PrevisBridge_Verbindung_Meldungen": {
-    "name": "Meldungen über neue und geladene Referenzstände anzeigen"
-  }
-}

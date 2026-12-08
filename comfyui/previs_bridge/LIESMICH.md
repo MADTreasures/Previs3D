@@ -73,6 +73,13 @@ Werte von 0 bis 1 – wie die Ladeknoten von ComfyUI. Geladen werden nur Ausgän
 sind. Ist ein Ausgang verbunden, dessen Durchlauf der Stand nicht enthält, nennt die
 Fehlermeldung den Durchlauf, der im Editor einzuschalten ist.
 
+**Sprache.** ComfyUI bietet keine deutsche Oberfläche an. Die Node zeigt deshalb in jeder
+Sprache dieselben Namen und Texte: die Felder `kanal`, `stand`, `maske` und `kamera` – so, wie
+diese Anleitung und die Fehlermeldungen sie nennen –, deutsche Hinweistexte an Feldern und
+Ausgängen und eine deutsche Hilfeseite (Node auswählen, in der Seitenleiste den Reiter **Info**
+öffnen). Übersetzungsdateien bringt das Paket bewusst nicht mit: ComfyUI würde mit ihnen die
+deutschen Texte durch die der eingestellten Sprache ersetzen.
+
 **Verbinden im Workflow**
 
 - **ControlNet:** `depth`, `pose`, `canny`, `lineart` oder `normal` an den Eingang `image` von
@@ -148,6 +155,10 @@ Umgebungsvariablen haben Vorrang vor der Datei.
 
 ## Fehlermeldungen und Abhilfe
 
+Meldungen zur Verbindung erscheinen im Editor im Exportdialog. Scheitert die Node in ComfyUI,
+bricht die Ausführung ab; der Grund erscheint sofort oben rechts als Meldung **Previs Bridge**
+(ComfyUI selbst nennt ihn je nach Version erst unter „View details“).
+
 | Meldung | Ursache und Abhilfe |
 | - | - |
 | „Unter … antwortet kein Server.“ | ComfyUI läuft nicht, das Paket ist nicht geladen oder die Adresse stimmt nicht. Die richtige Adresse steht im Startprotokoll. |
@@ -191,15 +202,26 @@ Im Repository von Previs Studio:
 python -m unittest discover -s comfyui/tests          # Paket: Ablage, Protokoll, Node, Beispielworkflows
 node comfyui/tests/test_weboberflaeche.mjs            # Erweiterung der ComfyUI-Oberfläche
 npm run test:erweiterungen                            # Editor → Bridge-Server → Node, im Browser
+PREVIS_COMFYUI=/pfad/zu/ComfyUI npm run test:comfyui  # dasselbe in einer echten ComfyUI-Installation
 ```
 
-Die Tests brauchen kein ComfyUI: `comfyui/tests/mini_comfy.py` lädt das Paket so, wie ComfyUI
-es lädt, und stellt die verwendeten Schnittstellen nach (Routen, Meldungen, Warteschlange,
+Die ersten drei brauchen kein ComfyUI: `comfyui/tests/mini_comfy.py` lädt das Paket so, wie
+ComfyUI es lädt, und stellt die verwendeten Schnittstellen nach (Routen, Meldungen, Warteschlange,
 verborgene Eingänge, Zwischenspeicher). Benötigt wird ein Python mit NumPy und Pillow, für die
 Wege über den ComfyUI-Port zusätzlich aiohttp; mit PyTorch liefert die Node echte Tensoren.
 
-**Stand der Prüfung:** Das Paket ist gegen den Ersatz-Wirt und gegen die veröffentlichte
-Entwicklerdokumentation, die offiziellen Workflow-Vorlagen und die Typbeschreibungen der
-ComfyUI-Oberfläche geprüft – nicht in einer laufenden ComfyUI-Installation. Einzelheiten und
-die Liste der Schnittstellen, die das Paket nur nutzt, wenn sie vorhanden sind, stehen in
-`docs/COMFYUI.md`.
+`npm run test:comfyui` startet die angegebene ComfyUI-Installation mit einem eigenen, leeren
+Arbeitsordner (`--base-directory`) auf freien Ports, kopiert das Paket in dessen `custom_nodes`
+und prüft den ganzen Weg: Start und Anmeldung, Senden aus dem Editor, die Ausgänge der Node in
+echten Ausführungen Bildpunkt für Bildpunkt, den festen Stand je Ausführung, mehrere Kameras,
+Fehlermeldungen, die Erweiterung und die drei Beispielworkflows in der Oberfläche von ComfyUI
+sowie die Verbindung über den Port von ComfyUI mit Zugangsschlüssel. Die Installation selbst
+bleibt unverändert; Modelle und eine Grafikkarte sind nicht nötig (`--cpu`). Einzelheiten zu den
+Umgebungsvariablen stehen im Kopf von `tests/e2e/comfyui.cjs`.
+
+**Stand der Prüfung:** Das Paket lief in ComfyUI 0.47.0 (Oberfläche 1.61.13, Python 3.13,
+PyTorch 2.15 auf der CPU) – alle Prüfungen von `npm run test:comfyui` bestanden. Nicht ausgeführt
+sind die beiden Beispielworkflows mit Modellen (ControlNet, Wan 2.1 VACE): ComfyUI lädt sie und
+nimmt alle Nodes, Verbindungen und Einstellungen an, gerechnet wurden sie mangels Modelldateien
+und Grafikkarte nicht. Andere ComfyUI-Versionen sind nicht geprüft; welche Schnittstellen das
+Paket voraussetzt und welche es nur nutzt, wenn sie vorhanden sind, steht in `docs/COMFYUI.md`.
