@@ -9,7 +9,8 @@ als Dateien exportieren oder mit dem mitgelieferten Custom-Node-Paket **Previs B
 ComfyUI senden.
 
 Die Anwendung läuft vollständig lokal: kein Konto, kein Server, kein kostenpflichtiger Dienst.
-Oberfläche und Anleitung sind auf Deutsch.
+Auf Wunsch lässt sie sich über den mitgelieferten **MCP-Server** von **Claude** und **ChatGPT**
+lesen und steuern. Oberfläche und Anleitung sind auf Deutsch.
 
 ![Editor mit Beispielszene](docs/bilder/editor.jpg)
 
@@ -62,6 +63,35 @@ Beispielworkflows beschreibt [`comfyui/previs_bridge/LIESMICH.md`](comfyui/previ
 Geprüft ist das Paket mit einem nachgestellten ComfyUI, nicht in einer echten Installation – siehe
 [docs/COMFYUI.md](docs/COMFYUI.md#stand-der-prüfung).
 
+## Steuerung durch Claude und ChatGPT (MCP)
+
+Der MCP-Server in [`mcp/`](mcp/) verbindet Claude und ChatGPT mit dem geöffneten Editor. Die KI
+arbeitet mit denselben Funktionen wie die Oberfläche: Szenen, Objekte, Posen, Kameras, Animation
+und Exporte lesen und ändern, dazu Vorschaubilder aus dem Editor ansehen. Jede Änderung erscheint
+sofort im Editor und steht als eigener Schritt im Verlauf.
+
+1. Editor öffnen (`npm run dev`) und **Projekt → KI-Anbindung (MCP) …** einschalten.
+2. Den Server im KI-Programm eintragen. Claude Desktop startet ihn selbst – Eintrag in
+   `claude_desktop_config.json`:
+
+   ```json
+   { "mcpServers": { "previs-studio": { "command": "node", "args": ["/absoluter/pfad/zu/Previs3D/mcp/previs-mcp.mjs"] } } }
+   ```
+
+   Claude Code: `claude mcp add --transport stdio previs-studio -- node /absoluter/pfad/zu/Previs3D/mcp/previs-mcp.mjs`.
+   Für ChatGPT und für Claude-Connectoren läuft er als Adresse (`npm run mcp:http` →
+   `http://127.0.0.1:8191/mcp`) hinter dem Secure MCP Tunnel von OpenAI oder einer eigenen
+   HTTPS-Adresse mit Zugangsschlüssel.
+3. Im Chat arbeiten: „Stelle eine Figur auf einen Stuhl, richte die Kamera darauf und zeig mir ein
+   Vorschaubild.“
+
+Verwendet wird das offizielle TypeScript-SDK der zweiten Generation (`@modelcontextprotocol/server`
+2.4, Protokollstand 2026-07-28, dazu die früheren Stände für ältere Clients). Einrichtung in beiden
+Programmen, Werkzeuge, Sicherheit und Fehlersuche beschreibt [docs/MCP.md](docs/MCP.md). Geprüft
+ist die Anbindung mit dem MCP-Client des offiziellen SDK gegen den echten Editor, dazu der
+Verbindungsaufbau mit Claude Code. Eine echte Unterhaltung mit Claude oder ChatGPT gehörte nicht
+zur Prüfung – siehe [docs/MCP.md](docs/MCP.md#9-grenzen).
+
 ## Dokumentation
 
 | Datei | Inhalt |
@@ -70,6 +100,7 @@ Geprüft ist das Paket mit einem nachgestellten ComfyUI, nicht in einer echten I
 | [docs/EXPORTFORMATE.md](docs/EXPORTFORMATE.md) | Aufbau des Exportpakets, Kodierung von Depth, Pose, Masken usw., `metadata.json` |
 | [docs/COMFYUI.md](docs/COMFYUI.md) | Verwendung in ComfyUI: direkte Verbindung und Dateien, passende Einstellungen, Grenzen |
 | [comfyui/previs_bridge/LIESMICH.md](comfyui/previs_bridge/LIESMICH.md) | Custom-Node-Paket „Previs Bridge“: Installation, Verbindung, Node, Beispielworkflows, Fehlermeldungen |
+| [docs/MCP.md](docs/MCP.md) | KI-Anbindung: MCP-Server in Claude und ChatGPT einrichten, Werkzeuge, Ordner, Sicherheit, Fehlersuche |
 | [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md) | Was umgesetzt ist, was aussteht, bekannte Grenzen, durchgeführte Prüfungen |
 | [docs/LIZENZEN.md](docs/LIZENZEN.md) | Herkunft und Lizenzen der Beispielmodelle und Bibliotheken |
 
@@ -84,11 +115,13 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
 | `npm run preview` | gebaute Fassung lokal ausliefern |
 | `npm run typecheck` | nur die Typprüfung (`tsc --noEmit`) |
-| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Hände und Gesicht, Export, Linienbilder und Canny, PNG, Asset-Analyse, ComfyUI-Anbindung |
+| `npm run mcp` | MCP-Server über stdio starten (so starten ihn Claude Desktop und Claude Code selbst) |
+| `npm run mcp:http` | MCP-Server als HTTP-Adresse starten → `http://127.0.0.1:8191/mcp`; Optionen nach `--`, siehe [docs/MCP.md](docs/MCP.md#8-startoptionen-des-servers) |
+| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Hände und Gesicht, Export, Linienbilder und Canny, PNG, Asset-Analyse, ComfyUI-Anbindung, MCP-Server und seine Werkzeuge |
 | `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
 | `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
 | `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
-| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und Canny, direkte Übertragung an ComfyUI, mehrere Kameras, Finger und Gesicht) |
+| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und Canny, direkte Übertragung an ComfyUI, mehrere Kameras, Finger und Gesicht, KI-Anbindung über MCP) |
 | `npm run test:bridge` | Custom-Node-Paket „Previs Bridge“ ohne ComfyUI prüfen: Python-Tests des Pakets und Test der Erweiterung der ComfyUI-Oberfläche (braucht Python mit NumPy und Pillow) |
 | `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen (GLB und glTF; die FBX- und OBJ-Fassungen entstehen daraus mit Blender, siehe `scripts/make-fbx-obj-beispiele.py`) |
 
@@ -141,7 +174,15 @@ bedient die Abschnitte „Hände“ und „Gesicht“ (Vorlagen, Regler, Übertr
 Rückgängig), vergleicht die Hand- und Gesichtspunkte des Pose-Exports mit den Fingergelenken und
 der Maske der Figur, prüft Farben und Zeichenreihenfolge in Nahaufnahmen, die Schalter für
 Hände, Gesicht und Pupillen, die Verdeckungsregeln, das Überblenden zwischen Pose-Keyframes, die
-Anzeige im Viewport sowie ein importiertes Modell mit Fingerknochen samt Zuordnungsdialog. Mit
+Anzeige im Viewport sowie ein importiertes Modell mit Fingerknochen samt Zuordnungsdialog. Der
+Abschnitt zur KI-Anbindung startet den MCP-Server des Projekts, verbindet den Editor über den
+Dialog und steuert ihn mit dem MCP-Client des offiziellen SDK – im aktuellen und im früheren
+Protokollstand, über HTTP und über einen als stdio-Prozess gestarteten Server: Szene aufbauen,
+posieren, Kamera setzen und aus der Editoransicht übernehmen, animieren, Vorschaubilder (Bildpunkt
+für Bildpunkt gegen den Export), Export in einen Ordner mit Fortschritt und Abbruch, mit mehreren
+Kameras und Vorschauvideo und an ComfyUI (gegen das nachgestellte ComfyUI, wie oben), Speichern
+und Öffnen, gemeinsamer Verlauf von Benutzer und KI, „Nur lesen“, das Protokoll im Dialog, ein
+zweites Editorfenster sowie der Neustart des Servers und das Neuladen der Seite. Mit
 `PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
 
 Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
@@ -165,6 +206,7 @@ npm run test:erweiterungen
 | `PREVIS_NUR=Draco` | Importprüfung, Rundgang und Erweiterungen: auf Fälle bzw. Abschnitte beschränken, deren Name den Text enthält |
 | `PREVIS_PYTHON=/pfad/zu/python` | Erweiterungen: Python mit OpenCV (`cv2`) und NumPy für den Gegenversuch zu den Canny-Kanten; ohne Angabe wird `python3` versucht |
 | `PREVIS_BRIDGE_PYTHON=/pfad/zu/python` | Erweiterungen und `test:bridge`: Python für das Custom-Node-Paket (NumPy, Pillow, aiohttp, wahlweise PyTorch); ohne Angabe wird `python3` versucht |
+| `PREVIS_BILDER=/pfad/zu/ordner` | Erweiterungen: einzelne Pose-Bilder der Hand- und Gesichtsprüfung und die Vorschaubilder der KI-Anbindung zur Ansicht in diesem (vorhandenen) Ordner ablegen |
 
 ## Aufbau des Quellcodes
 
@@ -178,12 +220,16 @@ src/
                Metadaten, Ausgabeziele
   bridge/      Verbindung zum Custom-Node-Paket in ComfyUI: Einstellungen, Client, Manifest,
                Übertragungsziel
+  mcp/         KI-Anbindung im Editor: Verbindung zum MCP-Server, Werkzeuge auf Grundlage der
+               Funktionen der Oberfläche, Vorschaubilder
   storage/     lokaler Browser-Speicher (IndexedDB) für Modelldateien und Sicherung
   state/       Anwendungszustand (Zustand-Store), Projekt- und Exportabläufe
   ui/          Oberfläche in React: Leisten, Viewport, Timeline, Dialoge
   examples/    Beispielszene und Startprojekt
 tests/         Modultests (*.test.ts) und die Prüfungen im Browser (e2e/)
 scripts/       Erzeugung der Beispielmodelle, Start der Paketprüfung
+mcp/           MCP-Server für Claude und ChatGPT (Node): Werkzeugkatalog, stdio und HTTP,
+               Vermittlung zum Editor, Ordner für Exporte und Projekte
 comfyui/       Custom-Node-Paket „Previs Bridge“ für ComfyUI (previs_bridge/), seine Tests und
                das Skript, das die Beispielworkflows erzeugt
 beispiel-assets/  eigene Beispielmodelle zum Ausprobieren des Imports (GLB, glTF, FBX, OBJ)
@@ -199,8 +245,11 @@ oben, Figuren blicken in Richtung +Z.
 
 TypeScript · React · Three.js · Vite · Zustand/Immer (Zustand und Verlauf) · fflate (ZIP) ·
 Mediabunny (Vorschauvideo als MP4/WebM über die Video-Encoder des Browsers).
-Keine weiteren Laufzeit-Abhängigkeiten. Netzwerkzugriffe gibt es zur Laufzeit nur zur
-eingetragenen ComfyUI-Adresse, und nur solange im Exportdialog das Ziel „ComfyUI“ gewählt ist. Das
+Die Anwendung im Browser hat keine weiteren Laufzeit-Abhängigkeiten. Der MCP-Server ist ein
+eigenes Node-Programm und verwendet das offizielle MCP-SDK (`@modelcontextprotocol/server`,
+`@modelcontextprotocol/node`) und `ws`. Netzwerkzugriffe des Editors gibt es zur Laufzeit nur zur
+eingetragenen ComfyUI-Adresse, solange im Exportdialog das Ziel „ComfyUI“ gewählt ist, und zum
+MCP-Server auf dem eigenen Rechner, solange die KI-Anbindung eingeschaltet ist. Das
 Custom-Node-Paket ist reines Python und verwendet nur, was ComfyUI mitbringt. Die Lader für glTF,
 FBX und OBJ sowie die Decoder für komprimierte glTF-Dateien (Draco, Basis/KTX2) stammen
 unverändert aus dem installierten three-Paket.
@@ -216,5 +265,6 @@ Konturen, Lineart und Canny-Kanten, das Custom-Node-Paket „Previs Bridge“ ü
 Referenzen direkt an ComfyUI, ein Exportlauf kann mehrere Kameras ausgeben – je Kamera ein
 Ordner mit allen Durchläufen –, und die Gliederpuppe hat bewegliche Finger und einen
 einstellbaren Gesichtsausdruck, die der Pose-Export als Hand- und Gesichtspunkte ausgibt.
+Über den MCP-Server können Claude und ChatGPT den Editor lesen und steuern.
 Was noch aussteht und welche Grenzen bekannt sind, steht in
 [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md).

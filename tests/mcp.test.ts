@@ -207,6 +207,10 @@ describe('Werkzeugkatalog des MCP-Servers', () => {
       visit(schema, tool.name);
     }
     expect(catalog.SERVER_INSTRUCTIONS).toContain('get_scene');
+    // Manche Clients werten nur den Anfang der Anleitung aus (ChatGPT: 512 Zeichen) – der erste Absatz steht für sich.
+    const opening = catalog.SERVER_INSTRUCTIONS.split('\n')[0];
+    expect(opening.length).toBeLessThanOrEqual(512);
+    for (const part of ['Previs Studio ist ein 3D-Editor', 'get_scene', 'render_preview', 'Meter']) expect(opening).toContain(part);
     expect(catalog.SERVER_INSTRUCTIONS).toContain('„Projekt → KI-Anbindung (MCP)“');
     expect(serverProtocol.NO_EDITOR_MESSAGE).toContain('„Projekt → KI-Anbindung (MCP)“');
   });
@@ -347,6 +351,11 @@ describe('Strecke zwischen Editor und Server', () => {
     expect(editorProtocol.EDITOR_APP_ID).toBe(serverProtocol.EDITOR_APP_ID);
     expect(editorProtocol.DEFAULT_EDITOR_PORT).toBe(serverProtocol.DEFAULT_EDITOR_PORT);
     expect(editorProtocol.PATH_EDITOR).toBe(serverProtocol.PATH_EDITOR);
+    // Der Editor lehnt Dateien ab, bevor ein Rahmen (Kopf höchstens 64 KiB) die Grenze des Servers überschreitet.
+    expect(editorProtocol.MAX_FILE_BYTES + 4 + 65536).toBeLessThanOrEqual(serverProtocol.MAX_FRAME_BYTES);
+    expect(editorProtocol.oversizeMessage('rgb/frame_000001.png', 1024)).toBeNull();
+    expect(editorProtocol.oversizeMessage('projekt.previs', editorProtocol.MAX_FILE_BYTES)).toBeNull();
+    expect(editorProtocol.oversizeMessage('video/rgb.mp4', 600 * 1024 * 1024)).toBe('„video/rgb.mp4“ ist mit 600 MB zu groß für die Übertragung an den MCP-Server (höchstens 500 MB je Datei).');
     expect(parseArgs([]).editorPort).toBe(serverProtocol.DEFAULT_EDITOR_PORT);
     expect(parseArgs([]).port).toBe(serverProtocol.DEFAULT_HTTP_PORT);
     expect(DEFAULT_MCP_SETTINGS.address).toBe(`127.0.0.1:${serverProtocol.DEFAULT_EDITOR_PORT}`);
@@ -2230,6 +2239,10 @@ describe('Server, Editor und MCP-Client im Zusammenspiel', () => {
     expect((await request(port, '/mcp/irgendein-schluessel')).status).toBe(404);
     expect((await request(port, '/')).status).toBe(404);
     expect((await request(port, '/mcp/../status')).status).toBe(404);
+    expect(JSON.parse((await request(port, '/')).text).error.message).toBe('Unbekannte Adresse. Die MCP-Adresse dieses Servers endet auf /mcp.');
+    const probe = await request(port, '/.well-known/oauth-protected-resource/mcp');
+    expect(probe.status).toBe(404);
+    expect(JSON.parse(probe.text).error_description).toBe('Dieser Server bietet keine Anmeldung über OAuth an und verlangt keine. Die MCP-Adresse endet auf /mcp.');
 
     // Freigegebene Namen – etwa für einen Tunnel – sind erlaubt.
     const open2 = await start(['--http', '--port', '0', '--editor-port', '0', '--allow-host', 'previs.example.org', '--allow-origin', 'chat.example.org']);
@@ -2253,6 +2266,15 @@ describe('Server, Editor und MCP-Client im Zusammenspiel', () => {
     expect((await request(port, '/mcp', { headers: { authorization: 'Bearer falscher-schluessel-1234' } })).status).toBe(401);
     expect((await request(port, '/mcp/falscher-schluessel-1234')).status).toBe(401);
     expect((await request(port, `/mcp/${key}x`)).status).toBe(401);
+    // Nach der Antwort 401 suchen Clients nach einer OAuth-Anmeldung. Die gibt es nicht – die Antwort nennt den Weg über den Schlüssel.
+    for (const probe of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration', '/register', '/authorize', '/token']) {
+      const answer = await request(port, probe, { method: probe === '/register' || probe === '/token' ? 'POST' : 'GET', body: probe === '/register' ? { client_name: 'Test', redirect_uris: ['http://localhost/cb'] } : undefined });
+      expect(answer.status, probe).toBe(404);
+      expect(JSON.parse(answer.text), probe).toEqual({
+        error: 'oauth_not_supported',
+        error_description: 'Dieser Server bietet keine Anmeldung über OAuth an. Der Zugangsschlüssel wird als „Authorization: Bearer <Schlüssel>“ gesendet oder an die MCP-Adresse angehängt: …/mcp/<Schlüssel>.',
+      });
+    }
     // Mit Schlüssel dürfen Anfragen von überall kommen (Tunnel, Connector).
     expect((await request(port, `/mcp/${key}`, { headers: { host: 'previs.example.org', origin: 'https://chat.example.org' } })).status).not.toBe(401);
     expect((await request(port, '/mcp', { headers: { authorization: `Bearer ${key}`, host: 'previs.example.org' } })).status).not.toBe(403);

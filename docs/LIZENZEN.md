@@ -64,6 +64,18 @@ aus `node_modules/three/examples/jsm/libs/` übernommen und nicht aus dem Netz g
 | ktx-parse, zstddec (Don McCurdy) | Lesen von KTX2-Dateien | MIT; zstddec enthält Zstandard (BSD-3-Clause) |
 | fflate (Kopie im three-Paket) | Entpacken komprimierter Datenblöcke in binären FBX-Dateien | MIT |
 
+Der **MCP-Server** (`mcp/`, siehe [MCP.md](MCP.md)) ist ein eigenes Node-Programm und nicht Teil
+der gebauten Anwendung im Browser. Er verwendet:
+
+| Paket | Version | Zweck | Lizenz |
+| --- | --- | --- | --- |
+| @modelcontextprotocol/server | 2.4 | offizielles MCP-SDK für Server: Protokoll, Werkzeuge, stdio; enthält den JSON-Schema-Prüfer Ajv (MIT) | Apache-2.0 |
+| @modelcontextprotocol/node | 2.1 | MCP über HTTP unter Node | Apache-2.0 |
+| ws | 8.23 | WebSocket-Verbindung zwischen Server und Editor | MIT |
+
+Mit dem SDK werden dessen eigene Abhängigkeiten installiert, unter anderem
+`@modelcontextprotocol/core` (Apache-2.0), zod, hono und `@hono/node-server` (jeweils MIT).
+
 ## 3. Werkzeuge für Entwicklung und Tests
 
 Nicht Teil der gebauten Anwendung.
@@ -75,6 +87,7 @@ Nicht Teil der gebauten Anwendung.
 | vitest | Modultests | MIT |
 | pngjs | Gegenprüfung des eigenen PNG-Encoders in den Tests | MIT |
 | fake-indexeddb | Browser-Speicher in den Tests nachbilden | Apache-2.0 |
+| @modelcontextprotocol/client | offizielles MCP-SDK für Clients: Gegenstelle des MCP-Servers in den Tests | Apache-2.0 |
 | @types/* | Typdefinitionen | MIT |
 
 Die Abnahmeprüfung (`npm run test:abnahme`) verwendet zusätzlich Playwright (Apache-2.0), das
@@ -89,10 +102,14 @@ nicht zu den Abhängigkeiten des Projekts gehört und bei Bedarf gesondert insta
 - **OpenPose BODY_18 / COCO-18** bezeichnet die Anordnung und Farbgebung der 18 Körperpunkte, wie
   sie von OpenPose eingeführt wurde. Previs Studio schreibt Bilder und JSON in diesem Format; Code
   oder Modelle von OpenPose sind nicht enthalten.
-- **ComfyUI**, **Mixamo**, **MiDaS**, **Depth Anything** und andere genannte Namen gehören ihren
-  jeweiligen Inhabern. Previs Studio ist mit keinem dieser Projekte verbunden.
+- Das **Model Context Protocol (MCP)** ist ein offenes Protokoll; verwendet wird das offizielle
+  TypeScript-SDK (siehe oben).
+- **ComfyUI**, **Claude**, **ChatGPT**, **Mixamo**, **MiDaS**, **Depth Anything** und andere
+  genannte Namen gehören ihren jeweiligen Inhabern. Previs Studio ist mit keinem dieser Projekte
+  und keinem dieser Unternehmen verbunden.
 
 ## 5. Eigene Modelle der Nutzer
 
-Importierte GLB- und glTF-Dateien werden unverändert im Projektpaket (`.previs`) gespeichert. Für
-deren Lizenzen ist verantwortlich, wer sie importiert und weitergibt.
+Importierte Modelldateien (GLB, glTF, FBX und OBJ samt Begleitdateien) werden unverändert im
+Projektpaket (`.previs`) gespeichert. Für deren Lizenzen ist verantwortlich, wer sie importiert und
+weitergibt.

@@ -7,7 +7,8 @@ aus **Etappe 3** (Erweiterungen) bisher: importierte Skelette posieren und Gelen
 Kurveneditor und Überblenden von Clips, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und
 Canny im Export, die direkte Übertragung an ComfyUI über das Custom-Node-Paket „Previs
 Bridge“, mehrere Kameras in einem Exportlauf sowie Finger- und Gesichtssteuerung mit Hand- und
-Gesichtspunkten im Pose-Export. Was noch aussteht, steht in Abschnitt 2. Denselben Stand zeigt die
+Gesichtspunkten im Pose-Export. Hinzugekommen ist die **KI-Anbindung**: ein MCP-Server, über den
+Claude und ChatGPT den Editor lesen und steuern. Was noch aussteht, steht in Abschnitt 2. Denselben Stand zeigt die
 Anwendung unter **Funktionsübersicht** (Listen-Symbol oben rechts); ausstehende Einträge tragen
 dort und in den Menüs die Marke „ausstehend“ und lassen sich nicht auslösen.
 
@@ -200,6 +201,49 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Drei Beispielworkflows (Vorschau, ControlNet mit Depth und Pose, Video mit Wan 2.1 VACE),
   Hilfeseite und Hinweistexte der Node, Anleitung in `comfyui/previs_bridge/LIESMICH.md`.
 
+### KI-Anbindung: MCP-Server für Claude und ChatGPT
+
+- **MCP-Server** (`mcp/previs-mcp.mjs`, ein Node-Programm) auf Grundlage des offiziellen
+  TypeScript-SDK der zweiten Generation (`@modelcontextprotocol/server` 2.4,
+  `@modelcontextprotocol/node` 2.1). Er spricht den Protokollstand 2026-07-28 und aus demselben
+  Server die früheren Stände (2024-11-05 bis 2025-11-25) – über **stdio** (Claude Desktop, Claude
+  Code, das Tunnel-Programm von OpenAI) und über **Streamable HTTP** (`…/mcp`, für ChatGPT und
+  Claude-Connectoren).
+- **30 Werkzeuge** mit deutschen Beschreibungen, Eingabeschemata und Fehlermeldungen: Szene,
+  Objekte, Katalog, Animation und Exporteinstellungen lesen; Objekte hinzufügen (Figuren, Formen,
+  Requisiten, Lichter, Kameras, Gruppen, Instanzen importierter Modelle), ändern, löschen,
+  duplizieren, gruppieren und auswählen; Szene einstellen; Figuren posieren (Vorlagen, Gelenke,
+  Hände, Gesicht, Spiegeln, Knochen importierter Modelle) und Hand, Fuß oder Becken an einen Punkt
+  bewegen; Kameras einstellen (Standort, Zielpunkt, Brennweite, Ausgabekamera); Timeline und
+  Keyframes für Objekte, Posen, Knochenposen, Kameras und Licht samt Übergängen; Exporte
+  einstellen, starten, abfragen und abbrechen; Rückgängig und Wiederholen; Projekt neu anlegen,
+  speichern und öffnen.
+- **Dieselben Funktionen wie die Oberfläche:** Die Werkzeuge rufen die Aktionen des Editors auf.
+  Änderungen erscheinen sofort in Viewport, Szenenbaum, Eigenschaften und Timeline; jeder ändernde
+  Auftrag ist genau ein Schritt „KI: …“ im gemeinsamen Verlauf von Benutzer und KI. Ein
+  abgelehnter Auftrag lässt das Projekt unverändert und nennt, was an der Eingabe nicht stimmt.
+- **Vorschaubilder für die KI** (`render_preview`): bis zu acht Bilder je Aufruf aus der
+  Ausgabekamera oder aus Kontrollansichten (Übersicht, von oben, vorn, hinten, links, rechts oder
+  ein frei gewählter Blick), in jedem Durchlauf und zu jedem Frame. Sie entstehen in der
+  Export-Pipeline, ohne Ansicht, Zeit oder Auswahl im Editor zu verändern.
+- **Exporte** laufen über die Exportfunktion des Editors: in einen neuen Ordner unter
+  `~/PrevisStudio/exporte` (vorhandene Ordner werden nie überschrieben, ein abgebrochener Export
+  hinterlässt nichts) oder direkt an die Node „Previs Bridge“ in ComfyUI. Projekte speichert und
+  öffnet die KI unter `~/PrevisStudio/projekte`.
+- **Dialog „KI-Anbindung (MCP)“** und Anzeige in der Kopfleiste: Verbindung ein und aus, Adresse
+  und Schlüssel, Zustand mit Meldungen im Klartext (kein Server, Anmeldung abgelehnt, von einem
+  anderen Fenster übernommen), Ordner des Servers, Protokoll der letzten Aufträge mit
+  Auftraggeber und Dauer, Modus **Nur lesen**. Der Editor verbindet sich von selbst neu – nach
+  einem Neustart des Servers ebenso wie nach dem Neuladen der Seite.
+- **Absicherung:** Der Server lauscht nur an `127.0.0.1`. Die Anmeldung des Editors und die
+  MCP-Adresse prüfen Hostnamen und Herkunft der Anfragen; von außen (Tunnel, Proxy) ist der Zugang
+  nur mit Zugangsschlüssel möglich (`Authorization: Bearer` oder als Teil der Adresse). Dateien
+  liest und schreibt der Server nur in seinem Arbeitsordner.
+- Mehrere Serverprozesse gleichzeitig (etwa einer von Claude Desktop und einer für ChatGPT): Der
+  erste hält die Verbindung zum Editor, die weiteren reichen ihre Aufträge durch und übernehmen,
+  wenn er endet.
+- Einrichtung in beiden Programmen, Werkzeuge, Sicherheit und Fehlersuche: [MCP.md](MCP.md).
+
 ### Projekt
 
 - Projektpaket `.previs` (ZIP) mit Szene und allen importierten Modelldateien samt Texturen.
@@ -336,6 +380,35 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Den Workflow auf Wunsch des Editors starten kann nur ein geöffnetes ComfyUI-Fenster; gestartet
   wird der dort gerade geöffnete Workflow.
 
+**KI-Anbindung (MCP)**
+
+- Geprüft ist die Anbindung mit dem MCP-Client des offiziellen SDK, nicht mit Claude und ChatGPT
+  selbst (siehe Abschnitt 4). Die Einrichtung in beiden Programmen folgt deren Dokumentation vom
+  Dezember 2026; Menünamen und Voraussetzungen (Tarif, Freigabe im Workspace) können sich ändern.
+- Kein OAuth: Von außen schützt ein Zugangsschlüssel den Server. ChatGPT kennt für eigene Server
+  nur „OAuth“ oder „No authentication“ – dort steht der Schlüssel in der Adresse.
+- Claude im Web und ChatGPT rufen den Server aus der Cloud auf. Dafür braucht es einen Tunnel
+  (etwa den Secure MCP Tunnel von OpenAI) oder eine öffentliche HTTPS-Adresse; beides gehört nicht
+  zu diesem Projekt. Ganz auf dem eigenen Rechner arbeitet die Verbindung zwischen dem Editor und
+  Claude Desktop oder Claude Code – die Unterhaltung selbst läuft auch dort über den Dienst.
+- Der Editor muss im Browser geöffnet sein; der Server allein rendert nichts. Gesteuert wird
+  immer ein Editorfenster. Liegt sein Tab im Hintergrund, bremst der Browser ihn: Aufträge dauern
+  dann länger oder laufen in die Zeitgrenze (30 Sekunden je Auftrag, zwei Minuten für
+  Vorschaubilder, Speichern und Öffnen).
+- 3D-Modelle importieren kann die KI nicht; sie arbeitet mit den bereits importierten. Dateien
+  außerhalb des Arbeitsordners liest und schreibt sie nicht.
+- Ein Aufruf liefert höchstens acht Vorschaubilder mit zusammen etwa 5 MB Bilddaten, je Bild bis
+  1536 Bildpunkte Kantenlänge. `run_export` wartet höchstens 100 Sekunden auf das Ende; längere
+  Exporte laufen weiter und werden mit `get_export_status` abgefragt.
+- Der Editor überträgt jede Datei als Ganzes an den Server, höchstens 500 MB je Datei. Betroffen
+  sind sehr große Projektdateien (`save_project`) und sehr lange Vorschauvideos; der Auftrag endet
+  dann mit einer Meldung, die Datei und Grenze nennt. Im Editor selbst lassen sie sich speichern
+  und exportieren.
+- Drehungen werden als Euler-Winkel geschrieben und gelesen. Beim Lesen kann dieselbe Drehung in
+  anderen, gleichwertigen Winkeln erscheinen.
+- Die Einstellungen der Anbindung (ein/aus, Adresse, Schlüssel, „Nur lesen“) gelten je Browser,
+  nicht je Projekt.
+
 **Darstellung**
 
 - Punktlichter rechnen ihre Schatten in jeder Qualitätsstufe mit höchstens 1024 Bildpunkten je
@@ -362,12 +435,12 @@ Alle Angaben stammen aus Läufen auf dem ausgelieferten Stand (Linux, Node 22).
 | Prüfung | Befehl | Ergebnis |
 | --- | --- | --- |
 | Typprüfung | `npm run typecheck` | ohne Meldungen |
-| Modultests | `npm test` | 327 Tests in 13 Dateien bestanden |
+| Modultests | `npm test` | 410 Tests in 14 Dateien bestanden |
 | Produktions-Build | `npm run build` | erfolgreich |
 | Abnahmeprüfung im Browser | `npm run test:abnahme` | 121 Einzelprüfungen, 0 Fehler |
 | Importprüfung im Browser | `npm run test:import` | 78 Einzelprüfungen, 0 Fehler (11 Fälle) |
 | Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 148 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
-| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 355 Einzelprüfungen, 0 Fehler (9 Abschnitte) |
+| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 379 Einzelprüfungen, 0 Fehler (10 Abschnitte) |
 | Custom-Node-Paket „Previs Bridge“ ohne ComfyUI | `npm run test:bridge` | 45 Python-Tests des Pakets bestanden (mit PyTorch 2.15 und ohne PyTorch), 11 Tests der Oberflächenerweiterung bestanden |
 
 Die vier Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
@@ -429,8 +502,9 @@ ganzen Lauf.
 | Direkte Übertragung an ComfyUI (Bridge-Node) | Menüeintrag und Ziel „ComfyUI“ im Exportdialog; Meldungen ohne Server und bei unbrauchbarer Adresse; Verbindungsstatus; Schreibweise der Kanäle; Übertragung einer Sequenz (fünf Bildordner mit je sechs Bildern, Pose-JSON, Metadaten): abgelegte Dateien und Manifest, bytegleich mit dem Export in den Arbeitsspeicher; Ausgänge der Node als PyTorch-Tensoren gegen die gesendeten PNG-Dateien (RGB, Pose, Konturen, 16-Bit-Tiefe, Maske), Reihenfolge der Frames, Bildrate, Bildzahl und Größe; Fehlermeldungen der Node (Kanal ohne Stand, fehlender Durchlauf); Meldung an die ComfyUI-Oberfläche; ein eingereihter Workflow behält seinen Stand, während der Editor einen neuen sendet; kein erneutes Laden ohne neuen Stand; Einzelbild; Start des Workflows auf Wunsch; Abbruch während der Übertragung; Projektdatei ohne Verbindungsdaten; Zugangsschlüssel (fehlend, falsch, richtig); Port von ComfyUI mit und ohne freigegebene Herkunft; Verhalten, wenn der Server während der Arbeit verschwindet | 54/54 |
 | Mehrere Kameras in einem Exportlauf | Umschalter „Eine Kamera | Mehrere Kameras“, Ankreuzliste mit Ordnernamen, „Alle ankreuzen“ und „Keine“, Hinweise und Dateiliste im Dialog; Vorschau je Kamera, Bildpunkt für Bildpunkt gleich dem Export dieser Kamera; Export von drei Kameras (eine mit Kamerafahrt) über den Dialog als ZIP mit Vorschauvideo je Kamera; Übersicht `metadata.json` und `LIESMICH.txt` des Pakets, Angaben je Kamera; jeder Kameraordner Datei für Datei bytegleich mit dem Export dieser einen Kamera (Bilder und Pose-JSON, 180 Dateien); Lage eines bewegten Objekts je Frame und Kamera gegen die berechnete Projektion; Pose-Punkte je Kamera; Tiefenbereich über alle angekreuzten Kameras anpassen; Ordnernamen bei gleichen und bei reservierten Namen; Übertragung an ComfyUI mit drei Ansichten, Auswahl in der Node über Name, Ordner und Nummer, Fehlermeldung bei unbekannter Kamera, zwei Nodes im selben Workflow; Speichern und Öffnen; Kamera löschen und Rückgängig; eine angekreuzte Kamera ergibt das gewohnte Paket | 47/47 |
 | Finger- und Gesichtssteuerung, Hand- und Gesichtspunkte im Pose-Export | Abschnitte „Hände“ und „Gesicht“ im Eigenschaftenfeld: Vorlagen, Regler je Finger, Schließen, Spreizen, Kopieren zwischen den Händen, Spiegeln, Zurücksetzen, Rückgängig und Wiederholen – jeweils an den Fingerspitzen der Figur gemessen; Grundposen bringen Hände mit und lassen das Gesicht stehen; Pose spiegeln, kopieren, einfügen, zurücksetzen; Pose-JSON mit 21 Punkten je Hand und 70 Gesichtspunkten, Felder im OpenPose-Format gegen den `previs`-Block; Handpunkte gegen die berechnete Projektion der Fingergelenke (unter 0,75 Bildpunkten), alle Hand- und Gesichtspunkte auf der Maske der Figur; Schalter Hände, Gesicht und Pupillen (Körperpunkte bleiben gleich, das Bild ändert sich nur an Händen und Gesicht); Farben der Punkte und der 20 Fingerlinien in Nahaufnahmen; Wirkung jedes Gesichtswerts auf die Punkte; Verdeckung (keine, Gesicht, alle) mit einem Quader vor der Hand und von hinten; Skelettansicht im Viewport; Überblenden zwischen Pose-Keyframes und eine Bildfolge von 25 Frames; Speichern und Öffnen; importiertes Modell mit 30 Fingerknochen (Benennung wie Mixamo): Erkennung, Zuordnungsdialog, Handpunkte im Export, fehlendes Fingerglied, gedrehter Fingerknochen | 53/53 |
+| KI-Anbindung (MCP): ChatGPT und Claude steuern den Editor | Dialog und Anzeige in der Kopfleiste: ausgeschaltet, wartend ohne Server, unbrauchbare und fremde Adresse, verbunden mit Version, Übertragungsart und Ordnern; echter Serverprozess und MCP-Client des offiziellen SDK im Protokollstand 2026-07-28 über HTTP: 30 Werkzeuge; neues Projekt, Szene einstellen und Objekte hinzufügen – sichtbar in Szenenbaum und Verlauf, Beschriftung des Rückgängig-Schritts; Figuren auf den Boden stellen, Gelenklagen gegen die Messung im Editor; Kamera auf ein Objekt richten und Blick durch die Kamera; Pose-Vorlage, Hände, Gesicht und eine Hand per IK; dazwischen eine Änderung des Benutzers im Eigenschaftenfeld, gemeinsames Rückgängig und Wiederholen; Auswahl fokussieren und die Editoransicht in die Ausgabekamera übernehmen (gemessen an der 3D-Ansicht); Vorschaubilder der Ausgabekamera in vier Durchläufen Bildpunkt für Bildpunkt gegen den Export, Anzeige des laufenden Auftrags, Zustand des Editors danach unverändert; Kontrollansichten (Übersicht, von oben, freier Blick) und Ablehnung unbekannter Angaben; Timeline und Keyframes; Export einer Bildfolge in einen Ordner (32 Dateien, Fortschrittsmeldungen, Bild eines Frames gleich dem Vorschaubild), zweiter Export in einen neuen Ordner ohne Änderung der Projekteinstellungen, Abbruch ohne Rest; Export an ComfyUI über dasselbe Werkzeug: Ausgänge der Node „Previs Bridge“ gegen die Dateien des Ordner-Exports, Bildrate und Bildzahl, Meldung ohne Bridge-Server, Wunsch nach dem Start des Workflows; Export mit zwei Kameras und Vorschauvideo in einem Lauf (je Kamera Bildfolgen und eine WebM-Datei, Bilder der Ausgabekamera gegen den Einzelexport, dekodierte Videobilder gegen die PNG-Bilder); Projekt speichern und öffnen; „Nur lesen“ und das Protokoll im Dialog; Client im früheren Protokollstand (2025-11-25) und ein zweiter, als stdio-Prozess gestarteter Server samt Vorschaubild über die Weiterleitung; ein zweites Editorfenster übernimmt die Verbindung, „Verbindung in dieses Fenster holen“; Server beenden und am selben Port neu starten, Seite neu laden – der Editor verbindet sich jeweils von selbst | 24/24 |
 
-Die 355. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
+Die 379. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
 mit `cv2.Canny` braucht ein Python mit OpenCV (hier OpenCV 5.1.0, über `PREVIS_PYTHON` angegeben);
 ohne ein solches entfallen diese beiden Vergleiche, und der Lauf vermerkt das. Die Modultests
 vergleichen das Verfahren unabhängig davon mit gespeicherten OpenCV-Ergebnissen.
@@ -440,6 +514,28 @@ PyTorch 2.15, NumPy 2.5, Pillow 13 und aiohttp 3.14 (über `PREVIS_BRIDGE_PYTHON
 nachgestelltes ComfyUI, das das Paket wie ein Custom Node lädt, Workflows mit der Bridge-Node
 einreiht und ausführt und die Regeln von ComfyUI für Herkunft und `--enable-cors-header`
 nachbildet. Eine echte ComfyUI-Installation ersetzt das nicht (siehe „Nicht durchgeführt“).
+
+**KI-Anbindung:** Der Abschnitt im Browser startet den MCP-Server des Projekts als echten Prozess
+und steuert den Editor mit dem Client des offiziellen SDK (`@modelcontextprotocol/client` 2.4).
+Der Export an ComfyUI läuft dabei gegen dasselbe nachgestellte ComfyUI wie der Abschnitt zur
+direkten Übertragung; ohne passendes Python entfällt diese eine Prüfung, und der Lauf vermerkt das.
+Die Videos des Exports mit zwei Kameras werden wie im Abschnitt zum Vorschauvideo mit ffmpeg
+dekodiert und mit den PNG-Bildern verglichen; ohne ffmpeg bleibt es bei Aufbau, Bildzahl und
+Zeitstempeln der Dateien.
+Die 83 Modultests dazu prüfen den Werkzeugkatalog (Schemata, Aufzählungen und Grenzwerte gegen
+die Werte des Editors), jedes Werkzeug am echten Anwendungszustand, die Ablage der Dateien
+(Pfade, Größengrenze, kein Überschreiben), die Vermittlung zwischen Server und Editor (verlorene
+Verbindung, Abbruch durch den Client, Warten auf Exporte, Weiterleitung zwischen Serverprozessen)
+und das Zusammenspiel aus Serverprozess, Editor-Verbindung und SDK-Clients beider Protokollstände
+über HTTP und stdio samt Zugangsschlüsseln und Prüfung von Hostnamen und Herkunft.
+
+**Verbindungsprobe mit Claude Code** (einmalig, nicht Teil der wiederholbaren Prüfungen): Das
+Programm Claude Code 2.1.339 wurde mit `claude mcp add` auf den Server eingestellt – als
+stdio-Befehl, als HTTP-Adresse, mit Zugangsschlüssel im Kopf `Authorization: Bearer` und mit
+Schlüssel in der Adresse. In allen vier Fällen meldet es „Connected“. Der Mitschnitt zeigt, dass
+es den Protokollstand 2026-07-28 spricht (`server/discover`, `tools/list`) und alle 30 Werkzeuge
+erhält. Ohne oder mit falschem Schlüssel kommt keine Verbindung zustande; die Meldung nennt den
+Grund. Aufträge aus einer Unterhaltung wurden dabei nicht ausgeführt (siehe „Nicht durchgeführt“).
 
 **Pose-Bild gegen die Zeichenroutine der ControlNet-Präprozessoren** (einmaliger Vergleich, nicht
 Teil der wiederholbaren Prüfungen): Vier Pose-Bilder der Gliederpuppe mit Händen und Gesicht
@@ -488,6 +584,13 @@ Modelldatei nicht in die Szene gelangen und im Importbericht genannt werden.
   offiziellen Workflow-Vorlagen abgeglichen, aber nicht mit Modellen ausgeführt. Ob eine
   bestimmte ComfyUI-Version das Paket lädt, wie sich die Node in deren Oberfläche darstellt und
   wie gut ein bestimmtes ControlNet oder Videomodell den Referenzen folgt, ist damit nicht belegt.
+- **Claude und ChatGPT im Gespräch:** Der MCP-Server wurde mit dem Client des offiziellen SDK
+  bedient und der Verbindungsaufbau mit Claude Code geprüft. Eine echte Unterhaltung, in der
+  Claude oder ChatGPT die Werkzeuge aufruft, gab es nicht; Claude Desktop, Claude im Web, die
+  Apps und ChatGPT standen in der Prüfumgebung nicht zur Verfügung. Die Schritte zur Einrichtung
+  stammen aus der Dokumentation der Hersteller (Stand Dezember 2026). Ebenfalls nicht
+  ausprobiert: der Secure MCP Tunnel von OpenAI, öffentliche HTTPS-Adressen über Tunnel oder
+  Reverse-Proxy und wie gut ein bestimmtes Modell mit den Werkzeugen zurechtkommt.
 - **Große Lasten:** Sehr lange Sequenzen, Auflösungen ab 4K und Szenen mit Hunderten Objekten
   wurden nicht gemessen (größter geprüfter Export: 120 Frames, 7 Bildordner, 640 × 360).
 - **Bedienbarkeit:** Es gab keine Tests mit Anwenderinnen und Anwendern.

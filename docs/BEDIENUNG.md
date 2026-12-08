@@ -3,7 +3,7 @@
 Diese Anleitung führt einmal durch den gesamten Ablauf: Szene bauen, Figuren posieren, Kamera
 einrichten, optional animieren, Referenzbilder exportieren. Wie die exportierten Dateien aufgebaut
 sind, steht in [EXPORTFORMATE.md](EXPORTFORMATE.md); wie man sie in ComfyUI verwendet, in
-[COMFYUI.md](COMFYUI.md).
+[COMFYUI.md](COMFYUI.md); wie Claude oder ChatGPT den Editor steuern, in [MCP.md](MCP.md).
 
 Einheiten: Alle Längen sind in **Metern**, Winkel in **Grad**. Die Hochachse ist Y, eine
 Standardfigur ist 1,75 m groß und blickt nach vorn (+Z).
@@ -14,7 +14,7 @@ Standardfigur ist 1,75 m groß und blickt nach vorn (+Z).
 
 | Bereich | Inhalt |
 | --- | --- |
-| **Oben** | Projektmenü und Projektname, Rückgängig/Wiederholen, Werkzeuge, Einrasten, Pose-Modus, Leisten ein-/ausblenden, Funktionsübersicht, Diagnose, Hilfe, **Exportieren** |
+| **Oben** | Projektmenü und Projektname, Rückgängig/Wiederholen, Werkzeuge, Einrasten, Pose-Modus, Leisten ein-/ausblenden, KI-Anbindung, Funktionsübersicht, Diagnose, Hilfe, **Exportieren** |
 | **Links** | Bibliothek (Figuren · Formen · Requisiten · Licht/Kamera · Eigene) und darunter der Szenenbaum |
 | **Mitte** | Viewport: freie Editoransicht oder Blick durch die Ausgabekamera |
 | **Rechts** | Eigenschaften der Auswahl; ohne Auswahl die Szeneneinstellungen (Ausgabe, Kameras, Umgebung, Darstellung) |
@@ -423,7 +423,30 @@ Vorschauvideo wird bei diesem Ziel nicht erzeugt. Mehr dazu in [COMFYUI.md](COMF
 
 Eine `.previs`-Datei ist ein Projekt von Previs Studio – kein ComfyUI-Workflow.
 
-## 11. Tastenkürzel
+## 11. Mit Claude oder ChatGPT arbeiten (KI-Anbindung)
+
+Über den mitgelieferten MCP-Server können **Claude** und **ChatGPT** den geöffneten Editor lesen
+und bedienen: Szenen aufbauen, Figuren posieren, Kameras setzen, animieren, Vorschaubilder ansehen
+und Referenzen exportieren. Sie verwenden dabei dieselben Funktionen wie die Oberfläche.
+
+- **Projekt → KI-Anbindung (MCP) …** oder das Roboter-Symbol oben rechts öffnet den Dialog.
+  **Verbindung zum MCP-Server halten** schaltet die Anbindung ein. Der Punkt am Symbol zeigt den
+  Zustand und pulsiert, solange ein Auftrag läuft.
+- Jede Änderung der KI erscheint sofort in Viewport, Szenenbaum und Timeline und steht als eigener
+  Schritt **„KI: …“** im Verlauf; **Strg + Z** nimmt sie zurück. Benutzer und KI teilen sich
+  einen Verlauf.
+- **Nur lesen** lässt die KI die Szene ansehen, Vorschaubilder rendern, exportieren und speichern,
+  aber nichts am Projekt ändern.
+- Der Dialog zeigt die letzten Aufträge mit Uhrzeit, Auftraggeber und Dauer; abgelehnte Aufträge
+  stehen dort mit ihrer Meldung.
+- Exporte und Projekte, die die KI anlegt, landen im Arbeitsordner des Servers (Vorgabe
+  `~/PrevisStudio/exporte` und `~/PrevisStudio/projekte`) oder gehen direkt an ComfyUI.
+
+Die Einstellungen der Anbindung merkt sich der Browser; in der Projektdatei stehen sie nicht. Wie
+der Server in Claude und ChatGPT eingetragen wird, was die KI im Einzelnen tun kann und was für
+die Sicherheit gilt, beschreibt [MCP.md](MCP.md).
+
+## 12. Tastenkürzel
 
 | Bereich | Taste | Wirkung |
 | --- | --- | --- |
@@ -457,7 +480,7 @@ Eine `.previs`-Datei ist ein Projekt von Previs Studio – kein ComfyUI-Workflow
 | | Strg + E | Exportdialog |
 | | F1 | Hilfe |
 
-## 12. Wenn etwas nicht klappt
+## 13. Wenn etwas nicht klappt
 
 - **Ein Modell erscheint riesig, winzig oder liegt auf der Seite:** Importkorrektur (Abschnitt 5).
 - **Ein `.gltf` meldet fehlende Dateien:** `.bin` und Texturen gemeinsam mit der `.gltf`
@@ -471,6 +494,10 @@ Eine `.previs`-Datei ist ein Projekt von Previs Studio – kein ComfyUI-Workflow
 - **„An ComfyUI senden“ meldet, dass kein Server antwortet:** ComfyUI läuft nicht, das Paket
   Previs Bridge ist nicht installiert oder die Adresse stimmt nicht – sie steht im Startprotokoll
   von ComfyUI (Vorgabe `http://127.0.0.1:8189`, nicht die Adresse der ComfyUI-Oberfläche).
+- **Claude oder ChatGPT melden, dass kein Editor verbunden ist:** Previs Studio muss im Browser
+  geöffnet und unter **Projekt → KI-Anbindung (MCP) …** die Verbindung eingeschaltet sein. Der
+  Dialog nennt den Zustand und im Fehlerfall die Ursache; mehr dazu in
+  [MCP.md](MCP.md#10-fehlersuche).
 - **Die Anzeige ruckelt:** Unter **Darstellung** die Qualität auf **Entwurf** stellen. Der Export
   rendert unabhängig davon mit Kantenglättung.
 - **Diagnose** (Käfer-Symbol oben rechts) blendet technische Angaben ein: Renderer, Anzahl der

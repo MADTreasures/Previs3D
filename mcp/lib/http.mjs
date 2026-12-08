@@ -19,9 +19,27 @@ import { isLoopbackHostname } from './protocol.mjs';
 
 const LOCAL_NAMES = ['localhost', '127.0.0.1', '[::1]'];
 
+/**
+ * Adressen, die MCP-Clients nach einer Antwort 401 abfragen, um eine Anmeldung über OAuth zu finden
+ * (Metadaten, Registrierung, Anmeldung, Token). Der Server bietet kein OAuth an – die Antwort sagt
+ * das und nennt den Weg über den Zugangsschlüssel, statt nur „unbekannte Adresse“ zu melden.
+ */
+const OAUTH_PROBE = /^\/(?:\.well-known\/(?:oauth-protected-resource|oauth-authorization-server|openid-configuration)(?:\/.*)?|register|authorize|token)\/?$/;
+
+const NO_OAUTH_WITH_KEY =
+  'Dieser Server bietet keine Anmeldung über OAuth an. Der Zugangsschlüssel wird als „Authorization: Bearer <Schlüssel>“ gesendet oder an die MCP-Adresse angehängt: …/mcp/<Schlüssel>.';
+const NO_OAUTH_OPEN = 'Dieser Server bietet keine Anmeldung über OAuth an und verlangt keine. Die MCP-Adresse endet auf /mcp.';
+
 function reply(res, status, message, headers = {}) {
   const body = JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null });
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(body);
+}
+
+/** Antwort im Format der OAuth-Fehler, damit Clients den Text in ihrer Meldung zeigen können. */
+function replyNoOAuth(res, withKey) {
+  const body = JSON.stringify({ error: 'oauth_not_supported', error_description: withKey ? NO_OAUTH_WITH_KEY : NO_OAUTH_OPEN });
+  res.writeHead(404, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(body);
 }
 
@@ -60,6 +78,10 @@ export async function startHttp(options) {
       pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     } catch {
       reply(res, 400, 'Ungültige Adresse.');
+      return;
+    }
+    if (OAUTH_PROBE.test(pathname)) {
+      replyNoOAuth(res, key !== '');
       return;
     }
     const match = /^\/mcp(?:\/([^/]*))?\/?$/.exec(pathname);

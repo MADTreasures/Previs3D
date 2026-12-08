@@ -23,6 +23,16 @@ export const PATH_EDITOR = '/editor';
 export const CLOSE_REPLACED = 4001;
 export const CLOSE_REJECTED = 4003;
 
+/** Größte Datei, die der Editor an den Server überträgt. Der Server nimmt Rahmen bis 512 MB an (MAX_FRAME_BYTES). */
+export const MAX_FILE_BYTES = 500 * 1024 * 1024;
+
+/** Meldung für eine Datei, die für die Übertragung an den Server zu groß ist – sonst null. */
+export function oversizeMessage(path: string, bytes: number): string | null {
+  if (bytes <= MAX_FILE_BYTES) return null;
+  const megabytes = (n: number): string => Math.round(n / (1024 * 1024)).toLocaleString('de-DE');
+  return `„${path}“ ist mit ${megabytes(bytes)} MB zu groß für die Übertragung an den MCP-Server (höchstens ${megabytes(MAX_FILE_BYTES)} MB je Datei).`;
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 

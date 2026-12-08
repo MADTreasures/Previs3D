@@ -946,8 +946,9 @@ export const TOOL_NAMES = TOOLS.map((tool) => tool.name);
 
 /** Kurze Gebrauchsanleitung, die der Server jedem Client beim Verbinden mitgibt. */
 export const SERVER_INSTRUCTIONS = [
-  'Previs Studio ist ein 3D-Editor für Previsualisierung: Szenen mit Figuren, Requisiten, Licht und Kameras aufbauen, animieren und daraus Referenzbilder (RGB, Depth, Pose, Masken, Konturen) für KI-Videogenerierung exportieren. Diese Werkzeuge steuern den im Browser geöffneten Editor; jede Änderung ist dort sofort sichtbar und lässt sich rückgängig machen.',
-  'Einheiten: Meter, Grad, Frames. Y zeigt nach oben, der Boden ist y = 0. Figuren blicken ohne Drehung nach +Z, ihre linke Seite liegt bei +X. Drehungen sind Euler-Winkel X, Y, Z; beim Lesen kann dieselbe Drehung in gleichwertigen Winkeln erscheinen (etwa [180, 10, 180] statt [0, 170, 0]).',
-  'Ablauf: zuerst get_scene (bei Verbindungsproblemen get_status), Einzelheiten mit get_objects, Möglichkeiten mit list_catalog. Nach Änderungen das Ergebnis mit render_preview ansehen (view: overview für die Übersicht, camera für das Bild der Ausgabekamera).',
+  // Der erste Absatz steht für sich: Manche Clients werten nur den Anfang der Anleitung aus (ChatGPT: die ersten 512 Zeichen).
+  'Previs Studio ist ein 3D-Editor für Previsualisierung: Szenen aus Figuren, Requisiten, Licht und Kameras aufbauen, animieren und als Referenzbilder (RGB, Depth, Pose, Masken, Konturen) für KI-Videogenerierung exportieren. Die Werkzeuge steuern den im Browser geöffneten Editor; Änderungen sind dort sofort sichtbar und lassen sich rückgängig machen. Zuerst get_scene aufrufen, nach Änderungen das Ergebnis mit render_preview ansehen. Einheiten: Meter, Grad, Frames; Y zeigt nach oben, der Boden ist y = 0.',
+  'Figuren blicken ohne Drehung nach +Z, ihre linke Seite liegt bei +X. Drehungen sind Euler-Winkel X, Y, Z; beim Lesen kann dieselbe Drehung in gleichwertigen Winkeln erscheinen (etwa [180, 10, 180] statt [0, 170, 0]).',
+  'Ablauf: zuerst get_scene (bei Verbindungsproblemen get_status), Einzelheiten mit get_objects, Möglichkeiten mit list_catalog. Vorschaubilder: view overview für die Übersicht, camera für das Bild der Ausgabekamera.',
   'Objekte werden über ihre id oder ihren eindeutigen Namen angesprochen. Meldet ein Werkzeug, dass kein Editor verbunden ist: Der Benutzer muss Previs Studio im Browser öffnen und dort unter „Projekt → KI-Anbindung (MCP)“ die Verbindung einschalten.',
 ].join('\n');

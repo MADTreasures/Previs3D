@@ -190,6 +190,14 @@ const FEATURES: { area: string; items: [Status, string, string?][] }[] = [
     ],
   },
   {
+    area: 'KI-Anbindung',
+    items: [
+      ['ok', 'MCP-Server für Claude und ChatGPT', 'Szene, Objekte, Posen, Kameras, Animation und Exporte lesen und steuern – mit den Funktionen der Oberfläche; jeder Auftrag ist ein Schritt im Verlauf'],
+      ['ok', 'Vorschaubilder für die KI', 'aus der Ausgabekamera oder aus Kontrollansichten, in jedem Durchlauf – ohne die Ansicht im Editor zu verändern'],
+      ['ok', 'Dialog „KI-Anbindung (MCP)“', 'Zustand der Verbindung, Protokoll der Aufträge und Modus „Nur lesen“; Einrichtung in docs/MCP.md'],
+    ],
+  },
+  {
     area: 'Projekt',
     items: [
       ['ok', 'Projektpaket (.previs) mit allen importierten Dateien und Texturen'],

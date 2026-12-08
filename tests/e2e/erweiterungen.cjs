@@ -3997,9 +3997,12 @@ async function ki(page, h, check) {
     await h.tid('open-mcp').click();
     await page.waitForSelector('[data-testid="mcp-dialog"]');
     await zeigt('off');
+    const hinweise = await text('mcp-dialog');
     check(
       'Der Dialog „KI-Anbindung (MCP)“ öffnet sich aus der Kopfleiste; die Verbindung ist zunächst ausgeschaltet',
-      /Ausgeschaltet/.test(await text('mcp-status')) && (await lampe()) === 'off' && !(await h.tid('mcp-enabled').isChecked()) && (await h.tid('mcp-activity-empty').count()) === 1 && (await h.tid('mcp-address').getAttribute('placeholder')) === '127.0.0.1:8190',
+      /Ausgeschaltet/.test(await text('mcp-status')) && (await lampe()) === 'off' && !(await h.tid('mcp-enabled').isChecked()) && (await h.tid('mcp-activity-empty').count()) === 1 && (await h.tid('mcp-address').getAttribute('placeholder')) === '127.0.0.1:8190' &&
+        // Die Hinweise nennen beide Startwege – als lesbarer Text (kein Wort klebt an einem Befehl).
+        hinweise.includes('eingetragen ist (node mcp/previs-mcp.mjs). Als HTTP-Adresse') && hinweise.includes('läuft er mit npm run mcp:http. Der Editor muss dabei geöffnet bleiben') && hinweise.includes('Einrichtung in Claude und ChatGPT: docs/MCP.md'),
       await text('mcp-status'),
     );
     await feld(h, 'mcp-address', '192.168.1.20:8190');
@@ -4117,6 +4120,53 @@ async function ki(page, h, check) {
         JSON.stringify(wiederholt.daten.redone) === JSON.stringify(['KI: Objekte hinzufügen']) && (await baum()).some((z) => z.includes('Kiste KI')),
       `Stuhl bei x = ${verschoben[0]}, zurückgenommen: „${zurueck.daten.undone[0]}“ · wiederholt: „${wiederholt.daten.redone[0]}“`,
     );
+
+    // --- Auswahl fokussieren und die Editoransicht in die Ausgabekamera übernehmen -----------------
+    const editorBlick = () =>
+      h.ev(() => {
+        const v = window.__previs.controller.getEditorView();
+        return { position: v.position, target: v.target };
+      });
+    const ausgabekamera = () =>
+      h.ev(() => {
+        const s = window.__previs.store.useStore.getState();
+        const k = s.doc.nodes[s.doc.activeCameraId];
+        return { id: k.id, position: k.transform.position, target: k.target, mitZiel: k.useTarget };
+      });
+    const richtung = (b) => {
+      const d = sub(b.position, b.target);
+      const l = laenge(d);
+      return d.map((x) => x / l);
+    };
+    const kiste = (await K('get_objects', { ids: ['Kiste KI'] })).daten.objects[0];
+    const mitteKiste = [0, 1, 2].map((i) => (kiste.bounds.min[i] + kiste.bounds.max[i]) / 2);
+    const blickVor = await editorBlick();
+    const kameraVor = await ausgabekamera();
+    const fokus = await K('select_objects', { ids: ['Kiste KI'], focus: true });
+    const blickNach = await editorBlick();
+    const uebernommen = await K('set_camera', { from_editor_view: true });
+    const kameraNach = await ausgabekamera();
+    const verlaufKamera = (await editor()).verlauf;
+    const kameraZurueck = await K('undo');
+    const kameraWieder = await ausgabekamera();
+    const fokusTeile = {
+      'Auswahl gesetzt': !fokus.fehler && fokus.daten.selection.length === 1 && fokus.daten.selection[0].name === 'Kiste KI',
+      'Ansicht zielt auf die Mitte der Kiste': abstand(blickNach.target, mitteKiste) < 0.01,
+      'Blickrichtung bleibt': abstand(richtung(blickNach), richtung(blickVor)) < 1e-4,
+      'Ansicht hat sich bewegt': abstand(blickNach.target, blickVor.target) > 0.5 && abstand(blickNach.position, blickVor.position) > 0.5,
+      'Kiste ganz im Bild': laenge(sub(blickNach.position, blickNach.target)) > laenge(sub(kiste.bounds.max, kiste.bounds.min)) / 2,
+      'Kamera steht am Ort der Editoransicht': !uebernommen.fehler && kameraNach.mitZiel === true && abstand(kameraNach.position, blickNach.position) < 1e-6 && abstand(kameraNach.target, blickNach.target) < 1e-6,
+      'Antwort nennt denselben Ort': !uebernommen.fehler && abstand(uebernommen.daten.camera.position, blickNach.position) < 0.002 && abstand(uebernommen.daten.camera.target, blickNach.target) < 0.002 && uebernommen.daten.camera.id === kameraVor.id,
+      'ein Schritt im Verlauf': verlaufKamera[verlaufKamera.length - 1] === 'KI: Kamera einstellen',
+      'Rückgängig stellt die Kamera wieder her': JSON.stringify(kameraZurueck.daten?.undone) === JSON.stringify(['KI: Kamera einstellen']) && JSON.stringify(kameraWieder) === JSON.stringify(kameraVor),
+    };
+    check(
+      'select_objects mit focus richtet die Editoransicht auf die Auswahl aus; set_camera übernimmt diese Ansicht mit from_editor_view in die Ausgabekamera, „Rückgängig“ nimmt es zurück',
+      Object.values(fokusTeile).every(Boolean),
+      `Ansicht: Ziel ${fest(blickNach.target, 3)}, Mitte der Kiste ${fest(mitteKiste, 3)} · Kamera ${fest(kameraNach.position, 3)} → ${fest(kameraNach.target ?? [0, 0, 0], 3)}` +
+        (Object.values(fokusTeile).every(Boolean) ? '' : ` · nicht erfüllt: ${Object.keys(fokusTeile).filter((k) => !fokusTeile[k]).join('; ')}`),
+    );
+
     await K('delete_objects', { ids: ['Kiste KI'] });
     await K('select_objects', { ids: [] });
 
@@ -4216,6 +4266,128 @@ async function ki(page, h, check) {
         nachZweitem.export === vorZweitem.export && nachZweitem.verlauf.length === vorZweitem.verlauf.length && standExport.daten.status === 'done' && standExport.daten.result.folder === 'KI Export-2' && fs.readdirSync(path.join(ordner, 'exporte')).sort().join() === 'KI Export,KI Export-2',
       `${zweiteDateien.join(', ')}`,
     );
+    // --- Export an ComfyUI: derselbe Weg wie „An ComfyUI senden“ im Editor ------------------------
+    const pythonBridge = pythonFuerBridge();
+    if (pythonBridge) {
+      const ohneServer = await freierPort();
+      await h.ev((adresse) => window.__previs.bridge.updateBridgeSettings({ address: adresse, channel: 'KI Szene', token: '', run: false }), `http://127.0.0.1:${ohneServer}`);
+      const ohneBridge = await K('run_export', { target: 'comfyui', wait_seconds: 60 });
+      erwarteteNetzfehler();
+      const wirt = await starteWirt(pythonBridge);
+      try {
+        await h.ev((adresse) => window.__previs.bridge.updateBridgeSettings({ address: adresse }), wirt.info.bridge);
+        const vorSenden = await editor();
+        const gesendet = await K('run_export', { target: 'comfyui', wait_seconds: 100 });
+        const nachSenden = await editor();
+        const standOrdner = path.join(wirt.info.ablage, 'ki_szene', '000001');
+        const angekommen = fs.existsSync(standOrdner) ? dateienUnter(standOrdner) : [];
+        const ausgaenge = ['rgb', 'depth', 'pose', 'contour', 'fps', 'frame_count', 'width', 'height'];
+        const lauf = await fuehreAus(wirt, ausgaenge, bridgeWorkflow('KI Szene', ausgaenge));
+        const w = lauf.werte;
+        const soll = (o, summe) => [0, 1, 2, 3, 4, 5].map((f) => summe(fs.readFileSync(path.join(ziel1, bildName(o, f))))).join();
+        const einzeln = await K('run_export', { target: 'comfyui', range: { mode: 'current' }, passes: ['rgb'], run_workflow: true, wait_seconds: 100 });
+        const statusBridge = await (await fetch(wirt.info.bridge + '/previs_bridge/v1/status')).json();
+        const teile = {
+          'Meldung ohne Server': ohneBridge.fehler && ohneBridge.text.startsWith('Der Export an ComfyUI hat nicht begonnen:') && ohneBridge.text.includes(`127.0.0.1:${ohneServer}`),
+          'Ergebnis des Werkzeugs':
+            !gesendet.fehler && gesendet.daten.status === 'done' && gesendet.daten.target === 'comfyui' && gesendet.daten.result.channel === 'ki_szene' && gesendet.daten.result.revision === '000001' && gesendet.daten.result.address === wirt.info.bridge &&
+            gesendet.daten.result.workflow_requested === false && gesendet.daten.summary.frames === 6,
+          'Dateien im Eingang von ComfyUI': erwartet.every((d) => angekommen.includes(d)) && angekommen.filter((d) => /^pose_keypoints\/frame_00000[0-5]\.json$/.test(d)).length === 6,
+          'Ausgänge der Node':
+            lauf.fehler === null && w.rgb.shape.join() === '6,360,640,3' && w.rgb.sha8.join() === soll('rgb', farbSumme) && w.depth.sha8.join() === soll('depth', farbSumme) && w.pose.sha8.join() === soll('pose', farbSumme) &&
+            w.contour.sha8.join() === soll('contour', farbSumme) && w.fps === 12 && w.frame_count === 6 && w.width === 640 && w.height === 360,
+          'Projekt unverändert': nachSenden.export === vorSenden.export && nachSenden.verlauf.length === vorSenden.verlauf.length,
+          'Einzelbild mit Workflow-Start':
+            einzeln.daten?.status === 'done' && einzeln.daten.result.revision === '000002' && einzeln.daten.result.workflow_requested === true && einzeln.daten.result.comfyui_windows === 0 && einzeln.daten.note.includes('kein ComfyUI-Fenster geöffnet'),
+          'Stand im Bridge-Server': statusBridge.uploads === 0 && statusBridge.channels.length === 1 && statusBridge.channels[0].revision === '000002',
+        };
+        const offen = Object.keys(teile).filter((name) => !teile[name]);
+        check(
+          'run_export mit target „comfyui“ überträgt die Referenzen an die Node „Previs Bridge“: dieselben Bilder wie der Export in den Ordner, in der Reihenfolge der Frames und mit Bildrate; ohne Bridge-Server nennt das Werkzeug den Grund',
+          offen.length === 0,
+          offen.length > 0
+            ? `nicht erfüllt: ${offen.join(', ')} · ${JSON.stringify(gesendet.daten?.result ?? gesendet.text).slice(0, 200)} · ${angekommen.length} Dateien · Node: ${lauf.fehler ?? JSON.stringify({ rgb: w.rgb?.sha8?.join() === soll('rgb', farbSumme), depth: w.depth?.sha8?.join() === soll('depth', farbSumme), pose: w.pose?.sha8?.join() === soll('pose', farbSumme), contour: w.contour?.sha8?.join() === soll('contour', farbSumme), fps: w.fps, bilder: w.frame_count, breite: w.width, hoehe: w.height, form: w.rgb?.shape })}`
+            : `ohne Server: „${ohneBridge.text.slice(0, 110)} …“ · Kanal ${gesendet.daten.result.channel}, Stand ${gesendet.daten.result.revision}, ${gesendet.daten.result.files} Dateien · Node: ${w.rgb.shape.join('×')}, ${w.fps} fps · mit Workflow-Start: ${einzeln.daten.note}`,
+        );
+      } finally {
+        await wirt.stop();
+        await h.ev(() => window.__previs.bridge.updateBridgeSettings({ address: 'http://127.0.0.1:8189', channel: 'standard', token: '', run: false }));
+      }
+    } else {
+      console.log('  · run_export an ComfyUI: nicht geprüft – kein Python mit numpy, Pillow und aiohttp gefunden (PREVIS_BRIDGE_PYTHON)');
+    }
+
+    // --- Mehrere Kameras und Vorschauvideo in einem Lauf --------------------------------------------
+    const nah = await K('add_objects', { objects: [{ kind: 'camera', name: 'Nah', position: [-2.2, 1.5, 2.6], look_at_id: 'Ben', focal_length_mm: 60 }] });
+    const mitVideo = await K('update_export_settings', { video: { enabled: true, format: 'webm', passes: ['rgb'], quality: 'high' } });
+    const beide = await K('run_export', { folder_name: 'KI Kameras', passes: ['rgb', 'pose'], cameras: { mode: 'multi', ids: [kameraVor.id, 'Nah'] }, wait_seconds: 100 });
+    const ziel3 = beide.daten?.result?.path ?? '';
+    const dateien3 = ziel3 && fs.existsSync(ziel3) ? dateienUnter(ziel3) : [];
+    const laufKameras = beide.daten?.summary?.cameras ?? [];
+    const laufVideos = beide.daten?.summary?.videos ?? [];
+    const alleFrames = [0, 1, 2, 3, 4, 5];
+    const bildfolgenDa = laufKameras.length === 2 && laufKameras.every((k) => ['rgb', 'pose'].every((o) => alleFrames.every((f) => dateien3.includes(`${k.folder}/${bildName(o, f)}`))));
+    const bildVon = (kamera, f) => H.lesePng(fs.readFileSync(path.join(ziel3, kamera.folder, bildName('rgb', f))));
+    const videoDaten = [];
+    for (const v of laufVideos) {
+      const datei = path.join(ziel3, v.file);
+      if (!fs.existsSync(datei)) continue;
+      const daten = fs.readFileSync(datei);
+      videoDaten.push({ eintrag: v, bytes: daten.length, daten, inhalt: await leseVideo(daten) });
+    }
+    // Bildinhalt der Videos: unabhängig vom Browser mit ffmpeg dekodieren und mit den PNG-Bildern derselben Kamera vergleichen
+    let videoBilder = 'ffmpeg fehlt – Bildinhalt der Videos nicht verglichen';
+    let videoBilderGut = true;
+    if (hatFfmpeg() && bildfolgenDa && videoDaten.length === 2) {
+      let groesste = 0;
+      let falsch = 0;
+      let anzahl = 0;
+      for (const [i, v] of videoDaten.entries()) {
+        const bilder = dekodiere(v.daten, 'webm');
+        anzahl += bilder.length;
+        if (bilder.length !== 6) continue;
+        for (const f of alleFrames) {
+          const eigen = bildAbstand(bilder[f], bildVon(laufKameras[i], f));
+          const nachbarn = [f - 1, f + 1].filter((k) => k >= 0 && k < 6).map((k) => bildAbstand(bilder[f], bildVon(laufKameras[i], k)));
+          groesste = Math.max(groesste, eigen);
+          if (!(eigen < Math.min(...nachbarn))) falsch++;
+        }
+      }
+      videoBilderGut = anzahl === 12 && falsch === 0 && groesste < 8;
+      videoBilder = `${anzahl} Videobilder dekodiert, größte Abweichung zum PNG ${groesste.toFixed(2)} von 255${falsch ? `, ${falsch} näher an einem Nachbarbild` : ''}`;
+    }
+    const kamerasZurueck = await K('undo', { steps: 2 });
+    const nachKameras = await editor();
+    const kameraTeile = {
+      'zweite Kamera angelegt': !nah.fehler,
+      'Video eingeschaltet': !mitVideo.fehler && mitVideo.daten.settings.video.enabled === true && mitVideo.daten.settings.video.format === 'webm',
+      'Lauf beendet': !beide.fehler && beide.daten.status === 'done' && ziel3 === path.join(ordner, 'exporte', 'KI Kameras') && beide.daten.plan.frames === 6,
+      'zwei Kameras mit eigenem Ordner':
+        laufKameras.length === 2 && laufKameras[0].id === kameraVor.id && laufKameras[1].name === 'Nah' && !!laufKameras[0].folder && !!laufKameras[1].folder && laufKameras[0].folder !== laufKameras[1].folder,
+      'Bildfolgen je Kamera vollständig': bildfolgenDa,
+      'Ausgabekamera zeigt dasselbe Bild wie der erste Export': bildfolgenDa && bildAbstand(bildVon(laufKameras[0], 3), H.lesePng(fs.readFileSync(path.join(ziel1, bildName('rgb', 3))))) < 1.5,
+      'zweite Kamera zeigt ein anderes Bild': bildfolgenDa && bildAbstand(bildVon(laufKameras[1], 3), bildVon(laufKameras[0], 3)) > 5,
+      'je Kamera ein Video': laufVideos.length === 2 && videoDaten.length === 2 && laufKameras.every((k, i) => laufVideos[i].file === `${k.folder}/video/rgb.webm` && laufVideos[i].pass === 'rgb'),
+      'Videos sind gültige WebM-Dateien mit sechs Bildern':
+        videoDaten.length === 2 &&
+        videoDaten.every(
+          (v) =>
+            v.eintrag.bytes === v.bytes && v.eintrag.frames === 6 && v.inhalt.mime.startsWith('video/webm') && v.inhalt.spuren === 1 && v.inhalt.breite === 640 && v.inhalt.hoehe === 360 && v.inhalt.pakete.length === 6 && v.inhalt.pakete[0].art === 'key' &&
+            Math.max(...v.inhalt.pakete.map((p, i) => Math.abs(p.zeit - i / 12))) < 0.00101,
+        ),
+      'Videobilder entsprechen den PNG-Bildern': videoBilderGut,
+      'Dateizahl und Größe stimmen': dateien3.length > 0 && beide.daten?.result?.files === dateien3.length && beide.daten.result.bytes === dateien3.reduce((summe, d) => summe + fs.statSync(path.join(ziel3, d)).size, 0),
+      'Rückgängig nimmt Kamera und Einstellung zurück':
+        JSON.stringify(kamerasZurueck.daten?.undone) === JSON.stringify(['KI: Exporteinstellungen ändern', 'KI: Objekte hinzufügen']) && !nachKameras.knoten.some((n) => n.name === 'Nah') && JSON.parse(nachKameras.export).video.enabled === false,
+    };
+    const kamerasOffen = Object.keys(kameraTeile).filter((k) => !kameraTeile[k]);
+    check(
+      'run_export mit mehreren Kameras und eingeschaltetem Vorschauvideo: je Kamera ein Ordner mit Bildfolgen und Video beim MCP-Server; die Ausgabekamera liefert dieselben Bilder wie der Einzelexport',
+      kamerasOffen.length === 0,
+      `${laufKameras.map((k) => k.folder).join(' + ')} · ${dateien3.length} Dateien · ${laufVideos.map((v) => `${v.file} (${v.codec}, ${v.frames} Bilder, ${(v.bytes / 1024).toFixed(0)} KiB)`).join(', ')} · ${videoBilder}` +
+        (kamerasOffen.length ? ` · nicht erfüllt: ${kamerasOffen.join('; ')} · ${String(beide.text ?? '').slice(0, 200)}` : ''),
+    );
+
     // Abbrechen: ein längerer Lauf, der sofort zurückkehrt
     await K('set_timeline', { duration_s: 10 });
     const langer = await K('run_export', { folder_name: 'Abgebrochen', wait_seconds: 0 });
@@ -4228,7 +4400,7 @@ async function ki(page, h, check) {
     check(
       'Ein Export ohne Wartezeit kehrt sofort zurück und lässt sich mit cancel_export abbrechen; ein halbfertiger Ordner bleibt nicht zurück',
       langer.daten?.status === 'running' && langer.daten.plan.frames === 120 && laeuft === true && abbruch.daten.cancelled === true && beendet.daten.status === 'cancelled' && beendet.daten.note.startsWith('Der Export wurde abgebrochen.') &&
-        ordnerDanach.join() === 'KI Export,KI Export-2' && nichtsLaeuft.daten.cancelled === false,
+        ordnerDanach.join() === 'KI Export,KI Export-2,KI Kameras' && nichtsLaeuft.daten.cancelled === false,
       `${langer.daten?.note ?? langer.text} → ${beendet.daten?.note ?? beendet.text} · Ordner: ${ordnerDanach.join(', ')}`,
     );
     const zeitZurueck = await K('undo');

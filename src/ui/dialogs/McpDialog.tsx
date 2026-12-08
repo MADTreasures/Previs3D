@@ -143,8 +143,8 @@ export function McpDialog() {
         <Status link={link} />
 
         <div className="note">
-          Den Server startet Claude selbst, sobald er dort eingetragen ist (<code>node mcp/previs-mcp.mjs</code>). Für ChatGPT und Claude-Connectoren läuft er mit <code>npm run mcp:http</code> als
-          HTTP-Adresse. Der Editor muss dabei geöffnet bleiben; liegt sein Tab lange im Hintergrund, kann der Browser ihn ausbremsen.
+          Claude Desktop, Claude Code und der Tunnel für ChatGPT starten den Server selbst, sobald er dort eingetragen ist (<code>node mcp/previs-mcp.mjs</code>). Als HTTP-Adresse für ChatGPT oder
+          Claude-Connectoren läuft er mit <code>npm run mcp:http</code>. Der Editor muss dabei geöffnet bleiben; liegt sein Tab lange im Hintergrund, kann der Browser ihn ausbremsen.
         </div>
 
         <div className="mcp-log">

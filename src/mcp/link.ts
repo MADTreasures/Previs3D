@@ -2,7 +2,7 @@ import { APP_VERSION } from '../core/types';
 import { useStore } from '../state/store';
 import { ToolError } from './args';
 import { executeTool, toolTitle } from './commands';
-import { CLOSE_REJECTED, CLOSE_REPLACED, EDITOR_APP_ID, LINK_PROTOCOL, decodeFrame, encodeFrame } from './protocol';
+import { CLOSE_REJECTED, CLOSE_REPLACED, EDITOR_APP_ID, LINK_PROTOCOL, decodeFrame, encodeFrame, oversizeMessage } from './protocol';
 import { getMcpSettings, parseLinkAddress, subscribeMcpSettings } from './settings';
 import type { FileJob, ToolContext } from './types';
 
@@ -231,7 +231,7 @@ function onClose(connection: Connection, code: number): void {
   }
   const message = connection.ready
     ? connection.note || `${LOST} Es wird neu verbunden.`
-    : `Unter ${connection.display} antwortet kein MCP-Server. Er wird mit „npm run mcp“ gestartet – oder von Claude bzw. ChatGPT selbst, sobald sie eingerichtet sind.`;
+    : `Unter ${connection.display} antwortet kein MCP-Server. Er wird mit „npm run mcp:http“ gestartet; Claude Desktop, Claude Code und der Tunnel für ChatGPT starten ihn selbst, sobald er dort eingetragen ist.`;
   setState({ status: 'waiting', message, server: null, folders: null });
   // 1, 2, 4, 8, höchstens 10 Sekunden – der Server startet oft erst nach dem Editor.
   const delay = Math.min(10_000, 1000 * 2 ** Math.min(attempt, 4));
@@ -407,6 +407,9 @@ async function openFileJob(connection: Connection, kind: 'export' | 'project', n
   let done = false;
   return {
     async write(path, data) {
+      // Größere Rahmen weist der Server ab und trennt die Verbindung – besser vorher verständlich ablehnen.
+      const tooLarge = oversizeMessage(path, data.length);
+      if (tooLarge) throw new Error(tooLarge);
       const seq = ++sequence;
       // Jede Datei wird bestätigt – so entsteht Rückstau, wenn der Datenträger langsamer ist als das Rendern.
       const ack = await request(connection, `file:${job}:${seq}`, 120_000, () => connection.socket.send(encodeFrame({ t: 'file', job, seq, path }, data)));
