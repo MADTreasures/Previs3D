@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDownToLine,
+  Bot,
   Bug,
   CircleHelp,
   Clapperboard,
@@ -31,6 +32,7 @@ import {
   Upload,
   Box,
 } from 'lucide-react';
+import { getLinkState, subscribeLink, type LinkStatus } from '../../mcp/link';
 import { updateExportSettings } from '../../state/exportFlow';
 import { getController, importAssets, loadSample, newProject, openProjectFile, saveProject } from '../../state/project';
 import {
@@ -55,6 +57,36 @@ import {
 } from '../../state/store';
 import { IconButton, Menu, NumberField, Row, Toggle, cx } from '../components/controls';
 import { MODEL_ACCEPT, PROJECT_ACCEPT, pickFiles } from '../files';
+
+const LINK_LABELS: Record<LinkStatus, string> = {
+  off: 'ausgeschaltet',
+  connecting: 'wird verbunden …',
+  connected: 'verbunden',
+  waiting: 'wartet auf den MCP-Server',
+  rejected: 'vom MCP-Server abgelehnt',
+  replaced: 'von einem anderen Editorfenster übernommen',
+  invalid: 'Adresse ungültig',
+};
+
+/** Zustand der KI-Anbindung in der Kopfleiste; öffnet den Dialog dazu. */
+function McpIndicator() {
+  const link = useSyncExternalStore(subscribeLink, getLinkState);
+  const busy = link.activity[0]?.state === 'running';
+  return (
+    <IconButton
+      icon={
+        <>
+          <Bot size={16} />
+          <span className="mcp-dot" data-status={link.status} data-busy={busy} data-testid="mcp-indicator" aria-hidden />
+        </>
+      }
+      label={`KI-Anbindung (MCP): ${busy ? 'führt einen Auftrag aus' : LINK_LABELS[link.status]}`}
+      active={link.status === 'connected'}
+      onClick={() => setDialog('mcp')}
+      testId="open-mcp"
+    />
+  );
+}
 
 /** Öffnet den Exportdialog mit dem Ziel „ComfyUI“ (direkte Übertragung an die Bridge-Node). */
 export function openComfyUiTransfer(): void {
@@ -170,6 +202,8 @@ export function TopBar() {
           { separator: true, label: '' },
           { label: 'Referenzbilder exportieren …', icon: <Download size={14} />, shortcut: 'Strg+E', onClick: () => setDialog('export'), testId: 'menu-export' },
           { label: 'An ComfyUI senden …', icon: <Send size={14} />, onClick: openComfyUiTransfer, testId: 'menu-comfyui' },
+          { separator: true, label: '' },
+          { label: 'KI-Anbindung (MCP) …', icon: <Bot size={14} />, onClick: () => setDialog('mcp'), testId: 'menu-mcp' },
         ]}
       />
 
@@ -249,6 +283,7 @@ export function TopBar() {
         <IconButton icon={<PanelRight size={16} />} label="Rechte Leiste (Eigenschaften)" active={panels.right} onClick={() => setPanels({ right: !panels.right })} testId="toggle-right" />
       </div>
       <span className="sep" />
+      <McpIndicator />
       <IconButton icon={<ListChecks size={16} />} label="Funktionsübersicht: verfügbar und ausstehend" onClick={() => setDialog('functions')} testId="open-functions" tip="bottom" />
       <IconButton icon={<Bug size={16} />} label="Diagnose ein-/ausblenden" active={diagnostics} onClick={() => setPanels({ diagnostics: !diagnostics })} testId="toggle-diagnostics" />
       <IconButton icon={<CircleHelp size={16} />} label="Hilfe und Tastenkürzel" shortcut="F1" onClick={() => setDialog('help')} testId="open-help" />

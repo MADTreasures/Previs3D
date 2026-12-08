@@ -9,7 +9,7 @@ import { clonePose, getJointRotation, isPose, mirrorPose, symmetrizePose, withFa
 import { POSE_PRESETS, groundPoseFor, resolvePreset } from '../../../core/figure/presets';
 import { ID_PREFIX, newId } from '../../../core/ids';
 import { downloadBlob } from '../../../state/project';
-import { commit, setPoseMode, setSub, toast, updateDoc, updateNode, useStore, writeChannel, writeChannels } from '../../../state/store';
+import { commit, setFigureProportions, setPoseMode, setSub, toast, updateDoc, updateNode, useStore, writeChannel, writeChannels } from '../../../state/store';
 import { Button, ColorField, IconButton, Row, Section, Select, Slider, TextField, Toggle, Vec3Field, cx } from '../../components/controls';
 import { pickFiles } from '../../files';
 import { ChannelRow, MaterialFields, useChannelTone, useStableEuler } from './common';
@@ -25,37 +25,9 @@ const PROPORTION_LABELS: { key: keyof FigureProportions; label: string; hint: st
   { key: 'bulk', label: 'Kräftigkeit', hint: 'Dicke von Rumpf und Gliedmaßen' },
 ];
 
-const _skeleton = new FigureSkeleton();
-
-function isGrounded(pose: Pose, proportions: FigureProportions): boolean {
-  _skeleton.setProportions(proportions);
-  _skeleton.applyPose(pose);
-  return Math.abs(_skeleton.lowestPointY()) < 0.012;
-}
-
 /** Ändert Proportionen; Posen, die vorher auf dem Boden standen, stehen danach wieder auf dem Boden. */
 function changeProportions(node: FigureNode, patch: Partial<FigureProportions>, key: string): void {
-  const before = node.proportions;
-  const after = { ...before, ...patch };
-  commit(
-    'Proportionen ändern',
-    (d) => {
-      const doc = d as ProjectDoc;
-      const target = doc.nodes[node.id] as FigureNode;
-      if (!target) return;
-      if (isGrounded(target.pose, before)) target.pose = groundPoseFor(target.pose, after);
-      for (const id in doc.tracks) {
-        const track = doc.tracks[id];
-        if (track.nodeId !== node.id || track.channel !== 'pose') continue;
-        for (const k of track.keys) {
-          const pose = k.value as Pose;
-          if (isGrounded(pose, before)) k.value = groundPoseFor(pose, after);
-        }
-      }
-      target.proportions = after;
-    },
-    `prop:${node.id}:${key}`,
-  );
+  setFigureProportions(node.id, patch, `prop:${node.id}:${key}`);
 }
 
 let poseClipboard: Pose | null = null;

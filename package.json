@@ -16,9 +16,13 @@
     "test:rundgang": "node tests/e2e/rundgang.cjs",
     "test:erweiterungen": "node tests/e2e/erweiterungen.cjs",
     "test:bridge": "node scripts/pruefe-bridge.mjs",
+    "mcp": "node mcp/previs-mcp.mjs",
+    "mcp:http": "node mcp/previs-mcp.mjs --http",
     "assets:beispiele": "node scripts/make-test-assets.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "fflate": "^0.8.4",
     "immer": "^11.2.14",
     "lucide-react": "^1.88.0",
@@ -26,14 +30,17 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
+    "ws": "^8.23.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^22.20.7",
     "@types/pngjs": "^6.0.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.1",
     "fake-indexeddb": "^6.2.9",
     "pngjs": "^7.0.0",

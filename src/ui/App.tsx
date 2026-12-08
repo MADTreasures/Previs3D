@@ -5,6 +5,9 @@ import * as presets from '../core/figure/presets';
 import { orderedNodeIds } from '../core/document';
 import * as sample from '../examples/sample';
 import * as bridge from '../bridge/settings';
+import { executeTool } from '../mcp/commands';
+import * as mcpLink from '../mcp/link';
+import * as mcpSettings from '../mcp/settings';
 import * as exportFlow from '../state/exportFlow';
 import * as project from '../state/project';
 import * as store from '../state/store';
@@ -43,6 +46,7 @@ import { lastFrame } from '../core/timeline';
 import { cx } from './components/controls';
 import { ExportDialog } from './dialogs/ExportDialog';
 import { Diagnostics, FunctionsDialog, HelpDialog, ImportDialog } from './dialogs/InfoDialogs';
+import { McpDialog } from './dialogs/McpDialog';
 import { RigMappingDialog } from './dialogs/RigMappingDialog';
 import { collectDroppedFiles, hasFiles } from './files';
 import { Inspector } from './panels/Inspector';
@@ -296,10 +300,13 @@ export function App() {
 
   const onReady = useCallback((controller: ViewportController) => {
     // Zugang für Diagnose und automatische Prüfungen (keine öffentliche Schnittstelle).
-    (window as unknown as { __previs: unknown }).__previs = { store, project, exportFlow, bridge, controller, defaults, presets, sample };
+    const mcp = { ...mcpLink, ...mcpSettings, executeTool };
+    (window as unknown as { __previs: unknown }).__previs = { store, project, exportFlow, bridge, mcp, controller, defaults, presets, sample };
     void restoreOrCreate().then(() => {
       initAutosave();
       setReady(true);
+      // Erst mit geladenem Projekt nimmt der Editor Aufträge von ChatGPT oder Claude an.
+      mcpLink.startLink();
     });
   }, []);
 
@@ -396,6 +403,7 @@ export function App() {
       {dialog === 'functions' && <FunctionsDialog />}
       {dialog === 'import' && <ImportDialog />}
       {dialog === 'rigmap' && <RigMappingDialog />}
+      {dialog === 'mcp' && <McpDialog />}
 
       {dropping && (
         <div className="drop-overlay">

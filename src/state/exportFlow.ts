@@ -1,5 +1,6 @@
-import type { ExportSettings } from '../core/types';
-import { ExportCancelled, measureDepthRange, runExport, type ExportProgress, type ExportSummary } from '../export/exporter';
+import { Box3 } from 'three';
+import type { ChannelValue, ExportSettings, ProjectDoc, Vec3 } from '../core/types';
+import { ExportCancelled, measureDepthRange, runExport, type ExportProgress, type ExportRequest, type ExportSummary } from '../export/exporter';
 import { allPasses, planExport, resolveExportCameras, slugify, type ExportPlan } from '../export/plan';
 import {
   FolderSink,
@@ -18,6 +19,7 @@ import { BridgeClient } from '../bridge/client';
 import { buildBridgeManifest } from '../bridge/manifest';
 import { channelSlug, getBridgeSettings } from '../bridge/settings';
 import { BridgeSink } from '../bridge/sink';
+import type { ViewportController } from '../ui/viewport/controller';
 import { downloadBlob, getController } from './project';
 import { currentFrame, setPlaying, updateDoc, useStore } from './store';
 
@@ -59,10 +61,34 @@ export function getExportState(): ExportRunState {
 // Die Engine gehört immer nur einem Auftrag (Export, Vorschau oder Tiefenmessung). Aufträge
 // laufen deshalb strikt nacheinander.
 let engineQueue: Promise<unknown> = Promise.resolve();
+let engineJobs = 0;
 function exclusive<T>(job: () => Promise<T>): Promise<T> {
-  const run = engineQueue.then(job, job);
+  engineJobs++;
+  const run = engineQueue.then(job, job).finally(() => {
+    engineJobs--;
+  });
   engineQueue = run.catch(() => undefined);
   return run;
+}
+
+/**
+ * Die Engine ist gerade an einen Auftrag vergeben (Export, Vorschau, Tiefenmessung) oder einer
+ * wartet darauf. Solange darf niemand sonst ihren Zustand ändern – sonst entstünden Bilder aus
+ * gemischten Ständen.
+ */
+export function isEngineBusy(): boolean {
+  return engineJobs > 0;
+}
+
+/** Wartet, bis die Engine frei ist – höchstens `timeoutMs`. Liefert, ob sie frei ist. */
+export async function whenEngineIdle(timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (engineJobs > 0) {
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    await Promise.race([engineQueue, new Promise((resolve) => setTimeout(resolve, left))]);
+  }
+  return true;
 }
 
 export function resetExportState(): void {
@@ -89,7 +115,8 @@ export function updateExportSettings(recipe: (settings: ExportSettings) => void)
   );
 }
 
-function timestamp(date = new Date()): string {
+/** Zeitstempel für Ordner- und Dateinamen, z. B. 20260314-153045. */
+export function timestamp(date = new Date()): string {
   const p = (v: number): string => String(v).padStart(2, '0');
   return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
 }
@@ -169,51 +196,182 @@ export async function startExport(options: StartExportOptions = {}): Promise<voi
   abortController = abort;
   setRunState({ ...IDLE, status: 'running' });
   setPlaying(false);
-  await exclusive(async () => {
-    controller.setSuspended(true);
-    try {
-      const summary = await runExport(
-        controller.engine,
-        { doc, settings, plan, pending: state.pending, writeInfoFiles: !plan.singleImage && !plan.singleVideo },
-        sink,
-        { signal: abort.signal, onProgress: (progress) => setRunState({ progress }) },
-      );
-      let result = await sink.close();
-      if (plan.singleImage && sink instanceof MemorySink) {
-        const [path, data] = [...sink.entries.entries()][0];
-        const name = `${baseName}_${path.replace('/', '_')}`;
-        const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'image/png' });
-        result = { kind: 'png-download', name, files: 1, bytes: data.length, blob };
-      } else if (plan.singleVideo && sink instanceof MemorySink) {
-        // Reiner Video-Export mit genau einem Video: direkt als Videodatei speichern.
-        const video = summary.videos[0];
-        const data = video ? sink.entries.get(video.file) : undefined;
-        if (!video || !data) throw new Error('Das Video wurde nicht erzeugt.');
-        const name = `${baseName}_${video.folder}.${video.container}`;
-        const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: video.container === 'mp4' ? 'video/mp4' : 'video/webm' });
-        result = { kind: 'video-download', name, files: 1, bytes: data.length, blob };
-      }
-      if (result.blob) downloadBlob(result.blob, result.name);
-      setRunState({ status: 'done', summary, result: { ...result, blob: undefined } });
-    } catch (e) {
-      await sink.abort().catch(() => undefined);
-      if (e instanceof ExportCancelled) {
-        setRunState({
-          status: 'cancelled',
-          note: plan.singleImage || plan.singleVideo
-            ? 'Es wurde keine Datei gespeichert.'
-            : sink instanceof BridgeSink
-              ? 'Die angefangene Übertragung wurde verworfen. ComfyUI verwendet weiter den bisherigen Stand.'
+  await exclusive(() =>
+    execute(
+      controller,
+      { doc, settings, plan, pending: state.pending, writeInfoFiles: !plan.singleImage && !plan.singleVideo },
+      sink,
+      abort,
+      async (summary) => {
+        const result = await sink.close();
+        if (plan.singleImage && sink instanceof MemorySink) {
+          const [path, data] = [...sink.entries.entries()][0];
+          const name = `${baseName}_${path.replace('/', '_')}`;
+          const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'image/png' });
+          return { kind: 'png-download', name, files: 1, bytes: data.length, blob };
+        }
+        if (plan.singleVideo && sink instanceof MemorySink) {
+          // Reiner Video-Export mit genau einem Video: direkt als Videodatei speichern.
+          const video = summary.videos[0];
+          const data = video ? sink.entries.get(video.file) : undefined;
+          if (!video || !data) throw new Error('Das Video wurde nicht erzeugt.');
+          const name = `${baseName}_${video.folder}.${video.container}`;
+          const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: video.container === 'mp4' ? 'video/mp4' : 'video/webm' });
+          return { kind: 'video-download', name, files: 1, bytes: data.length, blob };
+        }
+        return result;
+      },
+      () =>
+        plan.singleImage || plan.singleVideo
+          ? 'Es wurde keine Datei gespeichert.'
+          : sink instanceof BridgeSink
+            ? 'Die angefangene Übertragung wurde verworfen. ComfyUI verwendet weiter den bisherigen Stand.'
             : sink instanceof FolderSink
               ? 'Bereits geschriebene Dateien bleiben im Zielordner liegen; die Sequenz ist unvollständig.'
               : 'Das angefangene ZIP-Archiv wurde verworfen; es wurde keine Datei gespeichert.',
-        });
-      } else {
-        console.error('Export fehlgeschlagen', e);
-        setRunState({ status: 'error', error: describeError(e) });
-      }
+    ),
+  );
+}
+
+/**
+ * Führt einen vorbereiteten Export aus und hält den Zustand für Dialog und KI-Anbindung aktuell.
+ * `finish` schließt das Ziel ab und liefert, was am Ende gemeldet wird.
+ */
+async function execute(
+  controller: ViewportController,
+  request: ExportRequest,
+  sink: ExportSink,
+  abort: AbortController,
+  finish: (summary: ExportSummary) => Promise<SinkResult>,
+  cancelNote: () => string,
+): Promise<void> {
+  controller.setSuspended(true);
+  try {
+    const summary = await runExport(controller.engine, request, sink, { signal: abort.signal, onProgress: (progress) => setRunState({ progress }) });
+    const result = await finish(summary);
+    if (result.blob) downloadBlob(result.blob, result.name);
+    setRunState({ status: 'done', summary, result: { ...result, blob: undefined } });
+  } catch (e) {
+    await sink.abort().catch(() => undefined);
+    if (e instanceof ExportCancelled) {
+      setRunState({ status: 'cancelled', note: cancelNote() });
+    } else {
+      console.error('Export fehlgeschlagen', e);
+      setRunState({ status: 'error', error: describeError(e) });
+    }
+  } finally {
+    if (abortController === abort) abortController = null;
+    controller.setSuspended(false);
+  }
+}
+
+export interface DirectExportOptions {
+  /** Einstellungen dieses Laufs – eine Kopie der Projekteinstellungen, bei Bedarf mit Abweichungen. */
+  settings: ExportSettings;
+  /** Legt das Ziel an, sobald der Plan feststeht. Scheitert das, beginnt der Export nicht. */
+  createSink: (context: { doc: ProjectDoc; settings: ExportSettings; plan: ExportPlan; signal: AbortSignal }) => Promise<ExportSink>;
+  /** Hinweis, der nach einem Abbruch gemeldet wird. */
+  cancelNote: string;
+}
+
+export type DirectExportStart = { ok: true; plan: ExportPlan } | { ok: false; error: string };
+
+/**
+ * Startet einen Export in ein vorgegebenes Ziel – ohne Auswahldialog des Browsers, etwa für die
+ * KI-Anbindung. Liefert, sobald der Lauf begonnen hat; Fortschritt und Ergebnis stehen im
+ * Exportzustand (`getExportState`). Alle Dateien werden geschrieben, auch bei einem Einzelbild.
+ */
+export async function startExportTo(options: DirectExportOptions): Promise<DirectExportStart> {
+  if (runState.status === 'running') return { ok: false, error: 'Es läuft bereits ein Export.' };
+  const controller = getController();
+  if (!controller) return { ok: false, error: 'Die 3D-Ansicht ist nicht bereit.' };
+  const state = useStore.getState();
+  const doc = state.doc;
+  const settings = options.settings;
+  const plan = planExport(doc, settings, currentFrame(state));
+  if (plan.problems.length > 0) return { ok: false, error: plan.problems.join(' ') };
+  const abort = new AbortController();
+  abortController = abort;
+  setRunState({ ...IDLE, status: 'running' });
+  let sink: ExportSink;
+  try {
+    sink = await options.createSink({ doc, settings, plan, signal: abort.signal });
+  } catch (e) {
+    if (abortController === abort) abortController = null;
+    const error = describeError(e);
+    if (isPickerAbort(e)) setRunState({ ...IDLE, status: 'cancelled', note: 'Es wurde nichts übertragen.' });
+    else setRunState({ ...IDLE, status: 'error', error });
+    return { ok: false, error };
+  }
+  setPlaying(false);
+  void exclusive(() =>
+    execute(
+      controller,
+      { doc, settings, plan, pending: state.pending, writeInfoFiles: true },
+      sink,
+      abort,
+      () => sink.close(),
+      () => options.cancelNote,
+    ),
+  );
+  return { ok: true, plan };
+}
+
+export interface RenderImagesRequest {
+  /** Dokument, aus dem gerendert wird – darf vom Projekt abweichen, etwa um eine Hilfskamera ergänzt. */
+  doc: ProjectDoc;
+  settings: ExportSettings;
+  /** Frame, der als „aktueller Frame“ gilt (für den Bereich „nur aktueller Frame“). */
+  frame: number;
+  /** Längere Bildseite in Pixeln; die Ausgabegröße wird im Seitenverhältnis verkleinert. */
+  maxSide: number;
+  pending?: Readonly<Record<string, ChannelValue>> | null;
+  signal?: AbortSignal;
+}
+
+/**
+ * Rendert Bilder mit dem Exporter in den Arbeitsspeicher (Kontrollbilder der KI-Anbindung).
+ * Wartet auf andere Aufträge an die Engine; während eines laufenden Exports wird abgelehnt.
+ */
+export async function renderImages(request: RenderImagesRequest): Promise<{ files: Map<string, Uint8Array>; plan: ExportPlan; size: { width: number; height: number } }> {
+  const controller = getController();
+  if (!controller) throw new Error('Die 3D-Ansicht ist nicht bereit.');
+  if (runState.status === 'running') throw new Error('Es läuft gerade ein Export. Bitte dessen Ende abwarten (get_export_status) oder ihn abbrechen.');
+  return exclusive(async () => {
+    if (runState.status === 'running') throw new Error('Es läuft gerade ein Export. Bitte dessen Ende abwarten (get_export_status) oder ihn abbrechen.');
+    const plan = planExport(request.doc, request.settings, request.frame);
+    if (plan.problems.length > 0) throw new Error(plan.problems.join(' '));
+    const scale = Math.min(1, request.maxSide / Math.max(plan.width, plan.height));
+    const size = { width: Math.max(16, Math.round(plan.width * scale)), height: Math.max(16, Math.round(plan.height * scale)) };
+    const sink = new MemorySink();
+    controller.setSuspended(true);
+    try {
+      await runExport(controller.engine, { doc: request.doc, settings: request.settings, plan, pending: request.pending ?? null, size, writeInfoFiles: false }, sink, { signal: request.signal });
     } finally {
-      abortController = null;
+      controller.setSuspended(false);
+    }
+    return { files: sink.entries, plan, size };
+  });
+}
+
+/**
+ * Ausdehnung der sichtbaren Szene (ohne Lichter und Kameras) für ein bereits ausgewertetes
+ * Dokument – etwa um einen Blick auf die ganze Szene einzurichten. null ohne sichtbare Geometrie.
+ */
+export async function measureSceneBounds(evaluated: ProjectDoc, time: number): Promise<{ min: Vec3; max: Vec3 } | null> {
+  const controller = getController();
+  if (!controller) throw new Error('Die 3D-Ansicht ist nicht bereit.');
+  if (runState.status === 'running') throw new Error('Es läuft gerade ein Export. Bitte dessen Ende abwarten (get_export_status) oder ihn abbrechen.');
+  return exclusive(async () => {
+    controller.setSuspended(true);
+    try {
+      await controller.engine.assets.whenLoaded(evaluated.assets);
+      controller.engine.applyDocument(evaluated, time);
+      const box = new Box3();
+      controller.engine.sync.computeBounds(box);
+      if (box.isEmpty()) return null;
+      return { min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] };
+    } finally {
       controller.setSuspended(false);
     }
   });

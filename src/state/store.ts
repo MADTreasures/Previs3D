@@ -1,12 +1,16 @@
 import { create } from 'zustand';
 import { freeze, produce, type Draft } from 'immer';
 import type {
+  AspectPreset,
   BonePose,
   ChannelId,
   ChannelValue,
   Ease,
+  FigureNode,
+  FigureProportions,
   Interpolation,
   JointId,
+  Pose,
   ProjectDoc,
   SceneNode,
   Vec3,
@@ -48,6 +52,9 @@ import {
 import { CHANNEL_KIND, cloneValue } from '../core/animation/interpolate';
 import { clampTime, frameToTime, lastFrame, snapTimeToFrame, timeToFrame } from '../core/timeline';
 import { PRIMITIVES } from '../core/shapes';
+import { FigureSkeleton } from '../core/figure/skeleton';
+import { groundPoseFor } from '../core/figure/presets';
+import { clampOutputSide, nearestResolutionPreset } from '../core/output';
 
 // ---------------------------------------------------------------------------
 // Typen
@@ -71,7 +78,7 @@ export interface Toast {
   message: string;
 }
 
-export type DialogId = null | 'export' | 'help' | 'import' | 'project' | 'functions' | 'rigmap';
+export type DialogId = null | 'export' | 'help' | 'import' | 'project' | 'functions' | 'rigmap' | 'mcp';
 
 interface HistoryEntry {
   doc: ProjectDoc;
@@ -591,42 +598,118 @@ export function deleteSelection(): void {
   deleteNodes(existing.filter((id) => !locked.includes(id)));
 }
 
-export function duplicateSelection(): void {
-  const s = get();
-  const top = topLevelIds(s.doc, s.selection);
-  if (top.length === 0) return;
-  let created: string[] = [];
-  commit(top.length === 1 ? `${s.doc.nodes[top[0]].name} duplizieren` : `${top.length} Elemente duplizieren`, (d) => {
-    created = duplicateNodes(d as ProjectDoc, top);
-    for (const id of created) {
-      const node = d.nodes[id];
-      // Kopie leicht versetzen, damit sie sichtbar neben dem Original steht.
-      node.transform.position = [node.transform.position[0] + 0.6, node.transform.position[1], node.transform.position[2] + 0.3];
+/** Versatz, mit dem eine Kopie neben ihrem Original steht. */
+export const DUPLICATE_OFFSET: Vec3 = [0.6, 0, 0.3];
+
+/**
+ * Dupliziert Knoten samt Unterknoten und Animation. Jede Kopie steht um `offset` neben der
+ * vorigen; mit `count` entsteht eine Reihe. Gibt die neuen Knoten zurück – je Original
+ * hintereinander, in der Reihenfolge der Reihe.
+ */
+export function duplicateNodesById(ids: readonly string[], options: { offset?: Vec3; count?: number } = {}): string[] {
+  const doc = get().doc;
+  const top = topLevelIds(doc, ids.filter((id) => doc.nodes[id]));
+  if (top.length === 0) return [];
+  const offset = options.offset ?? DUPLICATE_OFFSET;
+  const count = Math.max(1, Math.round(options.count ?? 1));
+  const created: string[] = [];
+  commit(top.length === 1 ? `${doc.nodes[top[0]].name} duplizieren` : `${top.length} Elemente duplizieren`, (d) => {
+    const draft = d as ProjectDoc;
+    for (const id of top) {
+      // Jede Kopie entsteht aus der vorigen: So stehen die Kopien im Szenenbaum in Reihenfolge.
+      let source = id;
+      for (let i = 0; i < count; i++) {
+        const [copy] = duplicateNodes(draft, [source]);
+        if (!copy) break;
+        const node = draft.nodes[copy];
+        node.transform.position = [node.transform.position[0] + offset[0], node.transform.position[1] + offset[1], node.transform.position[2] + offset[2]];
+        // Eine animierte Position wandert mit, sonst läge die Kopie beim Abspielen im Original.
+        const track = findTrack(draft, copy, 'position');
+        for (const key of track?.keys ?? []) {
+          const v = key.value as Vec3;
+          key.value = [v[0] + offset[0], v[1] + offset[1], v[2] + offset[2]];
+        }
+        created.push(copy);
+        source = copy;
+      }
     }
   });
+  return created;
+}
+
+export function duplicateSelection(): void {
+  const created = duplicateNodesById(get().selection);
   if (created.length > 0) select(created);
 }
 
-export function groupSelection(): void {
-  const s = get();
-  const top = topLevelIds(s.doc, s.selection);
-  if (top.length === 0) return;
+/** Fasst Knoten in einer neuen Gruppe zusammen und gibt deren Kennung zurück. */
+export function groupNodesById(ids: readonly string[], name = 'Gruppe'): string | null {
+  const doc = get().doc;
+  const top = topLevelIds(doc, ids.filter((id) => doc.nodes[id]));
+  if (top.length === 0) return null;
   let groupId: string | null = null;
   commit('Gruppieren', (d) => {
-    groupId = groupNodes(d as ProjectDoc, top, uniqueName(d as ProjectDoc, 'Gruppe'));
+    groupId = groupNodes(d as ProjectDoc, top, uniqueName(d as ProjectDoc, name.trim() || 'Gruppe'));
   });
+  return groupId;
+}
+
+export function groupSelection(): void {
+  const groupId = groupNodesById(get().selection);
   if (groupId) select([groupId]);
 }
 
-export function ungroupSelection(): void {
-  const s = get();
-  const groups = s.selection.filter((id) => s.doc.nodes[id]?.type === 'group');
-  if (groups.length === 0) return;
+/** Löst Gruppen auf und gibt die freigesetzten Knoten zurück. */
+export function ungroupNodesById(ids: readonly string[]): string[] {
+  const doc = get().doc;
+  const groups = ids.filter((id) => doc.nodes[id]?.type === 'group');
+  if (groups.length === 0) return [];
   let released: string[] = [];
   commit('Gruppierung aufheben', (d) => {
     for (const id of groups) released = released.concat(ungroupNode(d as ProjectDoc, id));
   });
-  select(released);
+  return released;
+}
+
+export function ungroupSelection(): void {
+  const s = get();
+  if (!s.selection.some((id) => s.doc.nodes[id]?.type === 'group')) return;
+  select(ungroupNodesById(s.selection));
+}
+
+const proportionProbe = new FigureSkeleton();
+
+function standsOnGround(pose: Pose, proportions: FigureProportions): boolean {
+  proportionProbe.setProportions(proportions);
+  proportionProbe.applyPose(pose);
+  return Math.abs(proportionProbe.lowestPointY()) < 0.012;
+}
+
+/** Ändert den Körperbau einer Figur; Posen, die vorher auf dem Boden standen, stehen danach wieder auf dem Boden. */
+export function setFigureProportions(nodeId: string, patch: Partial<FigureProportions>, coalesceKey?: string): void {
+  const node = get().doc.nodes[nodeId];
+  if (!node || node.type !== 'figure') return;
+  const before = node.proportions;
+  const after = { ...before, ...patch };
+  commit(
+    'Proportionen ändern',
+    (d) => {
+      const doc = d as ProjectDoc;
+      const target = doc.nodes[nodeId] as FigureNode | undefined;
+      if (!target) return;
+      if (standsOnGround(target.pose, before)) target.pose = groundPoseFor(target.pose, after);
+      for (const id in doc.tracks) {
+        const track = doc.tracks[id];
+        if (track.nodeId !== nodeId || track.channel !== 'pose') continue;
+        for (const k of track.keys) {
+          const pose = k.value as Pose;
+          if (standsOnGround(pose, before)) k.value = groundPoseFor(pose, after);
+        }
+      }
+      target.proportions = after;
+    },
+    coalesceKey,
+  );
 }
 
 export function updateNode<T extends SceneNode = SceneNode>(id: string, label: string, recipe: (node: Draft<T>) => void, coalesceKey?: string): void {
@@ -696,7 +779,15 @@ export interface ChannelWrite {
  *  - Kanal nicht animiert + Auto-Key an: Spur anlegen, Keyframe setzen und Grundwert schreiben.
  *  - sonst: Grundwert schreiben.
  */
-export function writeChannels(label: string, writes: readonly ChannelWrite[], coalesceKey?: string): void {
+export interface ChannelWriteOptions {
+  /**
+   * Animierte Kanäle erhalten in jedem Fall einen Keyframe am aktuellen Zeitpunkt – auch ohne
+   * Auto-Key. Für Änderungen, die nicht als „ungespeichert“ vorgemerkt werden sollen (KI-Anbindung).
+   */
+  keyAnimated?: boolean;
+}
+
+export function writeChannels(label: string, writes: readonly ChannelWrite[], coalesceKey?: string, options: ChannelWriteOptions = {}): void {
   const s = get();
   const { time, autoKey } = s;
   const fps = s.doc.timeline.fps;
@@ -711,8 +802,14 @@ export function writeChannels(label: string, writes: readonly ChannelWrite[], co
         const track = findTrack(doc, w.nodeId, w.channel);
         const animated = !!track && track.keys.length > 0;
         if (animated) {
-          if (autoKey || findKeyIndexAt(track.keys, time, fps) >= 0) {
+          if (autoKey || options.keyAnimated || findKeyIndexAt(track.keys, time, fps) >= 0) {
             upsertKey(doc, w.nodeId, w.channel, time, w.value);
+            // Der Keyframe ersetzt eine vorgemerkte Änderung desselben Kanals.
+            const key = channelKey(w.nodeId, w.channel);
+            if (key in (pending ?? s.pending)) {
+              pending ??= { ...s.pending };
+              delete pending[key];
+            }
           } else {
             pending ??= { ...s.pending };
             pending[channelKey(w.nodeId, w.channel)] = w.value;
@@ -869,14 +966,19 @@ function removeKeysKeepingValue(doc: ProjectDoc, keyIds: readonly string[], time
   removeKeys(doc, keyIds);
 }
 
-export function deleteSelectedKeys(): void {
+/** Löscht die genannten Keyframes (ein Verlaufsschritt). */
+export function deleteKeys(keyIds: readonly string[]): void {
+  if (keyIds.length === 0) return;
   const s = get();
-  if (s.selectedKeys.length === 0) return;
-  const keys = s.selectedKeys;
-  set({ selectedKeys: [] });
-  commit(keys.length === 1 ? 'Keyframe löschen' : `${keys.length} Keyframes löschen`, (d) => {
-    removeKeysKeepingValue(d as ProjectDoc, keys, s.time);
+  const removed = new Set(keyIds);
+  if (s.selectedKeys.some((k) => removed.has(k))) set({ selectedKeys: s.selectedKeys.filter((k) => !removed.has(k)) });
+  commit(keyIds.length === 1 ? 'Keyframe löschen' : `${keyIds.length} Keyframes löschen`, (d) => {
+    removeKeysKeepingValue(d as ProjectDoc, keyIds, s.time);
   });
+}
+
+export function deleteSelectedKeys(): void {
+  deleteKeys(get().selectedKeys);
 }
 
 /** Setzt oder entfernt den Keyframe eines Kanals am aktuellen Zeitpunkt. */
@@ -1037,6 +1139,30 @@ export function setTimelineSettings(patch: Partial<ProjectDoc['timeline']>): voi
 
 export function updateDoc(label: string, recipe: Recipe, coalesceKey?: string): void {
   commit(label, recipe, coalesceKey);
+}
+
+/** Wählt das Seitenverhältnis der Ausgabe; bei einer festen Vorgabe die Größe, die der bisherigen am nächsten kommt. */
+export function setOutputAspect(aspect: AspectPreset): void {
+  commit('Seitenverhältnis ändern', (d) => {
+    d.output.aspect = aspect;
+    if (aspect !== 'custom') {
+      const [width, height] = nearestResolutionPreset(aspect, d.output.width, d.output.height);
+      d.output.width = width;
+      d.output.height = height;
+    }
+  });
+}
+
+/** Setzt die Ausgabegröße in Pixeln (begrenzt auf den zulässigen Bereich). */
+export function setOutputSize(width: number, height: number, coalesceKey?: string): void {
+  commit(
+    'Auflösung ändern',
+    (d) => {
+      d.output.width = clampOutputSide(width);
+      d.output.height = clampOutputSide(height);
+    },
+    coalesceKey,
+  );
 }
 
 export function renameProject(name: string): void {

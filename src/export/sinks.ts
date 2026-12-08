@@ -19,6 +19,8 @@ export interface SinkResult {
   name: string;
   files: number;
   bytes: number;
+  /** Vollständiger Pfad des Ziels, wenn er bekannt ist (Ordner des MCP-Servers). */
+  path?: string;
   /** Nur bei Downloads: das fertige Objekt zum Speichern. */
   blob?: Blob;
   /** Nur bei der Übertragung an ComfyUI: wohin der Stand ging. */

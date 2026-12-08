@@ -1,6 +1,6 @@
 import { produce } from 'immer';
 import type { AssetRecord, HumanoidSlot, ProjectDoc, Vec3 } from '../core/types';
-import { makeAssetInstance } from '../core/defaults';
+import { createEmptyProject, makeAssetInstance } from '../core/defaults';
 import { checkHumanoidMap, type MappingCheck } from '../core/assets/bones';
 import { removeNodes } from '../core/document';
 import { ProjectFormatError, parseProject, serializeProject } from '../core/project/serialize';
@@ -105,17 +105,29 @@ export async function restoreOrCreate(): Promise<void> {
   }
 }
 
+export type ProjectTemplate = 'starter' | 'empty' | 'sample';
+
+/**
+ * Ersetzt das geöffnete Projekt durch eine Vorlage – ohne Rückfrage. Wer ungespeicherte
+ * Änderungen schützen will (Oberfläche, KI-Anbindung), prüft vorher selbst mit `isDirty()`.
+ */
+export function startProject(template: ProjectTemplate, options: { name?: string } = {}): void {
+  const doc = template === 'sample' ? createSampleProject() : template === 'empty' ? createEmptyProject() : createStarterProject();
+  const name = options.name?.trim();
+  if (name) doc.meta.name = name;
+  replaceDocument(doc, { saved: true });
+  controller?.applyEditorView(null);
+}
+
 export function newProject(): void {
   if (!confirmDiscard()) return;
-  replaceDocument(createStarterProject(), { saved: true });
-  controller?.applyEditorView(null);
+  startProject('starter');
   toast('info', 'Neues Projekt angelegt.', 2200);
 }
 
 export function loadSample(): void {
   if (!confirmDiscard()) return;
-  replaceDocument(createSampleProject(), { saved: true });
-  controller?.applyEditorView(null);
+  startProject('sample');
   toast('info', 'Beispielszene geladen.', 2200);
 }
 
@@ -194,20 +206,36 @@ export async function saveProject(): Promise<void> {
   }
 }
 
-/** Öffnet ein Projektpaket oder eine reine Projektdatei (JSON). */
+/**
+ * Lädt ein Projektpaket oder eine reine Projektdatei (JSON) und ersetzt damit das geöffnete
+ * Projekt – ohne Rückfrage und ohne Meldung. Wirft mit einer verständlichen Meldung, wenn sich
+ * die Datei nicht lesen lässt; liefert Hinweise (z. B. zu fehlenden Asset-Dateien).
+ */
+export async function loadProjectData(data: Uint8Array): Promise<string[]> {
+  if (!controller) throw new Error('Der Viewport ist noch nicht bereit.');
+  let result: ReturnType<typeof readPackage>;
+  try {
+    result = readPackage(data);
+  } catch (e) {
+    throw new Error(describe(e));
+  }
+  await controller.engine.assets.adoptFiles(result.doc.assets, result.files);
+  controller.engine.assets.retain(new Set());
+  replaceDocument(result.doc, { saved: true });
+  controller.applyEditorView(result.doc.editor.view);
+  const notes = [...result.warnings];
+  if (result.missing.length > 0) {
+    notes.push(`${result.missing.length} Asset-Datei(en) fehlen im Paket; betroffene Modelle werden als Platzhalter angezeigt.`);
+  }
+  return notes;
+}
+
+/** Öffnet ein Projektpaket oder eine reine Projektdatei (JSON) und meldet das Ergebnis in der Oberfläche. */
 export async function openProjectData(data: Uint8Array, fileName = 'Projekt'): Promise<boolean> {
   if (!controller) return false;
   setBusy('Projekt wird geöffnet …');
   try {
-    const result = readPackage(data);
-    await controller.engine.assets.adoptFiles(result.doc.assets, result.files);
-    controller.engine.assets.retain(new Set());
-    replaceDocument(result.doc, { saved: true });
-    controller.applyEditorView(result.doc.editor.view);
-    const notes = [...result.warnings];
-    if (result.missing.length > 0) {
-      notes.push(`${result.missing.length} Asset-Datei(en) fehlen im Paket; betroffene Modelle werden als Platzhalter angezeigt.`);
-    }
+    const notes = await loadProjectData(data);
     if (notes.length > 0) toast('warning', `„${fileName}“ geöffnet. Hinweise: ${notes.slice(0, 3).join(' · ')}`, 9000);
     else toast('success', `„${fileName}“ geöffnet.`, 2600);
     return true;

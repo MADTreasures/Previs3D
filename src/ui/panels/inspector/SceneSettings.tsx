@@ -2,41 +2,16 @@ import { useMemo, useState } from 'react';
 import { Bookmark, Trash2 } from 'lucide-react';
 import type { AspectPreset, DisplayMode, EnvironmentSettings, QualityLevel, ToneMappingMode } from '../../../core/types';
 import { ID_PREFIX, newId } from '../../../core/ids';
+import { ASPECT_RATIO, MAX_OUTPUT_SIDE, MIN_OUTPUT_SIDE, RESOLUTION_PRESETS, sizeForAspect, type FixedAspect } from '../../../core/output';
 import { getController } from '../../../state/project';
-import { setActiveCamera, setViewMode, updateDoc, useStore } from '../../../state/store';
+import { setActiveCamera, setOutputAspect, setOutputSize, setViewMode, updateDoc, useStore } from '../../../state/store';
 import { Button, ColorField, IconButton, NumberField, Row, Section, Segmented, Select, Slider, TextField, Toggle } from '../../components/controls';
-
-export const RESOLUTION_PRESETS: Record<Exclude<AspectPreset, 'custom'>, [number, number][]> = {
-  '16:9': [
-    [832, 480],
-    [1024, 576],
-    [1280, 720],
-    [1920, 1080],
-    [3840, 2160],
-  ],
-  '9:16': [
-    [480, 832],
-    [576, 1024],
-    [720, 1280],
-    [1080, 1920],
-  ],
-  '1:1': [
-    [512, 512],
-    [768, 768],
-    [1024, 1024],
-    [1536, 1536],
-  ],
-};
-
-const ASPECT_RATIO: Record<Exclude<AspectPreset, 'custom'>, number> = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1 };
-
-const even = (v: number) => Math.max(16, Math.round(v / 2) * 2);
 
 /**
  * Beschriftung einer Vorgabe. Einige gängige Größen für Videomodelle (832 × 480, 480 × 832)
  * treffen das Seitenverhältnis nur annähernd; das steht dann dabei.
  */
-function presetLabel(width: number, height: number, aspect: Exclude<AspectPreset, 'custom'>): string {
+function presetLabel(width: number, height: number, aspect: FixedAspect): string {
   const exact = Math.abs(width / height - ASPECT_RATIO[aspect]) < 0.005;
   return exact ? `${width} × ${height}` : `${width} × ${height} (≈ ${aspect})`;
 }
@@ -47,15 +22,18 @@ export function OutputSection() {
   const presetValue = presets.some(([w, h]) => w === output.width && h === output.height) ? `${output.width}x${output.height}` : '';
   const divisible = output.width % 8 === 0 && output.height % 8 === 0;
 
-  const setSize = (width: number, height: number, key: string) =>
-    updateDoc(
-      'Auflösung ändern',
-      (d) => {
-        d.output.width = Math.min(8192, Math.max(16, Math.round(width)));
-        d.output.height = Math.min(8192, Math.max(16, Math.round(height)));
-      },
-      `output:${key}`,
-    );
+  const setSize = (width: number, height: number, key: string) => setOutputSize(width, height, `output:${key}`);
+  /** Eine Seite ändern: Bei festem Seitenverhältnis folgt die andere Seite. */
+  const setSide = (side: 'width' | 'height', value: number) => {
+    const key = side === 'width' ? 'w' : 'h';
+    if (output.aspect === 'custom') {
+      if (side === 'width') setSize(value, output.height, key);
+      else setSize(output.width, value, key);
+      return;
+    }
+    const [width, height] = sizeForAspect(output.aspect, { [side]: value });
+    setSize(width, height, key);
+  };
 
   return (
     <Section title="Ausgabe" id="output">
@@ -68,19 +46,7 @@ export function OutputSection() {
             { value: '1:1', label: '1:1' },
             { value: 'custom', label: 'Frei' },
           ]}
-          onChange={(aspect) =>
-            updateDoc('Seitenverhältnis ändern', (d) => {
-              d.output.aspect = aspect;
-              if (aspect !== 'custom') {
-                // Die bisherige Bildhöhe (bzw. -breite) möglichst beibehalten.
-                const list = RESOLUTION_PRESETS[aspect];
-                const short = Math.min(d.output.width, d.output.height);
-                const best = list.reduce((a, b) => (Math.abs(Math.min(b[0], b[1]) - short) < Math.abs(Math.min(a[0], a[1]) - short) ? b : a));
-                d.output.width = best[0];
-                d.output.height = best[1];
-              }
-            })
-          }
+          onChange={setOutputAspect}
         />
       </Row>
       {presets.length > 0 && (
@@ -88,7 +54,7 @@ export function OutputSection() {
           <Select<string>
             value={presetValue}
             testId="resolution-preset"
-            options={[...(presetValue ? [] : [{ value: '', label: 'Eigene Größe' }]), ...presets.map(([w, h]) => ({ value: `${w}x${h}`, label: presetLabel(w, h, output.aspect as Exclude<AspectPreset, 'custom'>) }))]}
+            options={[...(presetValue ? [] : [{ value: '', label: 'Eigene Größe' }]), ...presets.map(([w, h]) => ({ value: `${w}x${h}`, label: presetLabel(w, h, output.aspect as FixedAspect) }))]}
             onChange={(value) => {
               const [w, h] = value.split('x').map(Number);
               if (w && h) setSize(w, h, 'preset');
@@ -100,26 +66,26 @@ export function OutputSection() {
         <NumberField
           label="B"
           value={output.width}
-          min={16}
-          max={8192}
+          min={MIN_OUTPUT_SIDE}
+          max={MAX_OUTPUT_SIDE}
           step={2}
           precision={0}
           integer
           unit="px"
           testId="output-width"
-          onChange={(w) => (output.aspect === 'custom' ? setSize(w, output.height, 'w') : setSize(even(w), even(w / ASPECT_RATIO[output.aspect]), 'w'))}
+          onChange={(w) => setSide('width', w)}
         />
         <NumberField
           label="H"
           value={output.height}
-          min={16}
-          max={8192}
+          min={MIN_OUTPUT_SIDE}
+          max={MAX_OUTPUT_SIDE}
           step={2}
           precision={0}
           integer
           unit="px"
           testId="output-height"
-          onChange={(h) => (output.aspect === 'custom' ? setSize(output.width, h, 'h') : setSize(even(h * ASPECT_RATIO[output.aspect]), even(h), 'h'))}
+          onChange={(h) => setSide('height', h)}
         />
       </Row>
       {!divisible && <div className="note warn">Hinweis: Viele Videomodelle erwarten Kantenlängen, die durch 8 oder 16 teilbar sind.</div>}

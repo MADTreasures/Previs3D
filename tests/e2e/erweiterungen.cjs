@@ -4,14 +4,16 @@
  * Bedient die echte Anwendung in einem Browser ohne Fenster und prüft die Funktionen, die nach den
  * ersten beiden Ausbaustufen hinzugekommen sind: importierte Skelette posieren und Gelenke von Hand
  * zuordnen, Kurveneditor und Clip-Überblendung, Vorschauvideo, FBX- und OBJ-Import, Konturen,
- * Lineart und Canny, direkte Übertragung an ComfyUI, mehrere Kameras in einem Exportlauf, Finger und Gesicht.
+ * Lineart und Canny, direkte Übertragung an ComfyUI, mehrere Kameras in einem Exportlauf, Finger und Gesicht,
+ * KI-Anbindung über den MCP-Server (echter Serverprozess, MCP-Client des offiziellen SDK).
  *
  * Voraussetzungen und Umgebungsvariablen wie bei der Abnahmeprüfung (siehe abnahme.cjs).
  * PREVIS_NUR=<Text> beschränkt den Lauf auf Abschnitte, deren Titel den Text enthält.
  * PREVIS_PYTHON=<Programm> nennt ein Python mit OpenCV für den Gegenversuch zu den Canny-Kanten.
  * PREVIS_BRIDGE_PYTHON=<Programm> nennt ein Python mit numpy, Pillow und aiohttp (wie ComfyUI es
  * mitbringt) für die Prüfung der ComfyUI-Übertragung; ohne ein solches Python entfällt dieser Teil.
- * PREVIS_BILDER=<Ordner> legt einzelne Pose-Bilder der Hand- und Gesichtsprüfung zur Ansicht ab.
+ * PREVIS_BILDER=<Ordner> legt einzelne Pose-Bilder der Hand- und Gesichtsprüfung und die Vorschaubilder
+ * der KI-Anbindung zur Ansicht ab.
  */
 
 const crypto = require('crypto');
@@ -3891,6 +3893,469 @@ async function haende(page, h, check) {
   );
 }
 
+// ---------------------------------------------------------------------------------------------
+// KI-Anbindung (MCP)
+// ---------------------------------------------------------------------------------------------
+
+/** Alle Dateien unterhalb eines Ordners, mit Schrägstrichen und sortiert. */
+function dateienUnter(ordner, vor = '') {
+  return fs
+    .readdirSync(ordner, { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? dateienUnter(path.join(ordner, e.name), `${vor}${e.name}/`) : [`${vor}${e.name}`]))
+    .sort();
+}
+
+/**
+ * Der echte Editor im Browser, ein echter MCP-Serverprozess und ein MCP-Client des offiziellen SDK:
+ * derselbe Weg, den ChatGPT und Claude nehmen.
+ */
+async function ki(page, h, check) {
+  const { pathToFileURL } = require('url');
+  const { parseArgs, run, VERSION } = await import(pathToFileURL(path.join(H.ROOT, 'mcp', 'previs-mcp.mjs')).href);
+  const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
+
+  const text = async (id) => (await h.tid(id).innerText()).replace(/\s+/g, ' ').trim();
+  const schalter = (id) => page.locator('label.toggle', { has: page.locator(`[data-testid="${id}"]`) });
+  const zeigt = (zustand, timeout = 30000) => page.waitForSelector(`[data-testid="mcp-status"][data-status="${zustand}"]`, { timeout });
+  const lampe = () => h.tid('mcp-indicator').getAttribute('data-status');
+  const verbunden = (seite = page, timeout = 30000) => seite.waitForFunction(() => window.__previs.mcp.getLinkState().status === 'connected', null, { timeout });
+  /** Vergebliche Verbindungsversuche (kein Server) meldet der Browser in der Konsole; das sind keine Fehler der Anwendung. */
+  const erwarteteNetzfehler = () => {
+    for (let i = h.konsole.length - 1; i >= 0; i--) if (/WebSocket connection to|Failed to load resource|net::ERR_/.test(h.konsole[i])) h.konsole.splice(i, 1);
+  };
+  const editor = () =>
+    h.ev(() => {
+      const P = window.__previs;
+      const s = P.store.useStore.getState();
+      return {
+        name: s.doc.meta.name,
+        knoten: Object.values(s.doc.nodes).map((n) => ({ id: n.id, name: n.name, type: n.type })),
+        verlauf: s.past.map((e) => e.label),
+        wiederholbar: s.future.length,
+        auswahl: s.selection,
+        ansicht: s.viewMode,
+        frame: P.store.currentFrame(s),
+        ungespeichert: P.store.isDirty(),
+        export: JSON.stringify(s.doc.exportSettings),
+        spuren: Object.keys(s.doc.tracks).length,
+      };
+    });
+  const baum = async () => (await page.locator('[data-testid="tree-row"]').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
+  const idVon = async (name) => (await editor()).knoten.find((n) => n.name === name)?.id;
+  const bilderAblage = process.env.PREVIS_BILDER ? path.join(process.env.PREVIS_BILDER, 'ki') : null;
+  if (bilderAblage) fs.mkdirSync(bilderAblage, { recursive: true });
+  let bildNr = 0;
+
+  /** Ruft ein Werkzeug über einen MCP-Client auf. */
+  const rufe = async (client, name, args = {}, optionen = {}) => {
+    let ergebnis;
+    try {
+      ergebnis = await client.callTool({ name, arguments: args }, { timeout: 240000, ...optionen });
+    } catch (e) {
+      return { fehler: true, text: e && e.message ? e.message : String(e), daten: null, bilder: [], texte: [] };
+    }
+    const texte = ergebnis.content.filter((b) => b.type === 'text').map((b) => b.text);
+    const roh = ergebnis.content.filter((b) => b.type === 'image');
+    if (bilderAblage) for (const b of roh) fs.writeFileSync(path.join(bilderAblage, `${String(++bildNr).padStart(2, '0')}-${name}.png`), Buffer.from(b.data, 'base64'));
+    const fehler = ergebnis.isError === true;
+    let daten = null;
+    if (!fehler) {
+      try {
+        daten = JSON.parse(texte[0]);
+      } catch {
+        daten = null;
+      }
+    }
+    return { fehler, text: texte[0] ?? '', daten, bilder: roh.map((b) => H.lesePng(b.data)), texte, mime: roh.map((b) => b.mimeType) };
+  };
+  /** Anteil der Pixel, die (fast) schwarz sind. */
+  const schwarz = (bild) => H.zaehle(H.maske(bild, (r, g, b) => r + g + b < 24)) / (bild.width * bild.height);
+  /** Anzahl deutlich verschiedener Farben – ein leeres oder einfarbiges Bild hat eine. */
+  const farben = (bild) => {
+    const menge = new Set();
+    for (let i = 0; i < bild.data.length; i += 4) menge.add(((bild.data[i] >> 3) << 10) | ((bild.data[i + 1] >> 3) << 5) | (bild.data[i + 2] >> 3));
+    return menge.size;
+  };
+
+  await neuesProjekt(h);
+  await h.ev(() => window.__previs.mcp.updateMcpSettings({ enabled: false, address: '', key: '', readOnly: false }));
+  const ordner = fs.mkdtempSync(path.join(os.tmpdir(), 'previs-mcp-e2e-'));
+  const protokoll = [];
+  const starte = (editorPort = 0) => run(parseArgs(['--http', '--port', '0', '--editor-port', String(editorPort), '--dir', ordner]), { log: (m) => protokoll.push(m) });
+  const clients = [];
+  const verbinde = async (port, info, optionen) => {
+    const client = new Client(info, optionen);
+    clients.push(client);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+    return client;
+  };
+  let server = null;
+  let zweites = null;
+  try {
+    // --- Dialog: ausgeschaltet, kein Server, ungültige Adresse, verbunden --------------------------
+    await h.tid('open-mcp').click();
+    await page.waitForSelector('[data-testid="mcp-dialog"]');
+    await zeigt('off');
+    check(
+      'Der Dialog „KI-Anbindung (MCP)“ öffnet sich aus der Kopfleiste; die Verbindung ist zunächst ausgeschaltet',
+      /Ausgeschaltet/.test(await text('mcp-status')) && (await lampe()) === 'off' && !(await h.tid('mcp-enabled').isChecked()) && (await h.tid('mcp-activity-empty').count()) === 1 && (await h.tid('mcp-address').getAttribute('placeholder')) === '127.0.0.1:8190',
+      await text('mcp-status'),
+    );
+    await feld(h, 'mcp-address', '192.168.1.20:8190');
+    const fremd = (await h.tid('mcp-remote-warning').count()) === 1 ? await text('mcp-remote-warning') : '';
+    const leer = await freierPort();
+    await feld(h, 'mcp-address', `127.0.0.1:${leer}`);
+    const ohneWarnung = (await h.tid('mcp-remote-warning').count()) === 0;
+    await schalter('mcp-enabled').click();
+    await zeigt('waiting');
+    const wartet = await text('mcp-status');
+    check(
+      'Ohne laufenden MCP-Server sagt der Dialog, wie er gestartet wird, und versucht es von selbst weiter; eine Adresse außerhalb dieses Rechners bekommt einen Hinweis',
+      wartet.includes(`Unter 127.0.0.1:${leer} antwortet kein MCP-Server`) && wartet.includes('npm run mcp') && wartet.includes('Der nächste Versuch folgt von selbst') && (await h.tid('mcp-reconnect').count()) === 1 && (await lampe()) === 'waiting' && fremd.includes('zeigt nicht auf diesen Rechner') && ohneWarnung,
+      wartet,
+    );
+    await feld(h, 'mcp-address', 'ftp://localhost');
+    await zeigt('invalid');
+    const ungueltig = await text('mcp-status');
+    server = await starte();
+    const editorPort = server.backend.editorPort;
+    await feld(h, 'mcp-address', `127.0.0.1:${editorPort}`);
+    await zeigt('connected');
+    erwarteteNetzfehler();
+    const stand1 = await (await fetch(`http://127.0.0.1:${editorPort}/status`)).json();
+    const verbundenText = await text('mcp-status');
+    check(
+      'Mit der Adresse des Servers verbindet sich der Editor; der Dialog nennt Version, Übertragungsweg und die Ordner für Exporte und Projekte',
+      ungueltig.length > 10 && verbundenText.includes(`Verbunden mit dem MCP-Server ${VERSION} unter 127.0.0.1:${editorPort} (HTTP)`) && (await text('mcp-folder-exports')) === path.join(ordner, 'exporte') && (await text('mcp-folder-projects')) === path.join(ordner, 'projekte') && (await lampe()) === 'connected' && stand1.editor.connected === true && stand1.editor.project === (await editor()).name,
+      `ungültige Adresse: „${ungueltig}“ · ${verbundenText.slice(0, 90)}`,
+    );
+    await h.tid('mcp-close').click();
+    await h.wait(150);
+
+    // --- Ein Client des Stands 2026-07-28 baut eine Szene ------------------------------------------
+    const client = await verbinde(server.port, { name: 'previs-e2e', title: 'Regie-KI', version: '1.0.0' }, { versionNegotiation: { mode: 'auto' } });
+    const K = (name, args, optionen) => rufe(client, name, args, optionen);
+    const werkzeuge = (await client.listTools()).tools;
+    let r = await K('get_status');
+    check(
+      'Ein MCP-Client (Protokollstand 2026-07-28) sieht 30 Werkzeuge und den verbundenen Editor mit bereiter 3D-Ansicht',
+      client.getNegotiatedProtocolVersion() === '2026-07-28' && werkzeuge.length === 30 && werkzeuge.every((w) => w.description && w.inputSchema && w.annotations) && r.daten.editor.connected === true && r.daten.editor.viewport_ready === true && r.daten.editor.read_only === false && r.daten.server.export_folder === path.join(ordner, 'exporte') && r.daten.server.transport === 'http',
+      `Protokoll ${client.getNegotiatedProtocolVersion()}, ${werkzeuge.length} Werkzeuge, Editor ${r.daten.editor.app_version}`,
+    );
+
+    r = await K('new_project', { template: 'starter', name: 'KI-Szene', discard_changes: true });
+    const groesse = await K('update_scene', { output: { width: 640, height: 360, aspect: '16:9' } });
+    const neu = await K('add_objects', {
+      objects: [
+        { kind: 'chair', name: 'Stuhl', floor_position: [0, 0, 0] },
+        { kind: 'figure', name: 'Anna', pose: 'sit', floor_position: [0, 0.45, 0.05] },
+        { kind: 'figure', name: 'Ben', pose: 'wave', floor_position: [1.4, 0, 0.3], rotation_deg: [0, -40, 0], figure: { height: 1.9 } },
+        { kind: 'light_spot', name: 'Spot', position: [2, 3.5, 2.5], light: { look_at: [0, 1, 0], intensity: 220 } },
+      ],
+    });
+    let e = await editor();
+    const zeilen = await baum();
+    check(
+      'new_project und add_objects wirken im Editor: Projektname, Objekte im Szenenbaum, ein Schritt „KI: Objekte hinzufügen“ im Verlauf',
+      !r.fehler && !neu.fehler && e.name === 'KI-Szene' && (await h.tid('project-name').inputValue()) === 'KI-Szene' && ['Stuhl', 'Anna', 'Ben', 'Spot'].every((n) => zeilen.some((z) => z.includes(n))) && e.knoten.length === 8 &&
+        JSON.stringify(e.verlauf) === JSON.stringify(['KI: Szene einstellen', 'KI: Objekte hinzufügen']) && (await h.tid('undo').getAttribute('aria-label')) === 'Rückgängig: KI: Objekte hinzufügen' && groesse.daten.output.width === 640 && e.auswahl.length === 0,
+      `Baum: ${zeilen.join(' | ')} · Verlauf: ${e.verlauf.join(', ')}`,
+    );
+    const stuhl = await idVon('Stuhl');
+    const anna = await idVon('Anna');
+    const ben = await idVon('Ben');
+
+    r = await K('get_objects', { ids: ['Stuhl', 'Anna', 'Ben'] });
+    const [oStuhl, oAnna, oBen] = r.daten.objects;
+    const handBen = await A(page, 'gelenkWelt', ben, 'hand_r');
+    const kopfAnna = await A(page, 'gelenkWelt', anna, 'head');
+    check(
+      'floor_position stellt Objekte mit ihrer Unterkante auf die gewünschte Höhe (gemessen an der 3D-Szene); get_objects nennt Ausdehnung und Gelenkpositionen wie die 3D-Ansicht',
+      Math.abs(oStuhl.bounds.min[1]) < 0.01 && Math.abs(oAnna.bounds.min[1] - 0.45) < 0.02 && Math.abs(oBen.bounds.min[1]) < 0.02 && oBen.bounds.max[1] > 1.8 && oBen.figure.height === 1.9 && abstand(oBen.joint_positions.hand_r, handBen) < 0.01 && abstand(oAnna.joint_positions.head, kopfAnna) < 0.01,
+      `Unterkanten: Stuhl ${oStuhl.bounds.min[1]}, Anna ${oAnna.bounds.min[1]}, Ben ${oBen.bounds.min[1]} m · Hand rechts (Ben): Werkzeug ${fest(oBen.joint_positions.hand_r, 3)} / 3D ${fest(handBen, 3)}`,
+    );
+
+    r = await K('set_camera', { position: [2.6, 1.6, 4.2], look_at_id: 'Anna', focal_length_mm: 40, look_through: true });
+    e = await editor();
+    const mitteAnna = [0, 1, 2].map((i) => (oAnna.bounds.min[i] + oAnna.bounds.max[i]) / 2);
+    check(
+      'set_camera richtet die Ausgabekamera auf die Mitte eines Objekts und schaltet den Editor auf den Blick durch die Kamera',
+      !r.fehler && r.daten.view === 'camera' && e.ansicht === 'camera' && abstand(r.daten.camera.target, mitteAnna) < 0.02 && r.daten.camera.active === true && e.verlauf[e.verlauf.length - 1] === 'KI: Kamera einstellen',
+      `Ziel ${fest(r.daten.camera.target, 3)} · Mitte von Anna ${fest(mitteAnna, 3)}`,
+    );
+
+    const pose = await K('set_pose', { id: 'Ben', joints: { head: [0, -30, 0] }, hands: { right: 'flat', left: 'fist' }, face: 'smile' });
+    const vorher = (await K('get_objects', { ids: ['Anna'] })).daten.objects[0].joint_positions.hand_r;
+    const hand = await K('move_limb', { id: 'Anna', limb: 'hand_r', position: [0, 0.22, 0.15], relative: true });
+    const handAnna = await A(page, 'gelenkWelt', anna, 'hand_r');
+    const benDaten = await A(page, 'knotenDaten', ben);
+    check(
+      'set_pose und move_limb posieren die Figuren: Kopf, Hände und Gesicht wie verlangt, die Hand erreicht ihr Ziel auch in der 3D-Ansicht',
+      !pose.fehler && pose.daten.pose.hands.left.preset === 'fist' && pose.daten.pose.face.preset === 'smile' && benDaten.pose.face.smile > 0.5 && Math.abs(pose.daten.pose.joints.head[1] + 30) < 0.2 &&
+        hand.daten.reached === true && abstand(hand.daten.position, [vorher[0], vorher[1] + 0.22, vorher[2] + 0.15]) < 0.01 && abstand(handAnna, hand.daten.position) < 0.01,
+      `Kopf ${pose.daten?.pose?.joints?.head} · Hand von ${fest(vorher, 3)} nach ${fest(hand.daten.position, 3)} · 3D ${fest(handAnna, 3)}`,
+    );
+
+    // --- Der Benutzer arbeitet weiter: gemeinsamer Stand, gemeinsamer Verlauf ----------------------
+    await zeile(page, stuhl).click();
+    await h.wait(200);
+    await feld(h, 'pos-0', -1.5);
+    const verschoben = (await K('get_objects', { ids: ['Stuhl'] })).daten.objects[0].position;
+    const auswahl = (await K('get_status')).daten.editor.selection;
+    const zurueck = await K('undo');
+    const wiederDa = (await A(page, 'knotenDaten', stuhl)).transform.position;
+    await K('add_objects', { objects: [{ kind: 'box', name: 'Kiste KI', floor_position: [-1.2, 0, 1] }] });
+    const mitKiste = (await baum()).some((z) => z.includes('Kiste KI'));
+    await h.tid('undo').click();
+    await h.wait(250);
+    const ohneKiste = !(await K('get_scene')).daten.objects.some((o) => o.name === 'Kiste KI') && !(await baum()).some((z) => z.includes('Kiste KI'));
+    const wiederholt = await K('redo');
+    check(
+      'Benutzer und KI arbeiten am selben Stand: Eine Änderung im Inspektor und die Auswahl sind für die KI sichtbar; „Rückgängig“ wirkt in beiden Richtungen auf denselben Verlauf',
+      Math.abs(verschoben[0] + 1.5) < 1e-6 && auswahl.length === 1 && auswahl[0].name === 'Stuhl' && zurueck.daten.undone.length === 1 && !zurueck.daten.undone[0].startsWith('KI:') && Math.abs(wiederDa[0]) < 1e-6 && mitKiste && ohneKiste &&
+        JSON.stringify(wiederholt.daten.redone) === JSON.stringify(['KI: Objekte hinzufügen']) && (await baum()).some((z) => z.includes('Kiste KI')),
+      `Stuhl bei x = ${verschoben[0]}, zurückgenommen: „${zurueck.daten.undone[0]}“ · wiederholt: „${wiederholt.daten.redone[0]}“`,
+    );
+    await K('delete_objects', { ids: ['Kiste KI'] });
+    await K('select_objects', { ids: [] });
+
+    // --- Vorschaubilder -----------------------------------------------------------------------------
+    const vorBild = await editor();
+    const lauf = K('render_preview', { passes: ['rgb', 'depth', 'pose', 'contour'], max_side: 640 });
+    const beschaeftigt = await page
+      .waitForSelector('[data-testid="mcp-indicator"][data-busy="true"]', { timeout: 20000 })
+      .then(() => true)
+      .catch(() => false);
+    const vorschau = await lauf;
+    const nachBild = await editor();
+    const eigene = await h.exportiere({ range: { mode: 'current' }, passes: { rgb: true, depth: true, pose: true, mask: false, normal: false, objectId: false, contour: true, lineart: false, canny: false } });
+    const eigenesBild = (ordnerName) => H.lesePng(eigene.files[bildName(ordnerName, 0)]);
+    const abweichung = vorschau.fehler ? [NaN] : ['rgb', 'depth', 'pose', 'contour'].map((pass, i) => bildAbstand(vorschau.bilder[i], eigenesBild(pass)));
+    check(
+      'render_preview liefert RGB, Depth, Pose und Konturen aus der Ausgabekamera als PNG – dieselben Bilder wie der Export des Editors; Ansicht, Auswahl und Verlauf bleiben unberührt',
+      !vorschau.fehler && vorschau.bilder.length === 4 && vorschau.bilder.every((b) => b.width === 640 && b.height === 360) && vorschau.mime.every((m) => m === 'image/png') && JSON.stringify(vorschau.daten.images.map((b) => b.pass)) === JSON.stringify(['rgb', 'depth', 'pose', 'contour']) &&
+        vorschau.texte[1].startsWith('RGB') && vorschau.texte[1].endsWith(' · Frame 0 · Kamera') && abweichung.every((a) => a < 1.5) && farben(vorschau.bilder[0]) > 40 && schwarz(vorschau.bilder[2]) > 0.8 && schwarz(vorschau.bilder[2]) < 0.999 &&
+        JSON.stringify({ ...nachBild, export: '' }) === JSON.stringify({ ...vorBild, export: '' }) && nachBild.export === vorBild.export && beschaeftigt,
+      `${vorschau.texte.slice(1).join(' | ')} · Abweichung zum Export ${abweichung.map((a) => a.toFixed(2)).join(' / ')} · Anzeige „führt einen Auftrag aus“: ${beschaeftigt ? 'ja' : 'nein'}`,
+    );
+    const uebersicht = await K('render_preview', { view: 'overview', max_side: 512 });
+    const oben = await K('render_preview', { view: 'top', passes: ['rgb', 'depth'], max_side: 512 });
+    const eigenerBlick = await K('render_preview', { custom_view: { position: [-3, 2, 3], target: [0.5, 1, 0], fov_deg: 35 }, passes: ['rgb', 'object_id'], max_side: 384 });
+    const falscherPass = eigenerBlick.fehler ? eigenerBlick.text : '';
+    const blick = await K('render_preview', { custom_view: { position: [-3, 2, 3], target: [0.5, 1, 0], fov_deg: 35 }, passes: ['rgb', 'objectId'], max_side: 384 });
+    const kleinVorschau = await K('render_preview', { max_side: 512 });
+    e = await editor();
+    check(
+      'render_preview zeigt auch Kontrollansichten (Übersicht, von oben, frei gewählter Blick), ohne eine Kamera anzulegen; die Tiefengrenzen passen sich der Kontrollansicht an',
+      !uebersicht.fehler && !oben.fehler && !blick.fehler && uebersicht.bilder[0].width === 512 && uebersicht.bilder[0].height === 288 && oben.bilder.length === 2 && blick.bilder.length === 2 && blick.bilder[0].width === 384 &&
+        farben(uebersicht.bilder[0]) > 40 && bildAbstand(uebersicht.bilder[0], kleinVorschau.bilder[0]) > 6 && bildAbstand(oben.bilder[0], uebersicht.bilder[0]) > 6 && (oben.daten.notes ?? []).some((n) => n.startsWith('Depth: Für diese Kontrollansicht')) &&
+        farben(oben.bilder[1]) > 8 && blick.daten.fov_deg === 35 && e.knoten.length === nachBild.knoten.length && e.verlauf.length === nachBild.verlauf.length && e.ansicht === 'camera',
+      `Übersicht aus ${fest(uebersicht.daten.position, 2)} · von oben: ${(oben.daten.notes ?? []).join(' ')} · ${falscherPass ? `unbekannter Durchlauf abgelehnt: ${falscherPass.slice(0, 110)}` : ''}`,
+    );
+
+    // --- Animation ----------------------------------------------------------------------------------
+    const start = (await K('get_objects', { ids: ['Ben'] })).daten.objects[0].position;
+    const ziel = [start[0] - 0.6, start[1], start[2] + 0.9];
+    await K('set_timeline', { duration_s: 0.5, fps: 12 });
+    const keys = await K('set_keyframes', {
+      keyframes: [
+        { id: 'Ben', frame: 0, position: start, channels: ['pose'] },
+        { id: 'Ben', frame: 5, position: ziel, pose: { preset: 'walk' }, interpolation: 'linear' },
+      ],
+      go_to_frame: 3,
+    });
+    const animation = await K('get_animation', { ids: ['Ben'], include_values: true });
+    e = await editor();
+    const benMitte = (await A(page, 'ausgewertet', ben)).transform.position;
+    const szene = (await K('get_scene')).daten;
+    const benInSzene = szene.objects.find((o) => o.name === 'Ben');
+    await K('set_timeline', { frame: 5 });
+    const benEnde = (await A(page, 'ausgewertet', ben)).transform.position;
+    check(
+      'set_timeline und set_keyframes animieren: Keyframes für Position und Pose stehen im Projekt, der Editor springt an den gewünschten Frame und zeigt den Zwischenstand',
+      !keys.fehler && JSON.stringify(keys.daten.keyframes_set.map((k) => [k.frame, [...k.channels].sort()])) === JSON.stringify([[0, ['pose', 'position']], [5, ['pose', 'position']]]) && e.frame === 3 && e.spuren === 2 &&
+        animation.daten.objects[0].keyframes.position.length === 2 && animation.daten.objects[0].keyframes.pose.length === 2 && animation.daten.timeline.frames === 6 &&
+        benMitte[0] < start[0] - 0.05 && benMitte[0] > ziel[0] + 0.05 && abstand(benInSzene.position, benMitte) < 0.002 && JSON.stringify([...benInSzene.animated].sort()) === JSON.stringify(['pose', 'position']) && abstand(benEnde, ziel) < 1e-6,
+      `Ben bei Frame 0 ${fest(start, 2)}, Frame 3 ${fest(benMitte, 2)}, Frame 5 ${fest(benEnde, 2)}`,
+    );
+
+    // --- Export in den Ordner des Servers -----------------------------------------------------------
+    const eingestellt = await K('update_export_settings', { passes: ['rgb', 'depth', 'pose', 'contour'], range: { mode: 'all' }, depth: { fit: true }, pose: { write_json: true } });
+    const fortschritt = [];
+    const exportiert = await K('run_export', { folder_name: 'KI Export', wait_seconds: 100 }, { onprogress: (p) => fortschritt.push(p), resetTimeoutOnProgress: true });
+    const ziel1 = exportiert.daten?.result?.path ?? '';
+    const dateien = ziel1 && fs.existsSync(ziel1) ? dateienUnter(ziel1) : [];
+    const erwartet = ['rgb', 'depth', 'pose', 'contour'].flatMap((o) => [0, 1, 2, 3, 4, 5].map((f) => bildName(o, f)));
+    const meta = dateien.includes('metadata.json') ? JSON.parse(fs.readFileSync(path.join(ziel1, 'metadata.json'), 'utf8')) : null;
+    const bytes = dateien.reduce((summe, d) => summe + fs.statSync(path.join(ziel1, d)).size, 0);
+    check(
+      'run_export schreibt die Referenzbilder aller Frames in einen neuen Ordner beim MCP-Server und wartet auf das Ende; Fortschritt und Ergebnis kommen beim Client an',
+      !eingestellt.fehler && eingestellt.daten.note === undefined && eingestellt.daten.settings.depth.near < eingestellt.daten.settings.depth.far && eingestellt.daten.settings.depth.far < 60 && !exportiert.fehler && exportiert.daten.status === 'done' &&
+        ziel1 === path.join(ordner, 'exporte', 'KI Export') && erwartet.every((d) => dateien.includes(d)) && dateien.filter((d) => /^pose_keypoints\/frame_00000[0-5]\.json$/.test(d)).length === 6 && dateien.includes('LIESMICH.txt') && dateien.length === 32 && meta !== null &&
+        exportiert.daten.result.files === dateien.length && exportiert.daten.result.bytes === bytes && exportiert.daten.summary.frames === 6 && exportiert.daten.summary.width === 640 && exportiert.daten.summary.fps === 12 && exportiert.daten.plan.frames === 6 && fortschritt.length >= 1,
+      `${dateien.length} Dateien, ${(bytes / 1024).toFixed(0)} KiB in ${exportiert.daten?.summary?.elapsed_s} s · ${fortschritt.length} Fortschrittsmeldungen · Tiefe ${eingestellt.daten?.settings?.depth?.near}–${eingestellt.daten?.settings?.depth?.far} m · ${dateien.filter((d) => !d.endsWith('.png')).slice(0, 4).join(', ')}`,
+    );
+    const frame3 = await K('render_preview', { frame: 3, passes: ['rgb', 'depth', 'pose'], max_side: 640 });
+    const vomOrdner = (o) => H.lesePng(fs.readFileSync(path.join(ziel1, bildName(o, 3))));
+    const gleich = frame3.fehler || dateien.length === 0 ? [NaN] : ['rgb', 'depth', 'pose'].map((o, i) => bildAbstand(frame3.bilder[i], vomOrdner(o)));
+    const kopf = dateien.length ? H.pngKopf(fs.readFileSync(path.join(ziel1, bildName('rgb', 0)))) : {};
+    check(
+      'Die exportierten Dateien sind die Bilder der Szene: Größe wie eingestellt, Frame 3 im Ordner gleicht dem Vorschaubild desselben Frames, die Metadaten nennen Frames und Bildrate',
+      kopf.width === 640 && kopf.height === 360 && gleich.every((a) => a < 1.5) && meta !== null && JSON.stringify(meta).includes('"fps":12') && bildAbstand(vomOrdner('rgb'), H.lesePng(fs.readFileSync(path.join(ziel1, bildName('rgb', 0))))) > 2,
+      `Abweichung Vorschau ↔ Datei: ${gleich.map((a) => a.toFixed(2)).join(' / ')}`,
+    );
+    const vorZweitem = await editor();
+    const zweiter = await K('run_export', { folder_name: 'KI Export', range: { mode: 'current' }, passes: ['rgb'], wait_seconds: 100 });
+    const nachZweitem = await editor();
+    const standExport = await K('get_export_status');
+    const zweiteDateien = zweiter.daten?.result?.path && fs.existsSync(zweiter.daten.result.path) ? dateienUnter(zweiter.daten.result.path) : [];
+    check(
+      'Ein zweiter Export überschreibt nichts (neuer Ordner „KI Export-2“); Angaben nur für diesen Lauf ändern die Exporteinstellungen des Projekts nicht',
+      zweiter.daten?.status === 'done' && zweiter.daten.result.path === path.join(ordner, 'exporte', 'KI Export-2') && zweiteDateien.filter((d) => d.endsWith('.png')).length === 1 && zweiteDateien.includes(bildName('rgb', 5)) &&
+        nachZweitem.export === vorZweitem.export && nachZweitem.verlauf.length === vorZweitem.verlauf.length && standExport.daten.status === 'done' && standExport.daten.result.folder === 'KI Export-2' && fs.readdirSync(path.join(ordner, 'exporte')).sort().join() === 'KI Export,KI Export-2',
+      `${zweiteDateien.join(', ')}`,
+    );
+    // Abbrechen: ein längerer Lauf, der sofort zurückkehrt
+    await K('set_timeline', { duration_s: 10 });
+    const langer = await K('run_export', { folder_name: 'Abgebrochen', wait_seconds: 0 });
+    const laeuft = (await K('get_status')).daten.editor.export_running;
+    const abbruch = await K('cancel_export');
+    const beendet = await K('get_export_status', { wait_seconds: 60 });
+    await h.wait(400);
+    const ordnerDanach = fs.readdirSync(path.join(ordner, 'exporte')).sort();
+    const nichtsLaeuft = await K('cancel_export');
+    check(
+      'Ein Export ohne Wartezeit kehrt sofort zurück und lässt sich mit cancel_export abbrechen; ein halbfertiger Ordner bleibt nicht zurück',
+      langer.daten?.status === 'running' && langer.daten.plan.frames === 120 && laeuft === true && abbruch.daten.cancelled === true && beendet.daten.status === 'cancelled' && beendet.daten.note.startsWith('Der Export wurde abgebrochen.') &&
+        ordnerDanach.join() === 'KI Export,KI Export-2' && nichtsLaeuft.daten.cancelled === false,
+      `${langer.daten?.note ?? langer.text} → ${beendet.daten?.note ?? beendet.text} · Ordner: ${ordnerDanach.join(', ')}`,
+    );
+    const zeitZurueck = await K('undo');
+
+    // --- Speichern und Öffnen -----------------------------------------------------------------------
+    const gespeichert = await K('save_project');
+    const datei = path.join(ordner, 'projekte', 'KI-Szene.previs');
+    const istPaket = fs.existsSync(datei) && fs.readFileSync(datei).subarray(0, 2).toString('latin1') === 'PK';
+    const sauber = !(await editor()).ungespeichert;
+    const nochmal = await K('save_project');
+    await K('delete_objects', { ids: ['Stuhl'] });
+    const verweigert = await K('open_project', { file_name: 'KI-Szene' });
+    const ohneStuhl = !(await baum()).some((z) => z.includes('Stuhl'));
+    const geoeffnet = await K('open_project', { file_name: 'KI-Szene', discard_changes: true });
+    e = await editor();
+    const projektDateien = (await K('get_status')).daten.server.project_files;
+    check(
+      'save_project legt das Projekt als Paket im Projektordner des Servers ab und überschreibt nicht ungefragt; open_project stellt es wieder her und schützt ungespeicherte Änderungen',
+      JSON.stringify(zeitZurueck.daten.undone) === JSON.stringify(['KI: Timeline einstellen']) && gespeichert.daten?.saved === 'KI-Szene.previs' && gespeichert.daten.path === datei && istPaket && gespeichert.daten.bytes === fs.statSync(datei).size && sauber &&
+        nochmal.fehler && nochmal.text.includes('overwrite: true') && verweigert.fehler && verweigert.text.includes('ungespeicherte Änderungen') && ohneStuhl && geoeffnet.daten?.opened === 'KI-Szene.previs' && geoeffnet.daten.project.objects === 8 &&
+        (await baum()).some((z) => z.includes('Stuhl')) && e.name === 'KI-Szene' && e.spuren === 2 && e.verlauf.length === 0 && !e.ungespeichert && projektDateien.length === 1 && projektDateien[0].file_name === 'KI-Szene.previs',
+      `${gespeichert.daten?.saved} (${gespeichert.daten?.bytes} Bytes) · zweites Speichern: „${nochmal.text.slice(0, 80)}“`,
+    );
+
+    // --- Nur lesen und das Protokoll im Dialog ------------------------------------------------------
+    await h.tid('open-mcp').click();
+    await page.waitForSelector('[data-testid="mcp-dialog"]');
+    await schalter('mcp-readonly').click();
+    await h.wait(150);
+    const abgelehnt = await K('delete_objects', { ids: ['Anna'] });
+    const lesen = await K('get_scene');
+    const bildNurLesen = await K('render_preview', { max_side: 256 });
+    const nurLesenStatus = (await K('get_status')).daten.editor.read_only;
+    await h.wait(200);
+    const eintraege = page.locator('[data-testid="mcp-activity"]');
+    const liste = [];
+    for (let i = 0; i < Math.min(4, await eintraege.count()); i++) {
+      liste.push({ werkzeug: await eintraege.nth(i).getAttribute('data-tool'), zustand: await eintraege.nth(i).getAttribute('data-state'), text: (await eintraege.nth(i).innerText()).replace(/\s+/g, ' ').trim() });
+    }
+    const kopfzeile = (await page.locator('.mcp-log-head').innerText()).replace(/\s+/g, ' ').trim();
+    await schalter('mcp-readonly').click();
+    await h.wait(150);
+    const wiederErlaubt = await K('update_objects', { updates: [{ id: 'Spot', light: { intensity: 240 } }] });
+    check(
+      '„Nur lesen“ lehnt Änderungen mit einer verständlichen Meldung ab, Lesen und Vorschaubilder bleiben möglich; der Dialog führt Protokoll über die Aufträge und ihren Auftraggeber',
+      abgelehnt.fehler && abgelehnt.text.includes('Der Editor steht auf „Nur lesen“') && (await baum()).some((z) => z.includes('Anna')) && !lesen.fehler && bildNurLesen.bilder.length === 1 && nurLesenStatus === true && !wiederErlaubt.fehler &&
+        liste.length === 4 && liste[0].werkzeug === 'get_status' && liste[1].werkzeug === 'render_preview' && liste[1].zustand === 'ok' && liste[1].text.includes('Vorschaubild rendern · Regie-KI') && liste[3].werkzeug === 'delete_objects' && liste[3].zustand === 'error' &&
+        liste[3].text.includes('abgelehnt') && liste[3].text.includes('Nur lesen') && /Letzte Aufträge · \d+ seit dem Laden der Seite/.test(kopfzeile),
+      `${kopfzeile} · ${liste.map((l) => `${l.werkzeug}: ${l.zustand}`).join(', ')} · „${abgelehnt.text.slice(0, 90)}“`,
+    );
+    if (bilderAblage) await page.screenshot({ path: path.join(bilderAblage, 'dialog.png') });
+
+    // --- Ältere Clients und ein zweiter Serverprozess (stdio, wie Claude Desktop ihn startet) -------
+    const alt = await verbinde(server.port, { name: 'aelterer-client', version: '1.0.0' });
+    const altSzene = await rufe(alt, 'get_scene');
+    const stdio = new Client({ name: 'claude-desktop-probe', version: '1.0.0' });
+    clients.push(stdio);
+    await stdio.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(H.ROOT, 'mcp', 'previs-mcp.mjs'), '--editor-port', String(editorPort), '--dir', ordner], stderr: 'ignore' }));
+    const stdioStatus = await rufe(stdio, 'get_status');
+    const ball = await rufe(stdio, 'add_objects', { objects: [{ kind: 'sphere', name: 'Ball', floor_position: [-1, 0, 1], color: '#cc3322' }] });
+    const stdioBild = await rufe(stdio, 'render_preview', { view: 'overview', max_side: 256 });
+    await h.wait(200);
+    const erster = { werkzeug: await eintraege.nth(0).getAttribute('data-tool'), text: (await eintraege.nth(0).innerText()).replace(/\s+/g, ' ').trim() };
+    const durchgereicht = (await text('mcp-status')).includes('Ein weiterer Serverprozess reicht');
+    await stdio.close();
+    check(
+      'Auch ein Client des bisherigen Protokollstands und ein zweiter Serverprozess über stdio (wie Claude Desktop ihn startet) erreichen denselben Editor – samt Bildern',
+      /^20(24|25)-/.test(alt.getNegotiatedProtocolVersion()) && !altSzene.fehler && altSzene.daten.project.name === 'KI-Szene' && stdioStatus.daten.server.other_server_processes === 1 && stdioStatus.daten.editor.connected === true && !ball.fehler &&
+        (await baum()).some((z) => z.includes('Ball')) && stdioBild.bilder.length === 1 && stdioBild.bilder[0].width === 256 && erster.werkzeug === 'render_preview' && erster.text.includes('claude-desktop-probe'),
+      `älterer Client: Protokoll ${alt.getNegotiatedProtocolVersion()} · stdio: ${stdioStatus.daten?.server?.other_server_processes} weiterer Prozess, „${erster.text}“${durchgereicht ? ' · Dialog nennt den zweiten Prozess' : ''}`,
+    );
+
+    // --- Zweites Editorfenster ----------------------------------------------------------------------
+    zweites = await page.context().newPage();
+    await zweites.goto(page.url(), { waitUntil: 'load' });
+    await H.warteAufApp(zweites, 180000);
+    await verbunden(zweites);
+    await zeigt('replaced');
+    const abgeloest = await text('mcp-status');
+    const lampeAbgeloest = await lampe();
+    const imZweiten = (await K('get_status')).daten.editor.project.name;
+    const nameZweites = await zweites.evaluate(() => window.__previs.store.useStore.getState().doc.meta.name);
+    await h.tid('mcp-reconnect').click();
+    await zeigt('connected');
+    await zweites.waitForFunction(() => window.__previs.mcp.getLinkState().status === 'replaced', null, { timeout: 20000 });
+    const zurueckgeholt = (await K('get_status')).daten.editor.project.name;
+    await zweites.close();
+    zweites = null;
+    check(
+      'Ein zweites Editorfenster übernimmt die Verbindung; das erste zeigt das an, versucht es nicht von selbst wieder und holt sie auf Knopfdruck zurück',
+      abgeloest.includes('Ein anderes Editorfenster hat die Verbindung übernommen.') && abgeloest.includes('Verbindung in dieses Fenster holen') && lampeAbgeloest === 'replaced' && imZweiten === nameZweites && zurueckgeholt === 'KI-Szene',
+      `„${abgeloest}“ · Aufträge gingen an „${imZweiten}“, danach wieder an „${zurueckgeholt}“`,
+    );
+
+    // --- Server beendet und neu gestartet; Seite neu geladen ----------------------------------------
+    await server.close();
+    server = null;
+    await zeigt('waiting');
+    const unterbrochen = await text('mcp-status');
+    server = await starte(editorPort);
+    await zeigt('connected', 40000);
+    erwarteteNetzfehler();
+    const neuerClient = await verbinde(server.port, { name: 'previs-e2e', title: 'Regie-KI', version: '1.0.0' }, { versionNegotiation: { mode: 'auto' } });
+    const nachNeustart = await rufe(neuerClient, 'get_scene');
+    await h.tid('mcp-close').click();
+    await rufe(neuerClient, 'save_project', { overwrite: true });
+    await page.reload({ waitUntil: 'load' });
+    await H.warteAufApp(page, 180000);
+    await verbunden();
+    const nachLaden = await rufe(neuerClient, 'get_status');
+    check(
+      'Endet der MCP-Server, sagt der Editor das und verbindet sich von selbst wieder, sobald er läuft; die Einstellung überdauert das Neuladen der Seite',
+      unterbrochen.includes('Der MCP-Server wurde beendet.') && unterbrochen.includes('Es wird neu verbunden, sobald er wieder läuft.') && !nachNeustart.fehler && nachNeustart.daten.objects.some((o) => o.name === 'Ball') && (await lampe()) === 'connected' &&
+        nachLaden.daten.editor.connected === true && nachLaden.daten.editor.viewport_ready === true,
+      `„${unterbrochen.slice(0, 100)}“ · nach dem Neuladen verbunden mit Projekt „${nachLaden.daten?.editor?.project?.name}“`,
+    );
+  } finally {
+    await h.ev(() => window.__previs.mcp.updateMcpSettings({ enabled: false, readOnly: false })).catch(() => {});
+    for (const c of clients) await c.close().catch(() => {});
+    if (zweites) await zweites.close().catch(() => {});
+    if (server) await server.close().catch(() => {});
+    await h.wait(300);
+    erwarteteNetzfehler();
+    fs.rmSync(ordner, { recursive: true, force: true });
+  }
+}
+
 const ABSCHNITTE = [
   { titel: 'Importierte Skelette posieren, Gelenke von Hand zuordnen', lauf: rigs },
   { titel: 'Kurveneditor: Wertverlauf bearbeiten, Übergänge formen', lauf: kurven },
@@ -3901,6 +4366,7 @@ const ABSCHNITTE = [
   { titel: 'Direkte Übertragung an ComfyUI (Bridge-Node)', lauf: bridge },
   { titel: 'Mehrere Kameras in einem Exportlauf', lauf: kameras },
   { titel: 'Finger- und Gesichtssteuerung, Hand- und Gesichtspunkte im Pose-Export', lauf: haende },
+  { titel: 'KI-Anbindung (MCP): ChatGPT und Claude steuern den Editor', lauf: ki },
 ].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
 
 async function main() {

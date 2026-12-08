@@ -426,7 +426,7 @@ function ResultPanel({ run, direct, onAgain }: { run: ExportRunState; direct: bo
       : result.kind === 'zip-file'
         ? `Gespeichert als „${result.name}“.`
         : result.kind === 'folder'
-          ? `Geschrieben in den Ordner „${result.name}“.`
+          ? `Geschrieben in den Ordner „${result.path ?? result.name}“.`
           : `Als Download „${result.name}“ übergeben – die Datei liegt im Download-Ordner des Browsers.`;
     const videoLine =
       summary.videos.length > 0
