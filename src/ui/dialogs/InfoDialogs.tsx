@@ -53,8 +53,8 @@ const SHORTCUTS: { title: string; items: [string, string][] }[] = [
   {
     title: 'Figuren',
     items: [
-      ['P oder Doppelklick auf eine Figur', 'Pose-Modus'],
-      ['Gelenk anklicken, am Ring ziehen', 'Gelenk drehen'],
+      ['P oder Doppelklick auf Figur/Modell mit Skelett', 'Pose-Modus'],
+      ['Gelenk oder Knochen anklicken, am Ring ziehen', 'Gelenk drehen'],
       ['Hand, Fuß oder Becken ziehen', 'Direkt bewegen (IK)'],
     ],
   },
@@ -135,7 +135,9 @@ const FEATURES: { area: string; items: [Status, string, string?][] }[] = [
       ['ok', '20 Grundposen, Spiegeln, Kopieren/Übertragen, eigene Posen speichern und laden'],
       ['ok', 'Skelettansicht'],
       ['pending', 'Finger- und Gesichtssteuerung'],
-      ['pending', 'Posieren importierter Rigs, Gelenkzuordnung von Hand, Retargeting'],
+      ['ok', 'Importierte Skelette posieren', 'Knochen im Viewport oder per Winkel drehen, als Keyframe animieren, mit Clips kombinieren'],
+      ['ok', 'Gelenkzuordnung von Hand', 'Knochen den Körpergelenken zuordnen; danach erscheint das Modell im Pose-Export'],
+      ['pending', 'Retargeting: Posen der Standardfigur auf fremde Rigs übertragen'],
     ],
   },
   {

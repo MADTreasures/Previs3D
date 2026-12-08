@@ -4,8 +4,9 @@ import { LIGHT_KIND_LABELS } from '../../../core/defaults';
 import { focalLengthToFov, fovToFocalLength, lookAtQuat, rotateVec3 } from '../../../core/math';
 import { HUMANOID_SLOT_LABELS, REQUIRED_HUMANOID_SLOTS } from '../../../core/assets/analyze';
 import { getController, updateAssetSettings } from '../../../state/project';
-import { setActiveCamera, setViewMode, updateNode, useStore, writeChannel, writeChannels } from '../../../state/store';
-import { Button, ColorField, NumberField, PendingBadge, Row, Section, Segmented, Select, Slider, TextField, Toggle, Vec3Field } from '../../components/controls';
+import { openRigMapping, setActiveCamera, setViewMode, updateNode, useStore, writeChannel, writeChannels } from '../../../state/store';
+import { Button, ColorField, NumberField, Row, Section, Segmented, Select, Slider, TextField, Toggle, Vec3Field } from '../../components/controls';
+import { AssetPoseSection } from './AssetPose';
 import { ChannelRow, useChannelTone } from './common';
 
 // ---------------------------------------------------------------------------
@@ -15,11 +16,11 @@ import { ChannelRow, useChannelTone } from './common';
 const RIG_TEXT = {
   humanoid: {
     title: 'Humanoid-Skelett erkannt',
-    text: 'Alle Pflichtgelenke sind zugeordnet. Animationsclips laufen, und das Modell kann im Pose-Export als 2D-Skelett ausgegeben werden.',
+    text: 'Alle Pflichtgelenke sind zugeordnet. Animationsclips laufen, das Skelett lässt sich posieren, und das Modell kann im Pose-Export als 2D-Skelett ausgegeben werden.',
   },
   unmapped: {
     title: 'Skelett vorhanden, nicht zugeordnet',
-    text: 'Das Modell besitzt Knochen, die nicht (vollständig) als menschliches Skelett erkannt wurden. Clips laufen normal; für den Pose-Export fehlt die Zuordnung.',
+    text: 'Das Modell besitzt Knochen, die nicht (vollständig) als menschliches Skelett erkannt wurden. Clips und Posieren funktionieren normal; für den Pose-Export fehlt die Zuordnung – sie lässt sich von Hand ergänzen.',
   },
   none: {
     title: 'Kein Skelett',
@@ -81,6 +82,8 @@ export function AssetSection({ node }: { node: AssetNode }) {
         )}
       </Section>
 
+      {asset.boneNames.length > 0 && <AssetPoseSection node={node} asset={asset} />}
+
       <Section title={`Modell · ${asset.name}`} id="asset-info" defaultOpen={false}>
         <Row label="Name">
           <TextField value={asset.name} onChange={(name) => updateAssetSettings(asset.id, { name })} />
@@ -110,8 +113,10 @@ export function AssetSection({ node }: { node: AssetNode }) {
           <div className="note warn">Nicht zugeordnet: {missing.map((slot) => HUMANOID_SLOT_LABELS[slot]).join(', ')}.</div>
         )}
         {asset.rigClass !== 'none' && (
-          <div className="note">
-            Manuelle Gelenkzuordnung und Posieren fremder Rigs <PendingBadge />
+          <div className="inline-actions">
+            <Button variant="ghost" onClick={() => openRigMapping(asset.id)} testId="rigmap-open-info">
+              Gelenkzuordnung bearbeiten …
+            </Button>
           </div>
         )}
       </Section>

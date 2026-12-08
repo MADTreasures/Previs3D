@@ -257,6 +257,13 @@ export class FigureObject extends NodeObject<FigureNode> {
 // Importierte Assets
 // ---------------------------------------------------------------------------
 
+/** Knochen einer Asset-Instanz samt nächstem Elternknochen (für Skelettansicht und Pose-Griffe). */
+export interface AssetBone {
+  name: string;
+  object: Object3D;
+  parent: Object3D | null;
+}
+
 export class AssetObject extends NodeObject<AssetNode> {
   /** Hüllknoten für Importkorrekturen; das Rig darunter bleibt unverändert. */
   readonly fix = new Group();
@@ -268,6 +275,9 @@ export class AssetObject extends NodeObject<AssetNode> {
   private clipName: string | null = null;
   private lastClipTime = NaN;
   private bones: Map<string, Object3D> | null = null;
+  /** Knochen mit manueller Zusatzdrehung → ihre Grundlage (Ruhepose bzw. Clip) vor der Zusatzdrehung. */
+  private readonly posed = new Map<Object3D, Quaternion>();
+  private skeleton: { names: readonly string[]; bones: AssetBone[] } | null = null;
 
   constructor(node: AssetNode) {
     super(node);
@@ -320,6 +330,23 @@ export class AssetObject extends NodeObject<AssetNode> {
   }
 
   override tick(ctx: SyncContext): void {
+    if (!this.instance) return;
+    // Zusatzdrehungen des letzten Abgleichs zurücknehmen: Der Mixer sieht stets die unveränderte
+    // Grundlage (Ruhepose bzw. Clip) und merkt sich nie eine bereits posierte Ruhestellung.
+    for (const [bone, base] of this.posed) bone.quaternion.copy(base);
+    this.posed.clear();
+    this.evaluateClip(ctx.time);
+    const pose = this.node.bonePose;
+    for (const name in pose) {
+      const bone = this.getBone(name);
+      if (!bone) continue;
+      const q = pose[name];
+      this.posed.set(bone, bone.quaternion.clone());
+      bone.quaternion.multiply(_boneDelta.set(q[0], q[1], q[2], q[3])).normalize();
+    }
+  }
+
+  private evaluateClip(time: number): void {
     if (!this.mixer || !this.template) return;
     const playback = this.node.playback;
     const clip = playback.clip ? (this.template.clips.find((c) => c.name === playback.clip) ?? null) : null;
@@ -332,7 +359,7 @@ export class AssetObject extends NodeObject<AssetNode> {
     }
     if (!this.action || !clip) return;
     // Der Clip wird stets für einen exakten Zeitpunkt ausgewertet, nie fortlaufend abgespielt.
-    const local = clipLocalTime(playback, clip.duration, ctx.time);
+    const local = clipLocalTime(playback, clip.duration, time);
     if (local === this.lastClipTime) return;
     this.lastClipTime = local;
     this.action.time = local;
@@ -351,6 +378,38 @@ export class AssetObject extends NodeObject<AssetNode> {
     return this.bones.get(name) ?? null;
   }
 
+  /**
+   * Knochen in der Reihenfolge von `boneNames` mit ihrem nächsten Elternknochen.
+   * Namen ohne passendes Objekt in der Instanz entfallen.
+   */
+  getSkeleton(boneNames: readonly string[]): AssetBone[] {
+    if (!this.instance) return [];
+    if (this.skeleton && this.skeleton.names === boneNames) return this.skeleton.bones;
+    const objects = new Map<Object3D, string>();
+    for (const name of boneNames) {
+      const object = this.getBone(name);
+      if (object) objects.set(object, name);
+    }
+    const bones: AssetBone[] = [];
+    for (const [object, name] of objects) {
+      let parent = object.parent;
+      while (parent && parent !== this.instance && !objects.has(parent)) parent = parent.parent;
+      bones.push({ name, object, parent: parent && objects.has(parent) ? parent : null });
+    }
+    this.skeleton = { names: boneNames, bones };
+    return bones;
+  }
+
+  /**
+   * Grundlage eines Knochens ohne manuelle Zusatzdrehung (Ruhepose bzw. Clip zum aktuellen Zeitpunkt),
+   * als lokale Rotation.
+   */
+  getBoneBase(name: string, out = new Quaternion()): Quaternion | null {
+    const bone = this.getBone(name);
+    if (!bone) return null;
+    return out.copy(this.posed.get(bone) ?? bone.quaternion);
+  }
+
   private clearInstance(): void {
     if (this.mixer) {
       this.mixer.stopAllAction();
@@ -360,6 +419,8 @@ export class AssetObject extends NodeObject<AssetNode> {
     this.action = null;
     this.clipName = null;
     this.bones = null;
+    this.skeleton = null;
+    this.posed.clear();
     if (this.instance) this.instance.removeFromParent();
     this.instance = null;
   }
@@ -370,6 +431,8 @@ export class AssetObject extends NodeObject<AssetNode> {
     this.template = null;
   }
 }
+
+const _boneDelta = new Quaternion();
 
 // ---------------------------------------------------------------------------
 // Lichtquellen

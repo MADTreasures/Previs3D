@@ -1,7 +1,7 @@
 {
   "name": "previs-studio",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "3D-Previsualisierung mit Referenz-Exports (RGB, Depth, Pose, Masken) für ComfyUI",
   "type": "module",
   "scripts": {
@@ -14,6 +14,7 @@
     "test:abnahme": "node tests/e2e/abnahme.cjs",
     "test:import": "node tests/e2e/import.cjs",
     "test:rundgang": "node tests/e2e/rundgang.cjs",
+    "test:erweiterungen": "node tests/e2e/erweiterungen.cjs",
     "assets:beispiele": "node scripts/make-test-assets.mjs"
   },
   "dependencies": {

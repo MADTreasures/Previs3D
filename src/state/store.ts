@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { freeze, produce, type Draft } from 'immer';
 import type {
+  BonePose,
   ChannelId,
   ChannelValue,
   Interpolation,
@@ -55,6 +56,8 @@ export type GuideMode = 'none' | 'thirds' | 'center' | 'golden';
 
 export type SubSelection =
   | { kind: 'joint'; nodeId: string; joint: JointId }
+  /** Knochen eines importierten Modells (Name wie im Asset). */
+  | { kind: 'bone'; nodeId: string; bone: string }
   | { kind: 'cameraTarget'; nodeId: string }
   | null;
 
@@ -64,7 +67,7 @@ export interface Toast {
   message: string;
 }
 
-export type DialogId = null | 'export' | 'help' | 'import' | 'project' | 'functions';
+export type DialogId = null | 'export' | 'help' | 'import' | 'project' | 'functions' | 'rigmap';
 
 interface HistoryEntry {
   doc: ProjectDoc;
@@ -133,6 +136,8 @@ export interface AppState {
   view: ViewOptions;
   panels: PanelState;
   dialog: DialogId;
+  /** Asset, dessen Gelenkzuordnung im Dialog „rigmap“ bearbeitet wird. */
+  dialogAssetId: string | null;
   toasts: Toast[];
   /** Zähler für einmalige Aufträge an den Viewport (z. B. „Auswahl fokussieren“). */
   focusRequest: number;
@@ -172,6 +177,7 @@ function initialState(): AppState {
     view: { grid: true, axes: true, skeleton: false, helpers: true, preview: true, guides: 'thirds' },
     panels: { left: true, right: true, timeline: true, diagnostics: false, leftWidth: 292, rightWidth: 352, timelineHeight: 236, librarySplit: 0.46 },
     dialog: null,
+    dialogAssetId: null,
     toasts: [],
     focusRequest: 0,
     renameRequest: null,
@@ -372,6 +378,12 @@ export function setDialog(dialog: DialogId): void {
   set({ dialog });
 }
 
+/** Öffnet den Dialog zur Gelenkzuordnung eines importierten Modells. */
+export function openRigMapping(assetId: string): void {
+  if (!get().doc.assets[assetId]) return;
+  set({ dialog: 'rigmap', dialogAssetId: assetId });
+}
+
 export function setBusy(busy: string | null): void {
   set({ busy });
 }
@@ -443,10 +455,17 @@ export function select(ids: readonly string[], mode: SelectMode = 'replace'): vo
   set({
     selection,
     sub: keepSub ? s.sub : null,
-    // Der Pose-Modus bleibt nur aktiv, solange genau eine Figur gewählt ist.
-    poseMode: s.poseMode && single?.type === 'figure',
+    // Der Pose-Modus bleibt nur aktiv, solange genau eine Figur oder ein Modell mit Skelett gewählt ist.
+    poseMode: s.poseMode && !!single && isPosable(s.doc, single),
     selectedKeys: [],
   });
+}
+
+/** Lässt sich der Knoten im Pose-Modus bearbeiten? Standardfiguren immer, importierte Modelle mit Skelett. */
+export function isPosable(doc: ProjectDoc, node: SceneNode | null | undefined): boolean {
+  if (!node) return false;
+  if (node.type === 'figure') return true;
+  return node.type === 'asset' && (doc.assets[node.assetId]?.boneNames.length ?? 0) > 0;
 }
 
 export function clearSelection(): void {
@@ -465,14 +484,15 @@ export function setSub(sub: SubSelection): void {
 export function setPoseMode(on: boolean): void {
   const s = get();
   if (on) {
-    const figure = s.selection.map((id) => s.doc.nodes[id]).find((n) => n?.type === 'figure');
-    if (!figure) {
-      toast('info', 'Bitte zuerst eine Figur auswählen, um sie zu posieren.');
+    const target = s.selection.map((id) => s.doc.nodes[id]).find((n) => isPosable(s.doc, n));
+    if (!target) {
+      toast('info', 'Bitte zuerst eine Figur oder ein importiertes Modell mit Skelett auswählen, um sie zu posieren.');
       return;
     }
-    set({ poseMode: true, selection: [figure.id], sub: null, tool: 'rotate' });
+    const keep = s.sub && s.sub.nodeId === target.id && (s.sub.kind === 'joint' || s.sub.kind === 'bone') ? s.sub : null;
+    set({ poseMode: true, selection: [target.id], sub: keep, tool: 'rotate' });
   } else {
-    set({ poseMode: false, sub: s.sub?.kind === 'joint' ? null : s.sub });
+    set({ poseMode: false, sub: s.sub?.kind === 'joint' || s.sub?.kind === 'bone' ? null : s.sub });
   }
 }
 
@@ -777,7 +797,7 @@ export function addKeyframes(nodeIds?: readonly string[], channels?: readonly Ch
     const doc = d as ProjectDoc;
     for (const id of ids) {
       const node = doc.nodes[id];
-      const list = channels ?? defaultKeyChannels(node);
+      const list = channels ?? defaultKeyChannels(node, s);
       for (const channel of list) {
         if (!channelsForNode(node).includes(channel)) continue;
         const value = getEffectiveValue(s.doc, id, channel, s.time, s.pending);
@@ -793,10 +813,17 @@ export function addKeyframes(nodeIds?: readonly string[], channels?: readonly Ch
 }
 
 /** Kanäle, die „Keyframe setzen“ ohne weitere Angabe erfasst. */
-export function defaultKeyChannels(node: SceneNode): ChannelId[] {
+export function defaultKeyChannels(node: SceneNode, state: AppState = get()): ChannelId[] {
   switch (node.type) {
     case 'figure':
       return ['position', 'rotation', 'pose'];
+    case 'asset': {
+      // Die Knochenpose wird nur erfasst, wenn sie verwendet wird: posiert, bereits animiert oder im Pose-Modus.
+      const posed = Object.keys((getEffectiveValue(state.doc, node.id, 'bones', state.time, state.pending) as BonePose | undefined) ?? {}).length > 0;
+      const animated = !!findTrack(state.doc, node.id, 'bones')?.keys.length;
+      const posing = state.poseMode && state.selection.length === 1 && state.selection[0] === node.id;
+      return posed || animated || posing ? ['position', 'rotation', 'scale', 'bones'] : ['position', 'rotation', 'scale'];
+    }
     case 'camera':
       return node.useTarget ? ['position', 'target', 'fov'] : ['position', 'rotation', 'fov'];
     case 'light':

@@ -1,6 +1,7 @@
 import { produce } from 'immer';
-import type { AssetRecord, ProjectDoc, Vec3 } from '../core/types';
+import type { AssetRecord, HumanoidSlot, ProjectDoc, Vec3 } from '../core/types';
 import { makeAssetInstance } from '../core/defaults';
+import { checkHumanoidMap, type MappingCheck } from '../core/assets/bones';
 import { removeNodes } from '../core/document';
 import { ProjectFormatError, parseProject, serializeProject } from '../core/project/serialize';
 import { packageFileName, readPackage, writePackage } from '../core/project/package';
@@ -335,6 +336,23 @@ export function updateAssetSettings(assetId: string, patch: { importScale?: numb
     // Je Eigenschaft ein eigener Rückgängig-Schritt; nur fortlaufende Änderungen derselben Eigenschaft fassen sich zusammen.
     `asset:${assetId}:${Object.keys(patch).sort().join('+')}`,
   );
+}
+
+/**
+ * Übernimmt eine von Hand bearbeitete Humanoid-Zuordnung. Die Einordnung des Skeletts
+ * (Humanoid / nicht zugeordnet) ergibt sich daraus neu und wirkt sofort auf den Pose-Export.
+ */
+export function setHumanoidMap(assetId: string, map: Partial<Record<HumanoidSlot, string | null>>): MappingCheck | null {
+  const record = useStore.getState().doc.assets[assetId];
+  if (!record) return null;
+  const check = checkHumanoidMap(record.boneNames, map);
+  commit('Gelenkzuordnung ändern', (d) => {
+    const r = d.assets[assetId];
+    if (!r) return;
+    r.humanoidMap = { ...check.humanoidMap };
+    r.rigClass = check.rigClass;
+  });
+  return check;
 }
 
 /** Entfernt ein Asset samt aller Instanzen aus dem Projekt. */

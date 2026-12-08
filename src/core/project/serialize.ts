@@ -4,6 +4,7 @@ import {
   PROJECT_FORMAT,
   SCHEMA_VERSION,
   type AssetRecord,
+  type BonePose,
   type ChannelId,
   type ClipPlayback,
   type HumanoidSlot,
@@ -65,8 +66,9 @@ export function serializeProject(doc: ProjectDoc): string {
 
 type RawDoc = Record<string, unknown>;
 const MIGRATIONS: Record<number, (doc: RawDoc) => RawDoc> = {
-  // Beispiel für spätere Versionen:
-  // 1: (doc) => ({ ...doc, schemaVersion: 2, neuesFeld: standardwert }),
+  // 1 → 2: Knochenposen importierter Modelle. Neue Angaben erhalten beim Einlesen Standardwerte;
+  // die Versionsnummer verhindert, dass ältere Programmversionen sie stillschweigend verwerfen.
+  1: (doc) => ({ ...doc, schemaVersion: 2 }),
 };
 
 // ---------------------------------------------------------------------------
@@ -141,6 +143,19 @@ function pose(v: unknown): Pose | null {
     if (Array.isArray(q) && q.length === 4 && q.every(isNum)) joints[id] = unitQuat(q[0], q[1], q[2], q[3]);
   }
   return { joints, rootOffset: vec3(v.rootOffset, [0, 0, 0]) };
+}
+
+/** Knochenpose: nur gültige Rotationen; Einträge ohne Wirkung entfallen. */
+function bonePose(v: unknown): BonePose {
+  const out: BonePose = {};
+  if (!isObject(v)) return out;
+  for (const name of Object.keys(v).sort()) {
+    const q = v[name];
+    if (!Array.isArray(q) || q.length !== 4 || !q.every(isNum)) continue;
+    const unit = unitQuat(q[0], q[1], q[2], q[3]);
+    if (Math.abs(unit[0]) > 1e-7 || Math.abs(unit[1]) > 1e-7 || Math.abs(unit[2]) > 1e-7) out[name] = unit;
+  }
+  return out;
 }
 
 const NODE_TYPES: readonly NodeType[] = ['group', 'primitive', 'prop', 'figure', 'asset', 'light', 'camera'];
@@ -230,6 +245,7 @@ function normalizeNode(id: string, raw: unknown, problems: string[]): SceneNode 
         type: 'asset',
         assetId: raw.assetId,
         playback,
+        bonePose: bonePose(raw.bonePose),
         castShadow: bool(raw.castShadow, true),
         receiveShadow: bool(raw.receiveShadow, true),
       };
@@ -263,7 +279,7 @@ function normalizeNode(id: string, raw: unknown, problems: string[]): SceneNode 
   }
 }
 
-const CHANNELS: readonly ChannelId[] = ['position', 'rotation', 'scale', 'pose', 'fov', 'target', 'intensity'];
+const CHANNELS: readonly ChannelId[] = ['position', 'rotation', 'scale', 'pose', 'bones', 'fov', 'target', 'intensity'];
 const INTERPS: readonly Interpolation[] = ['linear', 'smooth', 'spline', 'step'];
 
 function normalizeTrack(id: string, raw: unknown, nodes: Record<string, SceneNode>, warnings: string[]): Track | null {
@@ -289,6 +305,7 @@ function normalizeTrack(id: string, raw: unknown, nodes: Record<string, SceneNod
     if (kind === 'number') value = isNum(k.value) ? k.value : null;
     else if (kind === 'vec3') value = Array.isArray(k.value) && k.value.length === 3 && k.value.every(isNum) ? vec3(k.value, [0, 0, 0]) : null;
     else if (kind === 'quat') value = Array.isArray(k.value) && k.value.length === 4 && k.value.every(isNum) ? quat(k.value) : null;
+    else if (kind === 'bones') value = isObject(k.value) ? bonePose(k.value) : null;
     else value = pose(k.value);
     if (value === null) {
       warnings.push(`Ein ungültiger Keyframe von „${node.name}“ wurde übersprungen.`);

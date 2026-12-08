@@ -42,6 +42,7 @@ import { lastFrame } from '../core/timeline';
 import { cx } from './components/controls';
 import { ExportDialog } from './dialogs/ExportDialog';
 import { Diagnostics, FunctionsDialog, HelpDialog, ImportDialog } from './dialogs/InfoDialogs';
+import { RigMappingDialog } from './dialogs/RigMappingDialog';
 import { collectDroppedFiles, hasFiles } from './files';
 import { Inspector } from './panels/Inspector';
 import { LibraryPanel } from './panels/LibraryPanel';
@@ -393,6 +394,7 @@ export function App() {
       {dialog === 'help' && <HelpDialog />}
       {dialog === 'functions' && <FunctionsDialog />}
       {dialog === 'import' && <ImportDialog />}
+      {dialog === 'rigmap' && <RigMappingDialog />}
 
       {dropping && (
         <div className="drop-overlay">

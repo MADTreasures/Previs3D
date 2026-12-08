@@ -1,4 +1,5 @@
 import type {
+  AssetNode,
   CameraNode,
   ChannelId,
   ChannelValue,
@@ -36,6 +37,8 @@ export function channelsForNode(node: SceneNode): ChannelId[] {
       return node.useTarget ? ['position', 'target', 'fov'] : ['position', 'rotation', 'fov'];
     case 'light':
       return ['position', 'rotation', 'intensity'];
+    case 'asset':
+      return ['position', 'rotation', 'scale', 'bones'];
     default:
       return ['position', 'rotation', 'scale'];
   }
@@ -51,6 +54,8 @@ export function getBaseValue(node: SceneNode, channel: ChannelId): ChannelValue 
       return node.transform.scale;
     case 'pose':
       return node.type === 'figure' ? node.pose : undefined;
+    case 'bones':
+      return node.type === 'asset' ? node.bonePose : undefined;
     case 'fov':
       return node.type === 'camera' ? node.fov : undefined;
     case 'target':
@@ -75,6 +80,9 @@ export function setBaseValue(node: SceneNode, channel: ChannelId, value: Channel
       break;
     case 'pose':
       if (node.type === 'figure') (node as FigureNode).pose = v as FigureNode['pose'];
+      break;
+    case 'bones':
+      if (node.type === 'asset') (node as AssetNode).bonePose = v as AssetNode['bonePose'];
       break;
     case 'fov':
       if (node.type === 'camera') (node as CameraNode).fov = v as number;

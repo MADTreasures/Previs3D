@@ -178,6 +178,7 @@ export function makeAssetInstance(asset: AssetRecord, name?: string): AssetNode 
     ...base('asset', ID_PREFIX.asset, name ?? asset.name),
     assetId: asset.id,
     playback: { clip: asset.clips[0]?.name ?? null, start: 0, speed: 1, loop: true },
+    bonePose: {},
     castShadow: true,
     receiveShadow: true,
   };

@@ -1,15 +1,17 @@
-import type { ChannelId, ChannelValue, Interpolation, JointId, Keyframe, Pose, Quat, Vec3 } from '../types';
+import type { BonePose, ChannelId, ChannelValue, Interpolation, JointId, Keyframe, Pose, Quat, Vec3 } from '../types';
 import { JOINT_IDS } from '../types';
 import { IDENTITY_QUAT, quatSlerp, vec3Lerp } from '../math';
 import { blendPose } from '../figure/pose';
+import { blendBonePose, boneLayout, cloneBonePose } from '../assets/bones';
 
-export type ValueKind = 'vec3' | 'quat' | 'number' | 'pose';
+export type ValueKind = 'vec3' | 'quat' | 'number' | 'pose' | 'bones';
 
 export const CHANNEL_KIND: Record<ChannelId, ValueKind> = {
   position: 'vec3',
   rotation: 'quat',
   scale: 'vec3',
   pose: 'pose',
+  bones: 'bones',
   fov: 'number',
   target: 'vec3',
   intensity: 'number',
@@ -20,6 +22,7 @@ export const CHANNEL_LABELS: Record<ChannelId, string> = {
   rotation: 'Rotation',
   scale: 'Skalierung',
   pose: 'Pose',
+  bones: 'Knochenpose',
   fov: 'Sichtfeld',
   target: 'Zielpunkt',
   intensity: 'Lichtstärke',
@@ -61,13 +64,28 @@ const POSE_FLAT_LENGTH = JOINT_IDS.length * 4 + 3;
  * sie auf derselben Halbkugel wie `reference` liegen (q und −q beschreiben dieselbe
  * Rotation; ohne Ausrichtung würde die Interpolation den langen Weg nehmen).
  */
-function flatten(value: ChannelValue, kind: ValueKind, reference: number[] | null): number[] {
+function flatten(value: ChannelValue, kind: ValueKind, reference: number[] | null, layout: readonly string[] | null = null): number[] {
   if (kind === 'number') return [value as number];
   if (kind === 'vec3') return [...(value as Vec3)];
   if (kind === 'quat') {
     const q = value as Quat;
     const out = [q[0], q[1], q[2], q[3]];
     alignBlock(out, 0, reference);
+    return out;
+  }
+  if (kind === 'bones') {
+    // Einheitliche Knochenreihenfolge für alle beteiligten Keyframes; fehlende Knochen = unverändert.
+    const bones = value as BonePose;
+    const names = layout ?? [];
+    const out = new Array<number>(names.length * 4);
+    for (let j = 0; j < names.length; j++) {
+      const q = bones[names[j]] ?? IDENTITY_QUAT;
+      out[j * 4] = q[0];
+      out[j * 4 + 1] = q[1];
+      out[j * 4 + 2] = q[2];
+      out[j * 4 + 3] = q[3];
+      alignBlock(out, j * 4, reference);
+    }
     return out;
   }
   const pose = value as Pose;
@@ -108,10 +126,19 @@ function normalizeBlock(values: number[], offset: number): Quat {
   return [values[offset] / l, values[offset + 1] / l, values[offset + 2] / l, values[offset + 3] / l];
 }
 
-function unflatten(values: number[], kind: ValueKind): ChannelValue {
+function unflatten(values: number[], kind: ValueKind, layout: readonly string[] | null = null): ChannelValue {
   if (kind === 'number') return values[0];
   if (kind === 'vec3') return [values[0], values[1], values[2]];
   if (kind === 'quat') return normalizeBlock(values, 0);
+  if (kind === 'bones') {
+    const out: BonePose = {};
+    const names = layout ?? [];
+    for (let j = 0; j < names.length; j++) {
+      const q = normalizeBlock(values, j * 4);
+      if (Math.abs(q[0]) > 1e-9 || Math.abs(q[1]) > 1e-9 || Math.abs(q[2]) > 1e-9) out[names[j]] = q;
+    }
+    return out;
+  }
   const joints: Partial<Record<JointId, Quat>> = {};
   for (let j = 0; j < JOINT_IDS.length; j++) {
     const q = normalizeBlock(values, j * 4);
@@ -127,10 +154,11 @@ function interpolateSpline(keys: readonly Keyframe[], i: number, u: number, kind
   const k0 = i > 0 ? keys[i - 1] : null;
   const k3 = i + 2 < keys.length ? keys[i + 2] : null;
 
-  const p1 = flatten(k1.value, kind, null);
-  const p2 = flatten(k2.value, kind, p1);
-  const p0 = k0 ? flatten(k0.value, kind, p1) : null;
-  const p3 = k3 ? flatten(k3.value, kind, p2) : null;
+  const layout = kind === 'bones' ? boneLayout([k0?.value as BonePose | undefined, k1.value as BonePose, k2.value as BonePose, k3?.value as BonePose | undefined]) : null;
+  const p1 = flatten(k1.value, kind, null, layout);
+  const p2 = flatten(k2.value, kind, p1, layout);
+  const p0 = k0 ? flatten(k0.value, kind, p1, layout) : null;
+  const p3 = k3 ? flatten(k3.value, kind, p2, layout) : null;
 
   const dt = k2.time - k1.time;
   const n = p1.length;
@@ -161,7 +189,7 @@ function interpolateSpline(keys: readonly Keyframe[], i: number, u: number, kind
     }
     out[c] = h00 * p1[c] + h10 * dt * m1 + h01 * p2[c] + h11 * dt * m2;
   }
-  return unflatten(out, kind);
+  return unflatten(out, kind, layout);
 }
 
 function blend(a: ChannelValue, b: ChannelValue, t: number, kind: ValueKind): ChannelValue {
@@ -174,6 +202,8 @@ function blend(a: ChannelValue, b: ChannelValue, t: number, kind: ValueKind): Ch
       return quatSlerp(a as Quat, b as Quat, t);
     case 'pose':
       return blendPose(a as Pose, b as Pose, t);
+    case 'bones':
+      return blendBonePose(a as BonePose, b as BonePose, t);
   }
 }
 
@@ -214,6 +244,7 @@ export function sampleKeys(keys: readonly Keyframe[], time: number, kind: ValueK
 export function cloneValue(value: ChannelValue, kind: ValueKind): ChannelValue {
   if (kind === 'number') return value as number;
   if (kind === 'vec3' || kind === 'quat') return [...(value as number[])] as ChannelValue;
+  if (kind === 'bones') return cloneBonePose(value as BonePose);
   const pose = value as Pose;
   const joints: Partial<Record<JointId, Quat>> = {};
   for (const id of JOINT_IDS) {

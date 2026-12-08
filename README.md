@@ -65,6 +65,7 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
 | `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
 | `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
+| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung …) |
 | `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen |
 
 ### Prüfungen im Browser
@@ -86,7 +87,11 @@ Kamera und Licht, Übergänge, Heften an Gelenke, Modelle per Drag-and-drop mit 
 Asset-Übersicht, Importkorrektur, die Exportziele „ZIP-Datei“ und „Ordner“ sowie die lokale
 Sicherung nach dem Neuladen der Seite.
 
-Für alle drei wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
+`npm run test:erweiterungen` prüft die Erweiterungen ab Version 0.2: Knochen importierter Modelle
+im Viewport anklicken und drehen (lokale und globale Achsen), Pose über einem laufenden Clip,
+Keyframes der Knochenpose, Gelenkzuordnung von Hand samt Wirkung auf den Pose-Export.
+
+Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
 bewusst nicht zu den Abhängigkeiten des Projekts, weil es nur für diese Prüfungen nötig ist:
 
 ```bash
@@ -95,6 +100,7 @@ npx playwright install chromium
 npm run test:abnahme
 npm run test:import
 npm run test:rundgang
+npm run test:erweiterungen
 ```
 
 | Umgebungsvariable | Wirkung |
@@ -139,7 +145,8 @@ three-Paket ausgeliefert.
 ## Stand
 
 Umgesetzt sind der statische Editor (Etappe 1) sowie Animation und Sequenzexport (Etappe 2).
-Ausstehend sind unter anderem FBX/OBJ-Import, das Posieren importierter Rigs, Hand- und
-Gesichtspunkte, Konturen/Canny, ein Vorschauvideo und die direkte Verbindung zu ComfyUI. Die
+Seit Version 0.2 lassen sich importierte Skelette posieren und Gelenke von Hand zuordnen.
+Ausstehend sind unter anderem FBX/OBJ-Import, Hand- und Gesichtspunkte, Konturen/Canny, ein
+Vorschauvideo und die direkte Verbindung zu ComfyUI. Die
 vollständige Liste samt bekannter Grenzen steht in
 [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md).

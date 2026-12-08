@@ -32,6 +32,7 @@ import {
   select,
   setActiveCamera,
   setNodeFlag,
+  isPosable,
   setPoseMode,
   useStore,
 } from '../../state/store';
@@ -249,7 +250,7 @@ export function SceneTree() {
                   onDrop={(e) => onDrop(e, row.id)}
                   onClick={(e) => onRowClick(e, row.id)}
                   onDoubleClick={() => {
-                    if (node.type === 'figure') {
+                    if (isPosable(useStore.getState().doc, node)) {
                       select([row.id]);
                       setPoseMode(true);
                     } else requestFocus();

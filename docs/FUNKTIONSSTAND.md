@@ -51,6 +51,15 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Asset-Übersicht mit Namen und Vorschaubild; mehrere unabhängige Instanzen je Modell.
 - Importkorrektur für Maßstab und Ausrichtung, die Skelett und Animation nicht verändert.
 - Einordnung des Skeletts: **Humanoid erkannt** · **Skelett nicht zugeordnet** · **Ohne Skelett**.
+- **Importierte Skelette posieren:** Im Pose-Modus erscheinen alle Knochen als Punkte; ein Knochen
+  wird angeklickt und am Ring oder per Winkeleingabe gedreht (lokale oder globale Achsen). Die
+  Drehung wirkt zusätzlich zur Ruhepose bzw. zum laufenden Clip, lässt sich je Knochen oder
+  insgesamt zurücksetzen, zwischen Instanzen desselben Modells kopieren und als Keyframe
+  („Knochenpose“) animieren.
+- **Gelenkzuordnung von Hand:** Ein Dialog ordnet die Knochen den Körpergelenken zu, prüft
+  Pflichtgelenke und Doppelbelegungen und schlägt auf Wunsch eine Zuordnung anhand der
+  Knochennamen vor. Mit vollständiger Zuordnung gilt das Modell als Humanoid und erscheint im
+  Pose-Export.
 
 ### Licht und Darstellung
 
@@ -108,7 +117,7 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 | Funktion | Stand heute |
 | --- | --- |
 | FBX, OBJ, USD, VRM und weitere Formate | Nur GLB und glTF. Andere Formate nennt der Importbericht beim Namen; Abhilfe: als GLB exportieren. |
-| Posieren importierter Rigs, Gelenkzuordnung von Hand, Retargeting | Importierte Skelette bewegen sich nur über ihre eigenen Clips. |
+| Retargeting, IK für importierte Skelette | Posen der Standardfigur lassen sich nicht auf fremde Skelette übertragen. Importierte Skelette werden Knochen für Knochen gedreht (ohne Ziehen an Händen und Füßen). |
 | Lichter und Kameras aus Modelldateien übernehmen | Werden beim Import ausgelassen und im Importbericht genannt. |
 | Finger- und Gesichtssteuerung | Hände und Gesicht der Gliederpuppe sind starr; es gibt keine Finger- und Gesichtsgelenke. |
 | Hand- und Gesichtspunkte im Pose-Export | Nur die 18 Körperpunkte; `hand_*` und `face_keypoints_2d` bleiben leer. |

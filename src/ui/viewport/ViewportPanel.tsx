@@ -104,6 +104,7 @@ export function ViewportPanel({ onReady }: { onReady: (controller: ViewportContr
   const cameraControl = useStore((s) => s.cameraControl);
   const view = useStore((s) => s.view);
   const poseMode = useStore((s) => s.poseMode);
+  const poseAsset = useStore((s) => s.poseMode && s.selection.length === 1 && s.doc.nodes[s.selection[0]]?.type === 'asset');
   const pendingCount = useStore((s) => Object.keys(s.pending).length);
   // Der Bedienhinweis zum Pose-Modus blendet sich nach kurzer Zeit aus, damit er das Bild nicht verdeckt.
   const [poseHint, setPoseHint] = useState(false);
@@ -229,7 +230,13 @@ export function ViewportPanel({ onReady }: { onReady: (controller: ViewportContr
       )}
       {poseMode && poseHint && pendingCount === 0 && (
         <div className={cx('viewport-hint', layout?.preview && 'beside-preview')}>
-          Pose-Modus · Gelenk anklicken und am Ring drehen · <b className="c-ik">Hände/Füße</b> und <b className="c-root">Becken</b> direkt ziehen · Esc beendet
+          {poseAsset ? (
+            <>Pose-Modus · Knochen anklicken und am Ring drehen · Winkel und Zurücksetzen rechts unter „Pose“ · Esc beendet</>
+          ) : (
+            <>
+              Pose-Modus · Gelenk anklicken und am Ring drehen · <b className="c-ik">Hände/Füße</b> und <b className="c-root">Becken</b> direkt ziehen · Esc beendet
+            </>
+          )}
         </div>
       )}
     </div>

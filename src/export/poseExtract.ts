@@ -146,7 +146,8 @@ interface AssetFaceModel {
   ratio: number;
 }
 
-const faceModels = new WeakMap<Object3D, AssetFaceModel | null>();
+/** Je Vorlage das Kopfmodell zur jeweiligen Gelenkzuordnung (eine geänderte Zuordnung berechnet es neu). */
+const faceModels = new WeakMap<Object3D, { map: object; model: AssetFaceModel | null }>();
 
 /**
  * Schätzt die Kopfpunkte eines fremden Humanoid-Rigs: Aus der Ruhehaltung der Vorlage werden
@@ -156,7 +157,7 @@ const faceModels = new WeakMap<Object3D, AssetFaceModel | null>();
  */
 function assetFaceModel(template: Object3D, map: Partial<Record<HumanoidSlot, string>>): AssetFaceModel | null {
   const cached = faceModels.get(template);
-  if (cached !== undefined) return cached;
+  if (cached && cached.map === map) return cached.model;
   const find = (slot: HumanoidSlot): Object3D | null => {
     const name = map[slot];
     return name ? (template.getObjectByName(name) ?? null) : null;
@@ -196,7 +197,7 @@ function assetFaceModel(template: Object3D, map: Partial<Record<HumanoidSlot, st
       model = { local, ratio };
     }
   }
-  faceModels.set(template, model);
+  faceModels.set(template, { map, model });
   return model;
 }
 

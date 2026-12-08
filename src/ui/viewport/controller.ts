@@ -15,21 +15,24 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import type { CameraNode, FigureNode, JointId, Pose, ProjectDoc, SavedView, Vec3 } from '../../core/types';
+import type { AssetNode, BonePose, CameraNode, FigureNode, JointId, Pose, ProjectDoc, SavedView, Vec3 } from '../../core/types';
 import { getParentWorldMatrix, getWorldMatrix, isEffectivelyLocked, topLevelIds } from '../../core/document';
 import { fromQuaternion, fromVector3, lookAtQuat } from '../../core/math';
 import { FigureSkeleton } from '../../core/figure/skeleton';
 import { clampJointRotation } from '../../core/figure/limits';
 import { withJointRotation } from '../../core/figure/pose';
+import { withBoneRotation } from '../../core/assets/bones';
 import { LIMBS, limbOfEndJoint } from '../../core/figure/rig';
 import { frameToTime, lastFrame, timeToFrame } from '../../core/timeline';
 import { Engine, MAX_PIXEL_RATIO, type ViewRect } from '../../engine/engine';
+import { AssetObject } from '../../engine/nodes';
 import type { AssetFileStore } from '../../storage/idb';
 import {
   beginTransaction,
   clearSelection,
   endTransaction,
   evaluatedDoc,
+  isPosable,
   select,
   selectionWithDescendants,
   setPlaying,
@@ -127,9 +130,10 @@ export class ViewportController {
   private suspended = false;
 
   // Klick / direktes Ziehen
-  private pointer: { x: number; y: number; id: number; moved: boolean; joint: JointId | null } | null = null;
+  private pointer: { x: number; y: number; id: number; moved: boolean; handle: PoseHandle | null } | null = null;
   private handleDrag: HandleDrag | null = null;
-  private hoverJoint: JointId | null = null;
+  /** Überfahrener Pose-Griff: Gelenk einer Figur oder Knochenname eines Modells. */
+  private hoverJoint: string | null = null;
   private lastClick = { time: 0, nodeId: '' };
 
   constructor(
@@ -541,7 +545,9 @@ export class ViewportController {
     this.updateNavigation(s, doc, layout);
     this.updateGizmo(s, doc);
 
-    const poseFigureId = s.poseMode && s.selection.length === 1 && doc.nodes[s.selection[0]]?.type === 'figure' ? s.selection[0] : null;
+    const poseNode = s.poseMode && s.selection.length === 1 ? doc.nodes[s.selection[0]] : null;
+    const poseFigureId = poseNode?.type === 'figure' ? poseNode.id : null;
+    const poseAssetId = poseNode?.type === 'asset' && isPosable(doc, poseNode) ? poseNode.id : null;
     engine.overlay.update(
       engine.sync,
       {
@@ -553,7 +559,8 @@ export class ViewportController {
         showSkeleton: s.view.skeleton,
         showHelpers: s.view.helpers,
         poseFigureId,
-        selectedJoint: s.sub?.kind === 'joint' ? s.sub.joint : null,
+        poseAssetId,
+        selectedJoint: s.sub?.kind === 'joint' ? s.sub.joint : s.sub?.kind === 'bone' ? s.sub.bone : null,
         hoverJoint: this.hoverJoint,
         targetSelectedId: s.sub?.kind === 'cameraTarget' ? s.sub.nodeId : null,
         outputAspect,
@@ -570,7 +577,7 @@ export class ViewportController {
       rect: this.toDevice(layout.frame, pixelRatio),
       slot: 'view',
       overlay: true,
-      outlineIds: poseFigureId ? null : selectionWithDescendants(doc, s.selection),
+      outlineIds: poseFigureId || poseAssetId ? null : selectionWithDescendants(doc, s.selection),
     });
     if (layout.preview && cameraObject) {
       engine.renderView({ camera: cameraObject.getCamera(outputAspect), rect: this.toDevice(layout.preview, pixelRatio), slot: 'preview', overlay: false });
@@ -683,6 +690,11 @@ export class ViewportController {
       return null;
     }
     if (s.poseMode) {
+      if (s.sub?.kind === 'bone') {
+        const node = doc.nodes[s.sub.nodeId];
+        if (node?.type !== 'asset' || isEffectivelyLocked(doc, node.id)) return null;
+        return { kind: 'boneRotate', nodeId: node.id, bone: s.sub.bone };
+      }
       if (s.sub?.kind !== 'joint') return null;
       const node = doc.nodes[s.sub.nodeId];
       if (node?.type !== 'figure' || isEffectivelyLocked(doc, node.id)) return null;
@@ -726,6 +738,17 @@ export class ViewportController {
       mode = target.mode;
       if (mode === 'scale') space = 'local';
       if (space === 'local') proxy.quaternion.copy(_q);
+    } else if (target.kind === 'boneRotate') {
+      const bone = this.assetBone(target.nodeId, target.bone);
+      if (!bone) {
+        gizmo.enabled = false;
+        helper.visible = false;
+        return;
+      }
+      bone.updateWorldMatrix(true, false);
+      bone.matrixWorld.decompose(proxy.position, _q, _s);
+      mode = 'rotate';
+      if (space === 'local') proxy.quaternion.copy(_q);
     } else {
       const figure = this.engine.sync.getFigure(target.nodeId);
       if (!figure) {
@@ -746,7 +769,7 @@ export class ViewportController {
     proxy.updateMatrixWorld(true);
     if (gizmo.mode !== mode) gizmo.setMode(mode);
     if (gizmo.space !== space) gizmo.setSpace(space);
-    gizmo.setSize(target.kind === 'jointRotate' ? 0.55 : target.kind === 'jointMove' ? 0.6 : 0.85);
+    gizmo.setSize(target.kind === 'jointRotate' || target.kind === 'boneRotate' ? 0.55 : target.kind === 'jointMove' ? 0.6 : 0.85);
     gizmo.setTranslationSnap(s.snap.enabled ? s.snap.translate : null);
     gizmo.setRotationSnap(s.snap.enabled ? MathUtils.degToRad(s.snap.rotate) : null);
     gizmo.setScaleSnap(s.snap.enabled ? s.snap.scale : null);
@@ -766,6 +789,8 @@ export class ViewportController {
       pivot: this.proxy.position.clone(),
       nodes: [],
       figure: null,
+      bone: null,
+      startWorldQuat: new Quaternion(),
     };
     if (target.kind === 'nodes') {
       for (const id of target.ids) {
@@ -782,8 +807,18 @@ export class ViewportController {
       beginTransaction(target.mode === 'translate' ? 'Verschieben' : target.mode === 'rotate' ? 'Drehen' : 'Skalieren');
     } else if (target.kind === 'cameraTarget') {
       beginTransaction('Zielpunkt verschieben');
+    } else if (target.kind === 'boneRotate') {
+      drag.bone = this.captureBone(doc, target.nodeId, target.bone);
+      if (!drag.bone) return;
+      drag.startWorldQuat.copy(drag.bone.worldQuat);
+      beginTransaction('Knochen drehen');
     } else {
       drag.figure = this.captureFigure(doc, target.nodeId);
+      const object = this.engine.sync.getFigure(target.nodeId);
+      if (object) {
+        object.skeleton.bones[target.joint].updateWorldMatrix(true, false);
+        object.skeleton.bones[target.joint].matrixWorld.decompose(_p, drag.startWorldQuat, _s);
+      }
       beginTransaction(target.kind === 'jointRotate' ? 'Gelenk drehen' : target.joint === 'pelvis' ? 'Becken verschieben' : 'Gliedmaße bewegen');
     }
     this.gizmoDrag = drag;
@@ -800,7 +835,11 @@ export class ViewportController {
       return;
     }
     if (target.kind === 'jointRotate' && drag.figure) {
-      this.applyJointRotation(drag.figure, target.joint, proxy.quaternion);
+      this.applyJointRotation(drag.figure, target.joint, this.draggedWorldQuat(drag));
+      return;
+    }
+    if (target.kind === 'boneRotate' && drag.bone) {
+      this.applyBoneRotation(drag.bone, this.draggedWorldQuat(drag));
       return;
     }
     if (target.kind === 'jointMove' && drag.figure) {
@@ -876,6 +915,46 @@ export class ViewportController {
     };
   }
 
+  /**
+   * Neue Weltdrehung des gezogenen Gelenks: die Drehung des Gizmos seit Beginn des Ziehens,
+   * angewendet auf die Ausgangsdrehung. Gilt für lokale wie globale Achsen (bei globalen
+   * Achsen beginnt das Gizmo ohne Drehung und liefert nur den Unterschied).
+   */
+  private draggedWorldQuat(drag: GizmoDrag): Quaternion {
+    return _qDrag.copy(this.proxy.quaternion).multiply(_qInv.copy(drag.startQuat).invert()).multiply(drag.startWorldQuat).normalize();
+  }
+
+  private assetObject(nodeId: string): AssetObject | null {
+    const object = this.engine.sync.getObject(nodeId);
+    return object instanceof AssetObject && object.instance ? object : null;
+  }
+
+  private assetBone(nodeId: string, bone: string): Object3D | null {
+    return this.assetObject(nodeId)?.getBone(bone) ?? null;
+  }
+
+  private captureBone(doc: ProjectDoc, nodeId: string, boneName: string): BoneDrag | null {
+    const node = doc.nodes[nodeId];
+    const object = this.assetObject(nodeId);
+    const bone = object?.getBone(boneName);
+    if (!node || node.type !== 'asset' || !object || !bone || !bone.parent) return null;
+    bone.updateWorldMatrix(true, false);
+    const worldQuat = new Quaternion();
+    bone.matrixWorld.decompose(_p, worldQuat, _s);
+    const parentQuat = new Quaternion();
+    bone.parent.matrixWorld.decompose(_p, parentQuat, _s);
+    const base = object.getBoneBase(boneName);
+    if (!base) return null;
+    return { nodeId, bone: boneName, pose: (node as AssetNode).bonePose, worldQuat, parentInverse: parentQuat.invert(), baseInverse: base.clone().invert() };
+  }
+
+  /** Setzt die Zusatzdrehung so, dass der Knochen die gewünschte Weltdrehung erhält. */
+  private applyBoneRotation(bone: BoneDrag, worldQuat: Quaternion): void {
+    // lokal = Grundlage · Zusatzdrehung  ⇒  Zusatzdrehung = Grundlage⁻¹ · Eltern⁻¹ · Welt
+    const delta = _qInv.copy(bone.baseInverse).multiply(_q.copy(bone.parentInverse)).multiply(worldQuat).normalize();
+    writeChannels('Knochen drehen', [{ nodeId: bone.nodeId, channel: 'bones', value: withBoneRotation(bone.pose, bone.bone, fromQuaternion(delta)) }]);
+  }
+
   private applyJointRotation(figure: FigureDrag, joint: JointId, worldQuat: Quaternion): void {
     const object = this.engine.sync.getFigure(figure.nodeId);
     if (!object) return;
@@ -928,11 +1007,11 @@ export class ViewportController {
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
     const s = useStore.getState();
-    let joint: JointId | null = null;
+    let handle: PoseHandle | null = null;
     if (s.poseMode) {
       const hit = this.engine.pick(this.viewCamera, this.ndc(e), true);
-      if (hit?.type === 'joint') {
-        joint = hit.joint;
+      if (hit?.type === 'joint' || hit?.type === 'bone') {
+        handle = hit.type === 'joint' ? { kind: 'joint', joint: hit.joint } : { kind: 'bone', bone: hit.bone };
         // Gelenkgriffe haben Vorrang vor Drehringen und Navigation: Für diese Geste beides sperren.
         // (Dieser Listener läuft in der Capture-Phase und damit vor dem des Gizmos.)
         this.gizmo.enabled = false;
@@ -941,7 +1020,7 @@ export class ViewportController {
         this.navOrbit.enabled = false;
       }
     }
-    this.pointer = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false, joint };
+    this.pointer = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false, handle };
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
@@ -949,7 +1028,7 @@ export class ViewportController {
     const p = this.pointer;
     if (p && p.id === e.pointerId && !p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) {
       p.moved = true;
-      if (p.joint && !this.gizmo.dragging) this.startHandleDrag(s, p.joint, e);
+      if (p.handle?.kind === 'joint' && !this.gizmo.dragging) this.startHandleDrag(s, p.handle.joint, e);
     }
     if (this.handleDrag) {
       const ray = this.engine.rayFrom(this.viewCamera, this.ndc(e));
@@ -959,7 +1038,7 @@ export class ViewportController {
     }
     if (s.poseMode && !p) {
       const hit = this.engine.pick(this.viewCamera, this.ndc(e), true);
-      const joint = hit?.type === 'joint' ? hit.joint : null;
+      const joint = hit?.type === 'joint' ? hit.joint : hit?.type === 'bone' ? hit.bone : null;
       // Über einem Griff reagiert das Gizmo nicht (sein Hover-Listener läuft nach diesem).
       if (joint) {
         this.gizmo.enabled = false;
@@ -1033,6 +1112,10 @@ export class ViewportController {
       setSub({ kind: 'joint', nodeId: s.selection[0], joint: hit.joint });
       return;
     }
+    if (hit.type === 'bone') {
+      setSub({ kind: 'bone', nodeId: s.selection[0], bone: hit.bone });
+      return;
+    }
     if (hit.type === 'cameraTarget') {
       setSub({ kind: 'cameraTarget', nodeId: hit.nodeId });
       if (s.tool === 'select') useStore.setState({ tool: 'move' });
@@ -1042,7 +1125,7 @@ export class ViewportController {
     let id = hit.nodeId;
     if (s.poseMode) {
       if (id === s.selection[0]) return;
-      if (doc.nodes[id]?.type === 'figure') {
+      if (isPosable(doc, doc.nodes[id])) {
         select([id]);
         setPoseMode(true);
         return;
@@ -1067,7 +1150,7 @@ export class ViewportController {
     const hit = this.engine.pick(this.viewCamera, this.ndc(e), false);
     if (hit?.type !== 'node') return;
     const node = s.doc.nodes[hit.nodeId];
-    if (node?.type === 'figure') {
+    if (node && isPosable(s.doc, node)) {
       select([node.id]);
       setPoseMode(true);
     } else {
@@ -1081,7 +1164,21 @@ type GizmoTarget =
   | { kind: 'nodes'; ids: string[]; primary: string; mode: 'translate' | 'rotate' | 'scale' }
   | { kind: 'cameraTarget'; nodeId: string }
   | { kind: 'jointRotate'; nodeId: string; joint: JointId }
-  | { kind: 'jointMove'; nodeId: string; joint: JointId };
+  | { kind: 'jointMove'; nodeId: string; joint: JointId }
+  | { kind: 'boneRotate'; nodeId: string; bone: string };
+
+type PoseHandle = { kind: 'joint'; joint: JointId } | { kind: 'bone'; bone: string };
+
+interface BoneDrag {
+  nodeId: string;
+  bone: string;
+  /** Knochenpose zu Beginn des Ziehens (ausgewerteter Stand). */
+  pose: BonePose;
+  worldQuat: Quaternion;
+  parentInverse: Quaternion;
+  /** Kehrwert der Grundlage (Ruhepose bzw. Clip) in lokalen Koordinaten des Knochens. */
+  baseInverse: Quaternion;
+}
 
 interface FigureDrag {
   nodeId: string;
@@ -1106,6 +1203,9 @@ interface GizmoDrag {
     camera: { target: Vec3 } | null;
   }[];
   figure: FigureDrag | null;
+  bone: BoneDrag | null;
+  /** Weltdrehung des Gelenks bzw. Knochens zu Beginn des Ziehens. */
+  startWorldQuat: Quaternion;
 }
 
 interface HandleDrag {
@@ -1119,5 +1219,7 @@ const _m2 = new Matrix4();
 const _m3 = new Matrix4();
 const _p = new Vector3();
 const _q = new Quaternion();
+const _qDrag = new Quaternion();
+const _qInv = new Quaternion();
 const _s = new Vector3();
 const _v2size = new Vector2();

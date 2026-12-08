@@ -126,19 +126,35 @@ Unterstützt werden **GLB** (alles in einer Datei) und **glTF** (`.gltf` mit `.b
 - **Skelett:** Die Anwendung ordnet jedes Modell ein:
   1. **Humanoid erkannt** – die Knochen entsprechen einem gängigen Schema (z. B. Mixamo,
      Unity-Humanoid/VRM, Rigify, Bip01). Das Modell erscheint im Pose-Export.
-  2. **Skelett nicht zugeordnet** – Skelett vorhanden, aber kein bekanntes Schema. Clips laufen,
-     im Pose-Export fehlt das Modell.
+  2. **Skelett nicht zugeordnet** – Skelett vorhanden, aber kein bekanntes Schema. Clips laufen
+     und das Skelett lässt sich posieren; im Pose-Export fehlt das Modell, bis die Gelenke von
+     Hand zugeordnet sind (siehe unten).
   3. **Ohne Skelett** – starres Modell.
 - **Animationsclips:** Unter **Animationsclip** Clip, Startzeit, Tempo und Wiederholung wählen.
   Der Clip bewegt die Knochen des Modells; Position, Drehung und Skalierung des Objekts kommen aus
   dem Editor bzw. aus Keyframes. Beides überschreibt sich nicht.
+- **Skelett posieren:** Modell wählen und **P** drücken (oder doppelklicken): Alle Knochen
+  erscheinen als Punkte. Einen Punkt anklicken und am Ring drehen – oder rechts unter **Pose** den
+  Knochen aus der Liste wählen und Winkel eingeben. **L** wechselt zwischen den eigenen Achsen des
+  Knochens und den Weltachsen. Die Drehungen wirken *zusätzlich* zur Ruhepose bzw. zum laufenden
+  Clip: Der Clip bewegt das Skelett, die Pose korrigiert einzelne Knochen darüber (z. B. den Kopf
+  drehen, einen Arm anheben). **Zurücksetzen** entfernt die Drehung eines Knochens oder alle;
+  **Kopieren/Einfügen** überträgt die Pose auf eine andere Instanz desselben Modells. Mit dem
+  Keyframe-Symbol in der Zeile **Pose-Keyframe** wird die Knochenpose animiert (Spur
+  „Knochenpose“ in der Timeline).
+- **Gelenkzuordnung:** **Gelenkzuordnung …** (unter **Pose** oder **Modell**) öffnet eine Liste
+  der Körpergelenke. Jedem Gelenk wird ein Knochen zugeordnet; Pflichtgelenke sind mit ●
+  markiert, der gewählte Knochen wird im Viewport hervorgehoben. **Automatisch erkennen** schlägt
+  die Zuordnung anhand der Knochennamen vor. Sind alle Pflichtgelenke zugeordnet, gilt das Modell
+  als Humanoid und erscheint im Pose-Export; die Zuordnung gilt für alle Instanzen und wird im
+  Projekt gespeichert.
 
 Zum Ausprobieren liegen drei eigene Modelle im Ordner `beispiel-assets/`: `blockfigur.glb` (Figur
 mit Skelett, Textur und zwei Clips), `fahne.glb` (nicht menschliches Skelett) und
 `kiste/kiste.gltf` (mit Begleitdateien).
 
-Noch nicht verfügbar: FBX, OBJ und weitere Formate, das Posieren importierter Rigs von Hand sowie
-das Übernehmen von Lichtern und Kameras aus Modelldateien.
+Noch nicht verfügbar: FBX, OBJ und weitere Formate, das Übertragen von Posen der Standardfigur
+auf fremde Skelette (Retargeting) sowie das Übernehmen von Lichtern und Kameras aus Modelldateien.
 
 ## 6. Licht, Umgebung, Darstellung
 

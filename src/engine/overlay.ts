@@ -42,10 +42,13 @@ export interface OverlayState {
   showAxes: boolean;
   showSkeleton: boolean;
   showHelpers: boolean;
-  /** Figur im Pose-Modus und ihr gewähltes Gelenk. */
+  /** Figur im Pose-Modus. */
   poseFigureId: string | null;
-  selectedJoint: JointId | null;
-  hoverJoint: JointId | null;
+  /** Importiertes Modell im Pose-Modus (Knochen statt Gelenke). */
+  poseAssetId: string | null;
+  /** Gewähltes bzw. überfahrenes Gelenk (Figur) oder Knochenname (Modell). */
+  selectedJoint: string | null;
+  hoverJoint: string | null;
   /** Kamera, deren Zielpunkt gerade gewählt ist. */
   targetSelectedId: string | null;
   outputAspect: number;
@@ -62,6 +65,7 @@ export const COLORS = {
   joint: '#7db4ff',
   jointIk: '#62dba2',
   jointRoot: '#ffd166',
+  bone: '#9db0cc',
 };
 
 function lines(points: number[], color: string, depthTest = true, opacity = 1): LineSegments {
@@ -216,6 +220,10 @@ export class Overlay {
   private readonly skeletons = new Map<string, LineSegments>();
   private readonly handles = {} as Record<JointId, Mesh>;
   private readonly handleGroup = new Group();
+  /** Griffe für die Knochen eines importierten Modells (wachsender Vorrat, je nach Knochenzahl). */
+  private readonly boneHandles: Mesh[] = [];
+  private readonly boneGroup = new Group();
+  private boneHandleCount = 0;
   private readonly axisY: LineSegments;
   private readonly pickList: Object3D[] = [];
 
@@ -234,6 +242,8 @@ export class Overlay {
     }
     this.handleGroup.visible = false;
     this.scene.add(this.handleGroup);
+    this.boneGroup.visible = false;
+    this.scene.add(this.boneGroup);
   }
 
   /** Objekte, die per Klick getroffen werden können (Symbole, Platzhalter, Zielpunkte). */
@@ -243,7 +253,9 @@ export class Overlay {
 
   /** Sichtbare Pose-Griffe (für die Trefferprüfung). */
   get poseHandles(): Mesh[] {
-    return this.handleGroup.visible ? JOINT_IDS.map((j) => this.handles[j]) : [];
+    if (this.handleGroup.visible) return JOINT_IDS.map((j) => this.handles[j]);
+    if (this.boneGroup.visible) return this.boneHandles.slice(0, this.boneHandleCount);
+    return [];
   }
 
   update(sync: SceneSync, state: OverlayState, camera: Camera, viewportHeight: number, viewDistance: number): void {
@@ -409,6 +421,38 @@ export class Overlay {
       }
       pos.needsUpdate = true;
     }
+    for (const [id, object] of sync.objects) {
+      if (!(object instanceof AssetObject) || !object.instance) continue;
+      const record = state.doc.assets[object.node.assetId];
+      if (!record || record.boneNames.length === 0) continue;
+      const show = (state.showSkeleton || id === state.poseAssetId) && isEffectivelyVisible(state.doc, id);
+      if (!show) continue;
+      const bones = object.getSkeleton(record.boneNames).filter((b) => b.parent);
+      if (bones.length === 0) continue;
+      seen.add(id);
+      let skeleton = this.skeletons.get(id);
+      if (skeleton && skeleton.geometry.getAttribute('position').count !== bones.length * 2) {
+        skeleton.removeFromParent();
+        skeleton.geometry.dispose();
+        (skeleton.material as LineBasicMaterial).dispose();
+        skeleton = undefined;
+      }
+      if (!skeleton) {
+        skeleton = lines(new Array(bones.length * 6).fill(0), COLORS.skeleton, false, 0.75);
+        skeleton.renderOrder = 880;
+        this.scene.add(skeleton);
+        this.skeletons.set(id, skeleton);
+      }
+      const pos = skeleton.geometry.getAttribute('position') as BufferAttribute;
+      let i = 0;
+      for (const bone of bones) {
+        _v1.setFromMatrixPosition(bone.parent!.matrixWorld);
+        _v3.setFromMatrixPosition(bone.object.matrixWorld);
+        pos.setXYZ(i++, _v1.x, _v1.y, _v1.z);
+        pos.setXYZ(i++, _v3.x, _v3.y, _v3.z);
+      }
+      pos.needsUpdate = true;
+    }
     for (const [id, skeleton] of this.skeletons) {
       if (seen.has(id)) continue;
       skeleton.removeFromParent();
@@ -418,7 +462,50 @@ export class Overlay {
     }
   }
 
+  private updateBoneHandles(sync: SceneSync, state: OverlayState, camera: Camera, viewportHeight: number): void {
+    const object = state.poseAssetId ? sync.getObject(state.poseAssetId) : null;
+    const asset = object instanceof AssetObject && object.instance ? object : null;
+    const record = asset ? state.doc.assets[asset.node.assetId] : undefined;
+    this.boneGroup.visible = !!asset && !!record && isEffectivelyVisible(state.doc, state.poseAssetId!);
+    this.boneHandleCount = 0;
+    if (!asset || !record || !this.boneGroup.visible) return;
+    const bones = asset.getSkeleton(record.boneNames);
+    const mapped = new Set(Object.values(record.humanoidMap));
+    while (this.boneHandles.length < bones.length) {
+      const material = new MeshBasicMaterial({ color: COLORS.bone, depthTest: false, transparent: true, opacity: 0.92, toneMapped: false });
+      const handle = new Mesh(UNIT_SPHERE, material);
+      handle.renderOrder = 900;
+      this.boneHandles.push(handle);
+      this.boneGroup.add(handle);
+    }
+    this.boneHandleCount = bones.length;
+    for (let i = 0; i < this.boneHandles.length; i++) {
+      const handle = this.boneHandles[i];
+      handle.visible = i < bones.length;
+      if (!handle.visible) continue;
+      const bone = bones[i];
+      handle.userData.boneName = bone.name;
+      handle.position.setFromMatrixPosition(bone.object.matrixWorld);
+      // Dem Humanoid zugeordnete Knochen sind etwas größer; Finger, Haare usw. bleiben dezent.
+      let px = mapped.has(bone.name) ? 5.5 : 3.6;
+      let color = mapped.has(bone.name) ? COLORS.joint : COLORS.bone;
+      if (!bone.parent) {
+        px = 7;
+        color = COLORS.jointRoot;
+      }
+      if (bone.name === state.hoverJoint) px *= 1.3;
+      if (bone.name === state.selectedJoint) {
+        px = Math.max(px, 5.5) * 1.2;
+        color = COLORS.accent;
+      }
+      handle.scale.setScalar(worldPerPixel(camera, handle.position, viewportHeight) * px);
+      (handle.material as MeshBasicMaterial).color.set(color);
+      handle.updateMatrixWorld(true);
+    }
+  }
+
   private updateHandles(sync: SceneSync, state: OverlayState, camera: Camera, viewportHeight: number): void {
+    this.updateBoneHandles(sync, state, camera, viewportHeight);
     const figure = state.poseFigureId ? sync.getFigure(state.poseFigureId) : null;
     this.handleGroup.visible = !!figure && isEffectivelyVisible(state.doc, state.poseFigureId!);
     if (!figure || !this.handleGroup.visible) return;
@@ -456,6 +543,7 @@ export class Overlay {
     }
     this.skeletons.clear();
     for (const joint of JOINT_IDS) (this.handles[joint].material as MeshBasicMaterial).dispose();
+    for (const handle of this.boneHandles) (handle.material as MeshBasicMaterial).dispose();
     this.grid.dispose();
     this.axisY.geometry.dispose();
     (this.axisY.material as LineBasicMaterial).dispose();

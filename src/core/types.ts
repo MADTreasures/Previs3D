@@ -169,10 +169,19 @@ export interface ClipPlayback {
   loop: boolean;
 }
 
+/**
+ * Manuelle Pose eines importierten Skeletts: Knochenname → zusätzliche lokale Drehung.
+ * Die Drehung wirkt NACH Ruhepose bzw. Animationsclip (lokal = Grundlage · Zusatzdrehung).
+ * Fehlende Knochen bleiben unverändert.
+ */
+export type BonePose = Record<string, Quat>;
+
 export interface AssetNode extends NodeBase {
   type: 'asset';
   assetId: string;
   playback: ClipPlayback;
+  /** Manuelle Pose der Knochen dieser Instanz (leer = unverändert). */
+  bonePose: BonePose;
   castShadow: boolean;
   receiveShadow: boolean;
 }
@@ -299,13 +308,14 @@ export interface AssetRecord {
  * Animierbare Kanäle.
  *  position/rotation/scale: Transformation eines beliebigen Knotens.
  *  pose:    vollständige Pose einer Standardfigur.
+ *  bones:   manuelle Knochenpose eines importierten Modells.
  *  fov:     vertikales Sichtfeld einer Kamera (Grad).
  *  target:  Zielpunkt einer Kamera (Weltkoordinaten).
  *  intensity: Lichtstärke.
  */
-export type ChannelId = 'position' | 'rotation' | 'scale' | 'pose' | 'fov' | 'target' | 'intensity';
+export type ChannelId = 'position' | 'rotation' | 'scale' | 'pose' | 'bones' | 'fov' | 'target' | 'intensity';
 
-export type ChannelValue = Vec3 | Quat | number | Pose;
+export type ChannelValue = Vec3 | Quat | number | Pose | BonePose;
 
 /**
  * Übergang von diesem Keyframe zum nächsten:
@@ -470,7 +480,7 @@ export interface EditorState {
 // ---------------------------------------------------------------------------
 
 export const PROJECT_FORMAT = 'previs-studio-project' as const;
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface ProjectMeta {
   id: string;
@@ -498,4 +508,4 @@ export interface ProjectDoc {
   editor: EditorState;
 }
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';

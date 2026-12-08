@@ -60,6 +60,7 @@ export interface ViewParams {
 export type PickResult =
   | { type: 'node'; nodeId: string; point: Vector3; distance: number }
   | { type: 'joint'; joint: JointId; point: Vector3 }
+  | { type: 'bone'; bone: string; point: Vector3 }
   | { type: 'cameraTarget'; nodeId: string; point: Vector3 };
 
 /** Rolle der Bodenfläche in einem Daten-Durchlauf, siehe `Engine.groundRole`. */
@@ -375,7 +376,9 @@ export class Engine {
     if (includeHandles) {
       const handles = this.raycaster.intersectObjects(this.overlay.poseHandles, false);
       if (handles.length > 0) {
-        return { type: 'joint', joint: handles[0].object.userData.jointId as JointId, point: handles[0].point.clone() };
+        const data = handles[0].object.userData as { jointId?: JointId; boneName?: string };
+        if (data.boneName !== undefined) return { type: 'bone', bone: data.boneName, point: handles[0].point.clone() };
+        return { type: 'joint', joint: data.jointId as JointId, point: handles[0].point.clone() };
       }
     }
     const proxies = this.raycaster.intersectObjects(this.overlay.pickables as Object3D[], false);

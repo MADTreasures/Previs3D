@@ -49,12 +49,13 @@ export const CHANNEL_LABELS: Record<ChannelId, string> = {
   rotation: 'Drehung',
   scale: 'Skalierung',
   pose: 'Pose',
+  bones: 'Knochenpose',
   fov: 'Sichtfeld',
   target: 'Zielpunkt',
   intensity: 'Lichtstärke',
 };
 
-const CHANNEL_ORDER: ChannelId[] = ['position', 'rotation', 'scale', 'pose', 'target', 'fov', 'intensity'];
+const CHANNEL_ORDER: ChannelId[] = ['position', 'rotation', 'scale', 'pose', 'bones', 'target', 'fov', 'intensity'];
 
 const INTERP_LABELS: Record<Interpolation, string> = {
   linear: 'Linear (gleichmäßig)',

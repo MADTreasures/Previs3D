@@ -2257,6 +2257,48 @@ kbd {
   border-radius: 4px;
 }
 
+/* ------------------------------------------------------------------ Gelenkzuordnung */
+
+.rigmap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 26px;
+}
+.rigmap-group h3 {
+  margin: 8px 0 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.rigmap-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.rigmap-row .select {
+  width: 100%;
+  min-width: 0;
+}
+.rigmap-label i {
+  font-style: normal;
+  color: var(--text-faint);
+  margin-right: 3px;
+}
+.rigmap-row.is-invalid .rigmap-label {
+  color: var(--warn);
+}
+.rigmap-row.is-invalid .select {
+  border-color: var(--warn);
+}
+@media (max-width: 760px) {
+  .rigmap-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ------------------------------------------------------------------ Meldungen */
 
 .toasts {

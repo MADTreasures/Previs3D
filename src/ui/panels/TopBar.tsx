@@ -41,6 +41,7 @@ import {
   requestFocus,
   setDialog,
   setPanels,
+  isPosable,
   setPoseMode,
   setSnap,
   setSpace,
@@ -122,7 +123,7 @@ export function TopBar() {
   const poseMode = useStore((s) => s.poseMode);
   const hasSelection = useStore((s) => s.selection.length > 0);
   const hasGroup = useStore((s) => s.selection.some((id) => s.doc.nodes[id]?.type === 'group'));
-  const hasFigure = useStore((s) => s.selection.some((id) => s.doc.nodes[id]?.type === 'figure'));
+  const hasFigure = useStore((s) => s.selection.some((id) => isPosable(s.doc, s.doc.nodes[id])));
   const panels = useStore((s) => s.panels);
   const diagnostics = panels.diagnostics;
   const autosavedAt = useStore((s) => s.autosavedAt);
@@ -223,7 +224,7 @@ export function TopBar() {
 
       <IconButton
         icon={<PersonStanding size={16} />}
-        label={poseMode ? 'Pose-Modus beenden' : 'Figur posieren (Gelenke bearbeiten)'}
+        label={poseMode ? 'Pose-Modus beenden' : 'Figur oder Modell mit Skelett posieren (Gelenke bearbeiten)'}
         shortcut="P"
         active={poseMode}
         disabled={!hasFigure && !poseMode}
