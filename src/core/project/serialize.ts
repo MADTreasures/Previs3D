@@ -6,6 +6,7 @@ import {
   type AssetRecord,
   type BonePose,
   type ChannelId,
+  type ClipLayer,
   type ClipPlayback,
   type HumanoidSlot,
   type Interpolation,
@@ -34,7 +35,8 @@ import {
 } from '../defaults';
 import { PRIMITIVES, PROPS, sanitizeParams } from '../shapes';
 import { sanitizeProportions } from '../figure/rig';
-import { CHANNEL_KIND } from '../animation/interpolate';
+import { CHANNEL_KIND, DEFAULT_EASE, clampEase, isEase } from '../animation/interpolate';
+import { MAX_CLIP_LAYERS } from '../animation/clips';
 import { channelsForNode } from '../animation/tracks';
 import { repairDocument } from '../document';
 import { MAX_DURATION, MAX_FPS, MIN_DURATION, MIN_FPS } from '../timeline';
@@ -145,6 +147,21 @@ function pose(v: unknown): Pose | null {
   return { joints, rootOffset: vec3(v.rootOffset, [0, 0, 0]) };
 }
 
+
+/** Wiedergabeangaben eines Clips; fehlende Angaben älterer Projekte erhalten die Standardwerte. */
+function clipPlayback(p: Record<string, unknown>, loopDefault: boolean): ClipPlayback {
+  return {
+    clip: isStr(p.clip) ? p.clip : null,
+    start: num(p.start, 0, -MAX_DURATION, MAX_DURATION),
+    speed: num(p.speed, 1, 0, 100),
+    loop: bool(p.loop, loopDefault),
+    weight: num(p.weight, 1, 0, 1),
+    fadeIn: num(p.fadeIn, 0, 0, MAX_DURATION),
+    fadeOut: num(p.fadeOut, 0, 0, MAX_DURATION),
+    duration: isNum(p.duration) ? Math.min(MAX_DURATION, Math.max(0, p.duration)) : null,
+  };
+}
+
 /** Knochenpose: nur gültige Rotationen; Einträge ohne Wirkung entfallen. */
 function bonePose(v: unknown): BonePose {
   const out: BonePose = {};
@@ -233,18 +250,17 @@ function normalizeNode(id: string, raw: unknown, problems: string[]): SceneNode 
         problems.push(`Asset-Instanz „${baseNode.name}“ verweist auf kein Asset.`);
         return null;
       }
-      const p = isObject(raw.playback) ? raw.playback : {};
-      const playback: ClipPlayback = {
-        clip: isStr(p.clip) ? p.clip : null,
-        start: num(p.start, 0, -MAX_DURATION, MAX_DURATION),
-        speed: num(p.speed, 1, 0, 100),
-        loop: bool(p.loop, true),
-      };
+      const clipLayers: ClipLayer[] = [];
+      for (const l of Array.isArray(raw.clipLayers) ? raw.clipLayers : []) {
+        if (!isObject(l) || clipLayers.length >= MAX_CLIP_LAYERS) continue;
+        clipLayers.push({ id: str(l.id, `${baseNode.id}_clip${clipLayers.length + 1}`), ...clipPlayback(l, false) });
+      }
       return {
         ...baseNode,
         type: 'asset',
         assetId: raw.assetId,
-        playback,
+        playback: clipPlayback(isObject(raw.playback) ? raw.playback : {}, true),
+        clipLayers,
         bonePose: bonePose(raw.bonePose),
         castShadow: bool(raw.castShadow, true),
         receiveShadow: bool(raw.receiveShadow, true),
@@ -280,7 +296,7 @@ function normalizeNode(id: string, raw: unknown, problems: string[]): SceneNode 
 }
 
 const CHANNELS: readonly ChannelId[] = ['position', 'rotation', 'scale', 'pose', 'bones', 'fov', 'target', 'intensity'];
-const INTERPS: readonly Interpolation[] = ['linear', 'smooth', 'spline', 'step'];
+const INTERPS: readonly Interpolation[] = ['linear', 'smooth', 'spline', 'step', 'bezier'];
 
 function normalizeTrack(id: string, raw: unknown, nodes: Record<string, SceneNode>, warnings: string[]): Track | null {
   if (!isObject(raw) || !isStr(raw.nodeId) || !isStr(raw.channel)) return null;
@@ -311,11 +327,13 @@ function normalizeTrack(id: string, raw: unknown, nodes: Record<string, SceneNod
       warnings.push(`Ein ungültiger Keyframe von „${node.name}“ wurde übersprungen.`);
       continue;
     }
+    const interp = oneOf(k.interp, INTERPS, 'smooth');
     keys.push({
       id: str(k.id, `${id}_${keys.length}`),
       time: Math.max(0, k.time),
       value,
-      interp: oneOf(k.interp, INTERPS, 'smooth'),
+      interp,
+      ...(interp === 'bezier' ? { ease: clampEase(isEase(k.ease) ? k.ease : DEFAULT_EASE) } : {}),
     });
   }
   keys.sort((a, b) => a.time - b.time);

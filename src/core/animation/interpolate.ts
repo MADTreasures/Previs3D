@@ -1,4 +1,4 @@
-import type { BonePose, ChannelId, ChannelValue, Interpolation, JointId, Keyframe, Pose, Quat, Vec3 } from '../types';
+import type { BonePose, ChannelId, ChannelValue, Ease, Interpolation, JointId, Keyframe, Pose, Quat, Vec3 } from '../types';
 import { JOINT_IDS } from '../types';
 import { IDENTITY_QUAT, quatSlerp, vec3Lerp } from '../math';
 import { blendPose } from '../figure/pose';
@@ -33,7 +33,123 @@ export const INTERPOLATION_LABELS: Record<Interpolation, string> = {
   smooth: 'Weich',
   spline: 'Fließend',
   step: 'Halten',
+  bezier: 'Kurve',
 };
+
+// ---------------------------------------------------------------------------
+// Frei formbarer Verlauf (kubische Bézierkurve)
+// ---------------------------------------------------------------------------
+
+/** Grenzen für die Höhe der Anfasser: darunter holt der Wert aus, darüber schwingt er über. */
+export const EASE_Y_MIN = -1;
+export const EASE_Y_MAX = 2;
+
+/** Verlauf, der dem Übergang „Weich“ exakt entspricht (3u² − 2u³). */
+export const SMOOTH_EASE: Ease = [1 / 3, 0, 2 / 3, 1];
+/** Verlauf, der dem Übergang „Linear“ exakt entspricht. */
+export const LINEAR_EASE: Ease = [1 / 3, 1 / 3, 2 / 3, 2 / 3];
+export const DEFAULT_EASE: Ease = SMOOTH_EASE;
+
+export interface EasePreset {
+  id: string;
+  label: string;
+  ease: Ease;
+}
+
+export const EASE_PRESETS: EasePreset[] = [
+  { id: 'linear', label: 'Gleichmäßig', ease: LINEAR_EASE },
+  { id: 'smooth', label: 'Weich', ease: SMOOTH_EASE },
+  { id: 'in', label: 'Sanft anfahren', ease: [0.5, 0, 1, 1] },
+  { id: 'out', label: 'Sanft abbremsen', ease: [0, 0, 0.5, 1] },
+  { id: 'strong', label: 'Stark weich', ease: [0.7, 0, 0.3, 1] },
+  { id: 'overshoot', label: 'Überschwingen', ease: [0.3, 0, 0.5, 1.5] },
+  { id: 'anticipate', label: 'Ausholen', ease: [0.5, -0.5, 0.7, 1] },
+];
+
+export function clampEase(ease: readonly number[]): Ease {
+  const c = (v: number, min: number, max: number) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min);
+  return [c(ease[0], 0, 1), c(ease[1], EASE_Y_MIN, EASE_Y_MAX), c(ease[2], 0, 1), c(ease[3], EASE_Y_MIN, EASE_Y_MAX)];
+}
+
+export function isEase(value: unknown): value is Ease {
+  return Array.isArray(value) && value.length === 4 && value.every((v) => typeof v === 'number' && Number.isFinite(v));
+}
+
+export function easeEquals(a: Ease, b: Ease, eps = 1e-6): boolean {
+  return Math.abs(a[0] - b[0]) < eps && Math.abs(a[1] - b[1]) < eps && Math.abs(a[2] - b[2]) < eps && Math.abs(a[3] - b[3]) < eps;
+}
+
+/**
+ * Wertanteil y zum Zeitanteil u (0 … 1) einer Bézierkurve mit den Stützpunkten
+ * (0, 0), (x1, y1), (x2, y2), (1, 1). Die Kurve wird nach x aufgelöst (Newton, notfalls Bisektion).
+ */
+export function bezierEase(ease: Ease, u: number): number {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  const [x1, y1, x2, y2] = ease;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const xAt = (t: number) => ((ax * t + bx) * t + cx) * t;
+  let t = u;
+  let solved = false;
+  for (let i = 0; i < 8; i++) {
+    const x = xAt(t) - u;
+    if (Math.abs(x) < 1e-9) {
+      solved = true;
+      break;
+    }
+    const d = (3 * ax * t + 2 * bx) * t + cx;
+    if (Math.abs(d) < 1e-9) break;
+    t -= x / d;
+  }
+  if (!solved || t < 0 || t > 1) {
+    let lo = 0;
+    let hi = 1;
+    t = u;
+    for (let i = 0; i < 60; i++) {
+      const x = xAt(t);
+      if (Math.abs(x - u) < 1e-10) break;
+      if (x < u) lo = t;
+      else hi = t;
+      t = (lo + hi) / 2;
+    }
+  }
+  return ((ay * t + by) * t + cy) * t;
+}
+
+/** Form des Übergangs nach einem Keyframe als Bézier-Anfasser; null, wenn sie sich so nicht darstellen lässt. */
+export function easeOfKey(key: Pick<Keyframe, 'interp' | 'ease'>): Ease | null {
+  switch (key.interp) {
+    case 'bezier':
+      return key.ease ?? DEFAULT_EASE;
+    case 'smooth':
+      return SMOOTH_EASE;
+    case 'linear':
+      return LINEAR_EASE;
+    default:
+      return null;
+  }
+}
+
+/** Wertanteil (0 = Ausgangswert, 1 = Zielwert) des Übergangs nach `key` zum Zeitanteil u. */
+export function easedProgress(key: Pick<Keyframe, 'interp' | 'ease'>, u: number): number {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  switch (key.interp) {
+    case 'step':
+      return 0;
+    case 'smooth':
+      return easeInOut(u);
+    case 'bezier':
+      return bezierEase(key.ease ?? DEFAULT_EASE, u);
+    default:
+      return u;
+  }
+}
 
 /** Weiches Anfahren und Abbremsen (kubisch, Steigung 0 an beiden Enden). */
 export function easeInOut(u: number): number {
@@ -236,6 +352,8 @@ export function sampleKeys(keys: readonly Keyframe[], time: number, kind: ValueK
       return blend(k1.value, k2.value, easeInOut(u), kind);
     case 'spline':
       return interpolateSpline(keys, i, u, kind);
+    case 'bezier':
+      return blend(k1.value, k2.value, bezierEase(k1.ease ?? DEFAULT_EASE, u), kind);
     default:
       return blend(k1.value, k2.value, u, kind);
   }

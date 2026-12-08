@@ -4,6 +4,7 @@ import type {
   BonePose,
   ChannelId,
   ChannelValue,
+  Ease,
   Interpolation,
   JointId,
   ProjectDoc,
@@ -33,15 +34,18 @@ import {
   findKeyIndexAt,
   findTrack,
   getEffectiveValue,
+  locateKey,
   moveKeys,
   pasteKeys,
   removeKeys,
   sampleTrack,
   setBaseValue,
+  setKeyEase,
   setKeyInterpolation,
   upsertKey,
   type CopiedKey,
 } from '../core/animation/tracks';
+import { CHANNEL_KIND, cloneValue } from '../core/animation/interpolate';
 import { clampTime, frameToTime, lastFrame, snapTimeToFrame, timeToFrame } from '../core/timeline';
 import { PRIMITIVES } from '../core/shapes';
 
@@ -952,6 +956,49 @@ export function setSelectedKeysInterpolation(interp: Interpolation): void {
   commit('Übergang ändern', (d) => {
     setKeyInterpolation(d as ProjectDoc, s.selectedKeys, interp);
   });
+}
+
+/** Formt den Übergang nach den genannten Keyframes als Kurve (frei formbarer Verlauf). */
+export function setKeysEase(keyIds: readonly string[], ease: Ease, coalesceKey?: string): void {
+  if (keyIds.length === 0) return;
+  commit(
+    'Übergang formen',
+    (d) => {
+      setKeyEase(d as ProjectDoc, keyIds, ease);
+    },
+    coalesceKey,
+  );
+}
+
+/** Ändert den Wert eines Keyframes (z. B. per Zahleneingabe im Kurveneditor). */
+export function setKeyValue(keyId: string, value: ChannelValue, coalesceKey?: string): void {
+  commit(
+    'Keyframe-Wert ändern',
+    (d) => {
+      const loc = locateKey(d as ProjectDoc, keyId);
+      if (loc) loc.key.value = cloneValue(value, CHANNEL_KIND[loc.track.channel]) as never;
+    },
+    coalesceKey,
+  );
+}
+
+/**
+ * Zieht einen Keyframe im Kurveneditor: verschiebt ihn (samt der übrigen gewählten Keyframes) in der
+ * Zeit und setzt optional seinen Wert. Ausgangspunkt ist stets der Stand zu Beginn der Transaktion.
+ */
+export function dragCurveKey(keyId: string, totalDelta: number, value?: ChannelValue): void {
+  const s = get();
+  if (!s.transaction) return;
+  const max = frameToTime(lastFrame(s.doc.timeline), s.doc.timeline.fps);
+  const moving = s.selectedKeys.includes(keyId) ? s.selectedKeys : [keyId];
+  const next = produce(s.transaction.before, (d) => {
+    if (totalDelta !== 0) moveKeys(d as ProjectDoc, moving, totalDelta, 0, max);
+    if (value !== undefined) {
+      const loc = locateKey(d as ProjectDoc, keyId);
+      if (loc) loc.key.value = cloneValue(value, CHANNEL_KIND[loc.track.channel]) as never;
+    }
+  });
+  if (next !== s.doc) set({ doc: next });
 }
 
 export function copySelectedKeys(): void {

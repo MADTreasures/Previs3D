@@ -4,6 +4,7 @@ import type { AssetNode, AssetRecord, BonePose, Vec3 } from '../../../core/types
 import { HUMANOID_SLOTS } from '../../../core/types';
 import { HUMANOID_SLOT_LABELS } from '../../../core/assets/analyze';
 import { cloneBonePose, getBoneRotation, withBoneRotation } from '../../../core/assets/bones';
+import { hasAnyClip } from '../../../core/animation/clips';
 import { openRigMapping, setPoseMode, setSub, toast, useStore, writeChannel } from '../../../state/store';
 import { Button, IconButton, Row, Section, Select, Vec3Field } from '../../components/controls';
 import { ChannelRow, useChannelTone, useStableEuler } from './common';
@@ -35,7 +36,7 @@ export function AssetPoseSection({ node, asset }: { node: AssetNode; asset: Asse
   const { euler, toQuat } = useStableEuler(`${node.id}:${bone ?? ''}`, rotation);
   const tone = useChannelTone(node.id, 'bones');
   const posed = Object.keys(node.bonePose).length;
-  const hasClip = !!node.playback.clip;
+  const hasClip = hasAnyClip(node);
 
   const pick = (name: string) => {
     if (!name) {

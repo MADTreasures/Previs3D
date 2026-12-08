@@ -65,7 +65,7 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
 | `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
 | `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
-| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung …) |
+| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden …) |
 | `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen |
 
 ### Prüfungen im Browser
@@ -89,7 +89,10 @@ Sicherung nach dem Neuladen der Seite.
 
 `npm run test:erweiterungen` prüft die Erweiterungen ab Version 0.2: Knochen importierter Modelle
 im Viewport anklicken und drehen (lokale und globale Achsen), Pose über einem laufenden Clip,
-Keyframes der Knochenpose, Gelenkzuordnung von Hand samt Wirkung auf den Pose-Export.
+Keyframes der Knochenpose, Gelenkzuordnung von Hand samt Wirkung auf den Pose-Export; im
+Kurveneditor Keyframes in Zeit und Wert ziehen und Übergänge formen (Editor und Export werten
+gleich aus); mehrere Clips mit Gewicht und Blenden mischen, bytegleiche Bilder nach Sprüngen auf
+der Timeline. Mit `PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
 
 Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
 bewusst nicht zu den Abhängigkeiten des Projekts, weil es nur für diese Prüfungen nötig ist:
@@ -145,7 +148,9 @@ three-Paket ausgeliefert.
 ## Stand
 
 Umgesetzt sind der statische Editor (Etappe 1) sowie Animation und Sequenzexport (Etappe 2).
-Seit Version 0.2 lassen sich importierte Skelette posieren und Gelenke von Hand zuordnen.
+Seit Version 0.2 lassen sich importierte Skelette posieren und Gelenke von Hand zuordnen; die
+Timeline hat einen Kurveneditor mit frei formbaren Übergängen, und mehrere Animationsclips eines
+Modells lassen sich überblenden.
 Ausstehend sind unter anderem FBX/OBJ-Import, Hand- und Gesichtspunkte, Konturen/Canny, ein
 Vorschauvideo und die direkte Verbindung zu ComfyUI. Die
 vollständige Liste samt bekannter Grenzen steht in

@@ -84,12 +84,40 @@ export function quatDot(a: Quat, b: Quat): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
 }
 
-/** Sphärische Interpolation auf dem kürzesten Weg (kein Umschlagen bei q und −q). */
+/**
+ * Sphärische Interpolation auf dem kürzesten Weg (kein Umschlagen bei q und −q).
+ * Für t außerhalb von 0 … 1 wird die Drehung auf demselben Bogen fortgesetzt (Ausholen, Überschwingen).
+ */
 export function quatSlerp(a: Quat, b: Quat, t: number): Quat {
+  if (t < 0 || t > 1) return quatSlerpUnclamped(a, b, t);
   _q1.set(a[0], a[1], a[2], a[3]);
   _q2.set(b[0], b[1], b[2], b[3]);
   _q1.slerp(_q2, t);
   return [_q1.x, _q1.y, _q1.z, _q1.w];
+}
+
+function quatSlerpUnclamped(a: Quat, b: Quat, t: number): Quat {
+  let bx = b[0];
+  let by = b[1];
+  let bz = b[2];
+  let bw = b[3];
+  let cos = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
+  if (cos < 0) {
+    cos = -cos;
+    bx = -bx;
+    by = -by;
+    bz = -bz;
+    bw = -bw;
+  }
+  let sa = 1 - t;
+  let sb = t;
+  if (cos < 0.999999) {
+    const theta = Math.acos(Math.min(1, cos));
+    const sin = Math.sin(theta);
+    sa = Math.sin((1 - t) * theta) / sin;
+    sb = Math.sin(t * theta) / sin;
+  }
+  return quatNormalize([a[0] * sa + bx * sb, a[1] * sa + by * sb, a[2] * sa + bz * sb, a[3] * sa + bw * sb]);
 }
 
 /** Winkel zwischen zwei Rotationen in Grad. */

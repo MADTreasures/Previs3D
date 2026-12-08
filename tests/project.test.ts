@@ -14,6 +14,7 @@ import {
 } from '../src/core/defaults';
 import { insertNode } from '../src/core/document';
 import { upsertKey } from '../src/core/animation/tracks';
+import { makeClipLayer, makePlayback } from '../src/core/animation/clips';
 import { getPresetPose } from '../src/core/figure/presets';
 import { ProjectFormatError, parseProject, serializeProject } from '../src/core/project/serialize';
 import { assetFileKey, packageFileName, readPackage, writePackage } from '../src/core/project/package';
@@ -69,7 +70,8 @@ function buildProject(): ProjectDoc {
   const asset = sampleAsset();
   doc.assets[asset.id] = asset;
   const instance = makeAssetInstance(asset);
-  instance.playback = { clip: 'Walk', start: 0.5, speed: 1.5, loop: false };
+  instance.playback = makePlayback({ clip: 'Walk', start: 0.5, speed: 1.5, loop: false, weight: 0.8, fadeOut: 0.25 });
+  instance.clipLayers = [makeClipLayer({ clip: 'Walk', start: 2, fadeIn: 0.4, duration: 1.5 })];
   insertNode(doc, instance);
 
   upsertKey(doc, cam.id, 'position', 0, [0, 1.5, 6], 'spline');

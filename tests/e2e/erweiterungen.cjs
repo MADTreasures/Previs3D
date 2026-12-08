@@ -521,10 +521,406 @@ async function rigs(page, h, check) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// 2. Kurveneditor und Überblenden mehrerer Animationsclips
+// ---------------------------------------------------------------------------------------------
+
+/** Lokale Drehung und Position eines Knochens einer Instanz, passend zum aktuellen Projektstand. */
+const knochenLokal = (page, id, name) =>
+  page.evaluate(
+    ([nodeId, bone]) => {
+      window.__abnahme.knochenWelt(nodeId, bone); // gleicht die 3D-Szene mit dem Projektstand ab
+      const o = window.__previs.controller.engine.sync.getObject(nodeId).getBone(bone);
+      return { q: [o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w], p: [o.position.x, o.position.y, o.position.z] };
+    },
+    [id, name],
+  );
+/**
+ * Winkel zwischen zwei Drehungen in Grad. Gerechnet über Differenz und Summe der normierten
+ * Quaternionen: Das bleibt auch bei nahezu gleichen Drehungen genau (anders als der Arkuskosinus
+ * des Skalarprodukts) und verträgt Quaternionen, die nur auf Float32-Genauigkeit normiert sind.
+ */
+const drehwinkel = (a, b) => {
+  const la = Math.hypot(a[0], a[1], a[2], a[3]) || 1;
+  const lb = Math.hypot(b[0], b[1], b[2], b[3]) || 1;
+  const n = a.map((v) => v / la);
+  let m = b.map((v) => v / lb);
+  if (n[0] * m[0] + n[1] * m[1] + n[2] * m[2] + n[3] * m[3] < 0) m = m.map((v) => -v);
+  const d = Math.hypot(n[0] - m[0], n[1] - m[1], n[2] - m[2], n[3] - m[3]);
+  const su = Math.hypot(n[0] + m[0], n[1] + m[1], n[2] + m[2], n[3] + m[3]);
+  return (4 * Math.atan2(d, su)) / GRAD;
+};
+const setzeFrame = (h, f) => h.ev((n) => window.__previs.store.setFrame(n), f);
+const mitte = async (locator) => {
+  const b = await locator.boundingBox();
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+};
+
+async function kurven(page, h, check) {
+  const spur = (id, kanal) =>
+    h.ev(
+      ([nodeId, channel]) => {
+        const s = window.__previs.store.useStore.getState();
+        const t = Object.values(s.doc.tracks).find((x) => x.nodeId === nodeId && x.channel === channel);
+        return t ? { id: t.id, keys: t.keys.map((k) => ({ id: k.id, frame: Math.round(k.time * s.doc.timeline.fps), value: k.value, interp: k.interp, ease: k.ease ?? null })) } : null;
+      },
+      [id, kanal],
+    );
+  const wertBei = (id, f) =>
+    h.ev(
+      ([nodeId, frame]) => {
+        const { store } = window.__previs;
+        store.setFrame(frame);
+        return JSON.parse(JSON.stringify(store.evaluatedDoc(store.useStore.getState()).nodes[nodeId].transform.position));
+      },
+      [id, f],
+    );
+  /** Abbildung der Kurvenfläche: Wert je Pixel und Lage der Nulllinie, aus den Angaben der Zeichenfläche. */
+  const flaeche = async () => {
+    const svg = h.tid('curve-svg');
+    const b = await svg.boundingBox();
+    const min = Number(await svg.getAttribute('data-min'));
+    const max = Number(await svg.getAttribute('data-max'));
+    const pxProEinheit = (b.height - 26) / (max - min);
+    return { b, min, max, pxProEinheit, wertBeiY: (y) => max - (y - b.y - 12) / pxProEinheit };
+  };
+  const key = (kurve, frame) => page.locator('[data-testid="curve-key"][data-curve="' + kurve + '"][data-frame="' + frame + '"]');
+
+  await neuesProjekt(h);
+  await h.tid('library-tab-shapes').click();
+  await h.tid('add-shape-box').click();
+  await h.wait(300);
+  const box = (await A(page, 'knoten')).find((n) => n.type === 'primitive').id;
+  await setzeFrame(h, 0);
+  await feld(h, 'pos-0', 0);
+  await h.tid('key-position').click();
+  await setzeFrame(h, 24);
+  await feld(h, 'pos-0', 2);
+  await h.tid('key-position').click();
+  await h.wait(150);
+  let t = await spur(box, 'position');
+  check('Zwei Positions-Keyframes über die Oberfläche gesetzt', !!t && t.keys.length === 2 && t.keys[0].value[0] === 0 && t.keys[1].value[0] === 2 && t.keys[1].frame === 24, JSON.stringify(t?.keys.map((k) => [k.frame, k.value[0]])));
+
+  // --- Kurvenansicht --------------------------------------------------------------------------------
+  await h.tid('tl-mode-curves').click();
+  await h.wait(300);
+  const pfade = await h.tid('curve-path').count();
+  const punkte = await h.tid('curve-key').count();
+  check('Die Kurvenansicht zeigt je Komponente eine Kurve mit ihren Keyframes', (await h.tid('curve-editor').count()) === 1 && pfade === 3 && punkte === 6, pfade + ' Kurven, ' + punkte + ' Keyframe-Punkte');
+  const kx = t.id + ':0';
+  let f = await flaeche();
+  const p0 = await mitte(key(kx, 0));
+  const p24 = await mitte(key(kx, 24));
+  check('Keyframes liegen an der Stelle ihres Werts und ihres Frames', Math.abs(f.wertBeiY(p0.y) - 0) < 0.03 && Math.abs(f.wertBeiY(p24.y) - 2) < 0.03 && p24.x > p0.x + 50, 'Frame 0: ' + f.wertBeiY(p0.y).toFixed(3) + ' m, Frame 24: ' + f.wertBeiY(p24.y).toFixed(3) + ' m');
+  const pxProFrame = (p24.x - p0.x) / 24;
+
+  // --- Keyframe in Zeit und Wert ziehen -------------------------------------------------------------
+  await zieheVonNach(page, h, p24, { x: p24.x + 3 * pxProFrame, y: p24.y - 30 });
+  t = await spur(box, 'position');
+  const erwartet = 2 + 30 / f.pxProEinheit;
+  check(
+    'Ziehen im Kurveneditor verschiebt den Keyframe in der Zeit (ganze Frames) und ändert seinen Wert',
+    t.keys[1].frame === 27 && Math.abs(t.keys[1].value[0] - erwartet) < 0.02 && t.keys[1].value[1] === t.keys[0].value[1],
+    'Frame 24 → ' + t.keys[1].frame + ', X 2,000 → ' + t.keys[1].value[0].toFixed(3) + ' m (erwartet ' + erwartet.toFixed(3) + ')',
+  );
+  await h.tid('undo').click();
+  await h.wait(200);
+  t = await spur(box, 'position');
+  check('Rückgängig nimmt das Ziehen in einem Schritt zurück', t.keys[1].frame === 24 && t.keys[1].value[0] === 2);
+
+  // --- Übergang mit den Anfassern formen ------------------------------------------------------------
+  const vorher12 = (await wertBei(box, 12))[0];
+  await page.mouse.click(p0.x, p0.y);
+  await h.wait(250);
+  const gewaehlt = await h.ev(() => window.__previs.store.useStore.getState().selectedKeys);
+  const anfasser = h.tid('curve-handle');
+  check('Der gewählte Keyframe zeigt zwei Anfasser für den Übergang zum nächsten', gewaehlt.join() === t.keys[0].id && (await anfasser.count()) === 2, (await anfasser.count()) + ' Anfasser');
+  f = await flaeche();
+  const a1 = await mitte(anfasser.nth(0));
+  const segment = p24.x - p0.x;
+  await zieheVonNach(page, h, a1, { x: a1.x + 0.4 * segment, y: a1.y });
+  t = await spur(box, 'position');
+  const ease = t.keys[0].ease ?? [0, 0, 0, 0];
+  const nachher12 = (await wertBei(box, 12))[0];
+  check(
+    'Ziehen am ersten Anfasser macht aus dem Übergang eine frei geformte Kurve',
+    t.keys[0].interp === 'bezier' && Math.abs(ease[0] - (1 / 3 + 0.4)) < 0.03 && Math.abs(ease[1]) < 0.06 && Math.abs(ease[2] - 2 / 3) < 1e-6 && ease[3] === 1,
+    'Verlauf ' + ease.map((v) => v.toFixed(3)).join(' / '),
+  );
+  check('Der geformte Übergang wirkt auf die Bewegung (späteres Anfahren)', Math.abs(vorher12 - 1) < 1e-9 && nachher12 < 0.8 && nachher12 > 0, 'X bei Frame 12: ' + vorher12.toFixed(3) + ' → ' + nachher12.toFixed(3) + ' m');
+  await h.tid('undo').click();
+  await h.wait(150);
+  t = await spur(box, 'position');
+  check('Auch das Formen ist ein einzelner Schritt im Verlauf', t.keys[0].interp === 'smooth' && t.keys[0].ease === null);
+
+  // --- Verlaufsvorlagen -----------------------------------------------------------------------------
+  await page.mouse.click(p0.x, p0.y);
+  await h.wait(200);
+  await h.tid('tl-ease').selectOption('overshoot');
+  await h.wait(200);
+  t = await spur(box, 'position');
+  let max = 0;
+  for (let i = 1; i < 24; i++) max = Math.max(max, (await wertBei(box, i))[0]);
+  check('Die Vorlage „Überschwingen“ lässt den Wert über das Ziel hinausgehen', t.keys[0].interp === 'bezier' && max > 2.03 && Math.abs((await wertBei(box, 24))[0] - 2) < 1e-9, 'größter Wert ' + max.toFixed(3) + ' m bei Ziel 2,000 m');
+  check('Die Auswahlfelder zeigen Übergang „Kurve“ und die gewählte Vorlage', (await h.tid('tl-interp').inputValue()) === 'bezier' && (await h.tid('tl-ease').inputValue()) === 'overshoot');
+  await h.tid('tl-mode-tracks').click();
+  await h.wait(200);
+  const marke = await page.locator('[data-testid="keyframe"][data-frame="0"]').first().getAttribute('class');
+  check('In der Spuransicht trägt der Keyframe die Kennzeichnung „Kurve“', /interp-bezier/.test(marke ?? ''), marke ?? '');
+  await h.tid('tl-interp').selectOption('linear');
+  await h.wait(150);
+  t = await spur(box, 'position');
+  check('Zurück auf „Linear“ entfernt den geformten Verlauf', t.keys[0].interp === 'linear' && t.keys[0].ease === null && Math.abs((await wertBei(box, 12))[0] - 1) < 1e-9);
+
+  // --- Kurven ein- und ausblenden ------------------------------------------------------------------
+  await setzeFrame(h, 0);
+  await h.tid('key-rotation').click();
+  await setzeFrame(h, 24);
+  await feld(h, 'rot-1', 90);
+  await h.tid('key-rotation').click();
+  await h.tid('tl-mode-curves').click();
+  await h.wait(250);
+  const alle = await h.tid('curve-path').count();
+  await page.locator('[data-testid="curve-solo"][data-channel="rotation"]').click();
+  await h.wait(150);
+  const solo = await h.tid('curve-path').count();
+  await page.locator('[data-testid="curve-toggle"]').nth(3).click();
+  await h.wait(150);
+  const ohneEine = await h.tid('curve-path').count();
+  check('Kanäle lassen sich einzeln zeigen, Komponenten ein- und ausblenden', alle === 6 && solo === 3 && ohneEine === 2, alle + ' → ' + solo + ' → ' + ohneEine + ' Kurven');
+  const rot = await spur(box, 'rotation');
+  const ry = rot.id + ':1';
+  f = await flaeche();
+  const r24 = await mitte(key(ry, 24));
+  check('Drehungen erscheinen als Winkel in Grad', Math.abs(f.wertBeiY(r24.y) - 90) < 1.5, 'Y bei Frame 24: ' + f.wertBeiY(r24.y).toFixed(1) + '°');
+  await zieheVonNach(page, h, r24, { x: r24.x, y: r24.y + 40 });
+  const rotNeu = await spur(box, 'rotation');
+  const q = rotNeu.keys[1].value;
+  const yGrad = (2 * Math.atan2(q[1], q[3])) / GRAD;
+  check('Ziehen an einer Drehkurve ändert den Winkel des Keyframes', Math.abs(yGrad - (90 - 40 / f.pxProEinheit)) < 1.5 && Math.abs(q[0]) < 1e-6 && Math.abs(q[2]) < 1e-6, '90,0° → ' + yGrad.toFixed(1) + '°');
+
+  // --- Pose als Verlaufskurve -----------------------------------------------------------------------
+  await h.tid('tl-mode-tracks').click();
+  await h.tid('library-tab-figures').click();
+  await h.tid('add-figure-stand').click();
+  await h.wait(300);
+  const fig = (await A(page, 'knoten')).find((n) => n.type === 'figure').id;
+  await zeile(page, fig).click();
+  await h.wait(200);
+  await setzeFrame(h, 0);
+  await h.tid('key-pose').click();
+  await setzeFrame(h, 24);
+  await h.tid('preset-tpose').click();
+  await h.wait(150);
+  await h.tid('key-pose').click();
+  await h.wait(150);
+  await h.tid('tl-mode-curves').click();
+  await h.wait(250);
+  const pose = await spur(fig, 'pose');
+  const kp = pose.id + ':0';
+  check('Eine Pose-Spur erscheint als Verlaufskurve von Keyframe zu Keyframe', (await h.tid('curve-path').count()) === 1 && (await key(kp, 0).getAttribute('data-value')) === '0' && (await key(kp, 24).getAttribute('data-value')) === '1');
+  const k0 = await mitte(key(kp, 0));
+  const k24 = await mitte(key(kp, 24));
+  const armBei = async (frame) => {
+    await setzeFrame(h, frame);
+    const g = await A(page, 'gelenkeWelt', fig);
+    return g.hand_l[1];
+  };
+  const weich6 = await armBei(6);
+  await page.mouse.click(k0.x, k0.y);
+  await h.wait(250);
+  const a2 = await mitte(h.tid('curve-handle').nth(1));
+  await zieheVonNach(page, h, a2, { x: a2.x - 0.5 * (k24.x - k0.x), y: a2.y });
+  const poseNeu = await spur(fig, 'pose');
+  const hoehe0 = await armBei(0);
+  const hoehe6 = await armBei(6);
+  const hoehe24 = await armBei(24);
+  // Der Arm schwenkt auf einem Bogen nach oben; verglichen wird deshalb mit dem weichen Standardübergang.
+  check(
+    'Auch Posen-Übergänge lassen sich formen: Mit früh ansteigendem Verlauf ist die Hand nach einem Viertel der Zeit deutlich weiter gehoben als beim weichen Übergang',
+    poseNeu.keys[0].interp === 'bezier' && Math.abs(poseNeu.keys[0].ease[2] - (2 / 3 - 0.5)) < 0.03 && hoehe24 - hoehe0 > 0.3 && weich6 - hoehe0 > 0.002 && hoehe6 - hoehe0 > 2.5 * (weich6 - hoehe0),
+    'Verlauf ' + poseNeu.keys[0].ease.map((v) => v.toFixed(2)).join(' / ') + '; Handhöhe Frame 0/6/24: ' + [hoehe0, hoehe6, hoehe24].map((v) => v.toFixed(3)).join(' / ') + ' m, weich bei Frame 6: ' + weich6.toFixed(3) + ' m',
+  );
+  await zieheVonNach(page, h, k24, { x: k24.x, y: k24.y + 40 });
+  const poseFest = await spur(fig, 'pose');
+  check('Der Wert einer Pose lässt sich in der Kurve nicht verziehen (nur der Zeitpunkt)', JSON.stringify(poseFest.keys[1].value) === JSON.stringify(poseNeu.keys[1].value) && poseFest.keys[1].frame === 24);
+  await h.tid('tl-mode-tracks').click();
+
+  // --- Export verwendet denselben Verlauf -----------------------------------------------------------
+  const cam = (await A(page, 'knoten')).find((n) => n.type === 'camera').id;
+  await h.ev((id) => {
+    const { store } = window.__previs;
+    const node = store.useStore.getState().doc.nodes[id];
+    const p = node.transform.position;
+    store.select([id]);
+    store.setFrame(0);
+    store.addKeyframes([id], ['position']);
+    store.setFrame(24);
+    store.writeChannel('Kamera verschieben', id, 'position', [p[0] + 1, p[1], p[2]]);
+    store.addKeyframes([id], ['position']);
+    const t = Object.values(store.useStore.getState().doc.tracks).find((x) => x.nodeId === id && x.channel === 'position');
+    store.setKeysEase([t.keys[0].id], [0.3, 0, 0.5, 1.5]);
+  }, cam);
+  const ex = await h.exportiere({ range: { mode: 'custom', startFrame: 0, endFrame: 24 }, passes: { rgb: false, depth: true, pose: false, mask: false, normal: false, objectId: false } }, { width: 96, height: 54 });
+  const meta = JSON.parse(Buffer.from(ex.files['metadata.json'], 'base64').toString('utf8'));
+  const xs = meta.camera.frames.map((c) => c.position[0]);
+  const editor = [];
+  for (let i = 0; i <= 24; i++) editor.push((await wertBei(cam, i))[0]);
+  const abw = Math.max(...xs.map((x, i) => Math.abs(x - editor[i])));
+  check(
+    'Der Export wertet geformte Übergänge genauso aus wie der Editor (Kamerafahrt mit Überschwingen)',
+    xs.length === 25 && abw < 1e-5 && Math.max(...xs) > xs[24] + 0.02,
+    xs.length + ' Frames, größte Abweichung ' + abw.toExponential(1) + ' m, Überschwingen um ' + (Math.max(...xs) - xs[24]).toFixed(3) + ' m',
+  );
+}
+
+async function clips(page, h, check) {
+  const K = (n) => 'mixamorig' + n;
+  await neuesProjekt(h);
+  const e = await ablegen(page, h, [path.join(BEISPIELE, 'blockfigur.glb')]);
+  const id = e.instanzen[0].id;
+  await zeile(page, id).click();
+  await h.wait(200);
+  const daten = async () => {
+    const n = await A(page, 'knotenDaten', id);
+    return { basis: n.playback, ebenen: n.clipLayers };
+  };
+
+  // Bezugswerte: jeder Clip für sich allein
+  await h.tid('clip-select').selectOption('Winken');
+  await h.wait(150);
+  const winken = {};
+  for (const f of [0, 6, 12, 18, 21]) {
+    await setzeFrame(h, f);
+    winken[f] = (await knochenLokal(page, id, K('RightArm'))).q;
+  }
+  await h.tid('clip-select').selectOption('Kniebeuge');
+  await h.wait(150);
+  const beuge = {};
+  for (const f of [0, 12, 24, 30, 36, 42, 45, 48]) {
+    await setzeFrame(h, f);
+    beuge[f] = { arm: (await knochenLokal(page, id, K('RightArm'))).q, becken: (await knochenLokal(page, id, K('Hips'))).p, bein: (await knochenLokal(page, id, K('LeftUpLeg'))).q, kopf: (await knochenLokal(page, id, K('Head'))).q };
+  }
+  check('Grundclip „Kniebeuge“ bewegt Becken, Beine und Arme', beuge[12].becken[1] < beuge[0].becken[1] - 0.1 && drehwinkel(beuge[12].bein, beuge[0].bein) > 20);
+
+  // --- Zweiten Clip darüberlegen ------------------------------------------------------------------
+  await setzeFrame(h, 24);
+  await h.tid('clip-add-layer').click();
+  await h.wait(200);
+  let d = await daten();
+  check('„Clip überblenden“ legt einen zweiten Clip am aktuellen Zeitpunkt über den Grundclip', d.ebenen.length === 1 && d.ebenen[0].clip === 'Winken' && Math.abs(d.ebenen[0].start - 1) < 1e-9 && d.ebenen[0].fadeIn > 0 && (await h.tid('layer-0-select').inputValue()) === 'Winken', JSON.stringify(d.ebenen[0]));
+  await feld(h, 'layer-0-fadein', '0,5');
+  d = await daten();
+  check('Einblendzeit eingestellt', Math.abs(d.ebenen[0].fadeIn - 0.5) < 1e-9);
+
+  const stand = async (f) => {
+    await setzeFrame(h, f);
+    return { arm: (await knochenLokal(page, id, K('RightArm'))).q, becken: (await knochenLokal(page, id, K('Hips'))).p, bein: (await knochenLokal(page, id, K('LeftUpLeg'))).q, kopf: (await knochenLokal(page, id, K('Head'))).q };
+  };
+  const vor = await stand(12);
+  check('Vor seiner Startzeit wirkt der zweite Clip nicht', drehwinkel(vor.arm, beuge[12].arm) < 1e-4 && Math.abs(vor.becken[1] - beuge[12].becken[1]) < 1e-9);
+  // Mitte der Einblendzeit: Timeline 1,25 s = Frame 30; Winken lokal 0,25 s = Frame 6
+  const mitteBlende = await stand(30);
+  const gesamt = drehwinkel(beuge[30].arm, winken[6]);
+  check(
+    'In der Mitte der Einblendzeit liegt der Arm genau zwischen beiden Clips',
+    gesamt > 20 && Math.abs(drehwinkel(mitteBlende.arm, beuge[30].arm) - gesamt / 2) < 0.05 && Math.abs(drehwinkel(mitteBlende.arm, winken[6]) - gesamt / 2) < 0.05,
+    'Abstand der Clips ' + gesamt.toFixed(2) + '°, zum Grundclip ' + drehwinkel(mitteBlende.arm, beuge[30].arm).toFixed(2) + '°, zum zweiten Clip ' + drehwinkel(mitteBlende.arm, winken[6]).toFixed(2) + '°',
+  );
+  // Nach der Einblendzeit: Timeline 1,5 s = Frame 36; Winken lokal 0,5 s = Frame 12
+  const nach = await stand(36);
+  check('Nach der Einblendzeit bestimmt der zweite Clip den Arm vollständig', drehwinkel(nach.arm, winken[12]) < 1e-3, drehwinkel(nach.arm, winken[12]).toExponential(1) + '°');
+  check(
+    'Knochen, die der zweite Clip nicht bewegt, folgen weiter dem Grundclip (Becken und Beine der Kniebeuge)',
+    Math.abs(nach.becken[1] - beuge[36].becken[1]) < 1e-9 && drehwinkel(nach.bein, beuge[36].bein) < 1e-4 && Math.abs(mitteBlende.becken[1] - beuge[30].becken[1]) < 1e-9,
+    'Beckenhöhe ' + nach.becken[1].toFixed(4) + ' m wie im Grundclip',
+  );
+
+  // --- Gewicht ------------------------------------------------------------------------------------
+  await h.ev((nodeId) => window.__previs.store.updateNode(nodeId, 'Gewicht', (n) => { n.clipLayers[0].weight = 0.5; }), id);
+  const halb = await stand(36);
+  const gesamt36 = drehwinkel(beuge[36].arm, winken[12]);
+  check('Gewicht 0,5 mischt beide Clips dauerhaft zur Hälfte', Math.abs(drehwinkel(halb.arm, beuge[36].arm) - gesamt36 / 2) < 0.05, drehwinkel(halb.arm, beuge[36].arm).toFixed(2) + '° von ' + gesamt36.toFixed(2) + '°');
+  await h.ev((nodeId) => window.__previs.store.updateNode(nodeId, 'Gewicht', (n) => { n.clipLayers[0].weight = 1; }), id);
+
+  // --- Timeline: Balken je Clip, verschiebbar -----------------------------------------------------
+  const balken = h.tid('clip-bar');
+  check('Die Timeline zeigt je Clip einen Balken', (await balken.count()) === 2 && (await balken.nth(1).getAttribute('data-layer')) === '1');
+  const b1 = await balken.nth(1).boundingBox();
+  const lineal = await h.tid('ruler').boundingBox();
+  const frames = await h.ev(() => { const t = window.__previs.store.useStore.getState().doc.timeline; return Math.round(t.duration * t.fps); });
+  const pxProFrame = (lineal.width - 28) / (frames - 1);
+  await zieheVonNach(page, h, { x: b1.x + 30, y: b1.y + b1.height / 2 }, { x: b1.x + 30 + 12 * pxProFrame, y: b1.y + b1.height / 2 });
+  d = await daten();
+  check('Ziehen am Balken verschiebt den Clip auf der Timeline', Math.abs(d.ebenen[0].start - 1.5) < 1e-6, 'Start 1,000 s → ' + d.ebenen[0].start.toFixed(3) + ' s');
+  await h.tid('undo').click();
+  await h.wait(150);
+  d = await daten();
+  check('Das Verschieben lässt sich zurücknehmen', Math.abs(d.ebenen[0].start - 1) < 1e-9);
+
+  // --- Dauer und Ausblenden -----------------------------------------------------------------------
+  await page.locator('label.toggle', { has: page.locator('[data-testid="layer-0-limit"]') }).click();
+  await h.wait(150);
+  await feld(h, 'layer-0-duration', 1);
+  await feld(h, 'layer-0-fadeout', '0,25');
+  d = await daten();
+  check('Dauer und Ausblendzeit eingestellt', d.ebenen[0].duration === 1 && Math.abs(d.ebenen[0].fadeOut - 0.25) < 1e-9, JSON.stringify(d.ebenen[0]));
+  const ende = await stand(48);
+  check('Nach Dauer und Ausblenden übernimmt wieder der Grundclip', drehwinkel(ende.arm, beuge[48].arm) < 1e-4 && drehwinkel(ende.kopf, beuge[48].kopf) < 1e-4, 'Arm ' + drehwinkel(ende.arm, beuge[48].arm).toExponential(1) + '°, Kopf ' + drehwinkel(ende.kopf, beuge[48].kopf).toExponential(1) + '°');
+  // Mitten im Ausblenden: Timeline 1,875 s = Frame 45, halbe Ausblendzeit → Gewicht 0,5; Winken lokal Frame 21
+  const aus = await stand(45);
+  const gesamt45 = drehwinkel(beuge[45].arm, winken[21]);
+  check('In der Mitte der Ausblendzeit liegt der Arm wieder genau zwischen beiden Clips', gesamt45 > 5 && Math.abs(drehwinkel(aus.arm, beuge[45].arm) - gesamt45 / 2) < 0.05, drehwinkel(aus.arm, beuge[45].arm).toFixed(2) + '° von ' + gesamt45.toFixed(2) + '°');
+
+  // --- Wiederholbarkeit und Export ----------------------------------------------------------------
+  const bild = async () => {
+    const ex = await h.exportiere({ range: { mode: 'current' }, passes: { rgb: true, depth: false, pose: true, mask: false, normal: false, objectId: false }, pose: { includeMappedAssets: true, writeJson: true } }, { width: 320, height: 180 });
+    return Object.fromEntries(Object.entries(ex.files).filter(([n]) => n.endsWith('.png') || n.endsWith('.json')).filter(([n]) => n !== 'metadata.json').map(([n, v]) => [n, H.pruefsumme(v)]));
+  };
+  await setzeFrame(h, 30);
+  const erst = await bild();
+  await setzeFrame(h, 5);
+  await setzeFrame(h, 44);
+  await setzeFrame(h, 30);
+  const zweit = await bild();
+  check('Derselbe Frame liefert nach Sprüngen auf der Timeline bytegleiche Bilder (RGB, Pose)', Object.keys(erst).length >= 2 && JSON.stringify(erst) === JSON.stringify(zweit), Object.keys(erst).join(', '));
+
+  // --- Speichern und Öffnen -----------------------------------------------------------------------
+  const vorher = await A(page, 'dokument');
+  const paket = await h.ev(async () => {
+    const { blob } = await window.__previs.project.buildProjectPackage();
+    const u8 = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(bin);
+  });
+  await neuesProjekt(h);
+  await h.ev(async (b64) => window.__previs.project.openProjectData(Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)), 'Clip-Test'), paket);
+  await h.wait(500);
+  await A(page, 'assetStatus');
+  const diff = H.vergleiche(vorher, await A(page, 'dokument'));
+  check('Speichern und Öffnen erhält die Clip-Ebenen samt Gewicht, Blenden und Dauer', diff.length === 0, diff.slice(0, 3).join('; '));
+  const wieder = await stand(30);
+  check('Nach dem Öffnen ergibt die Mischung dieselbe Haltung', drehwinkel(wieder.arm, mitteBlende.arm) < 1e-4 && drehwinkel(wieder.bein, beuge[30].bein) < 1e-4, 'Arm ' + drehwinkel(wieder.arm, mitteBlende.arm).toExponential(1) + '°, Bein ' + drehwinkel(wieder.bein, beuge[30].bein).toExponential(1) + '°');
+
+  // --- Entfernen ----------------------------------------------------------------------------------
+  await zeile(page, id).click();
+  await h.wait(200);
+  await h.tid('layer-0-remove').click();
+  await h.wait(150);
+  d = await daten();
+  const allein = await stand(36);
+  check('Nach dem Entfernen des zweiten Clips läuft wieder nur der Grundclip', d.ebenen.length === 0 && drehwinkel(allein.arm, beuge[36].arm) < 1e-4 && (await h.tid('clip-bar').count()) === 1);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Ablauf
 // ---------------------------------------------------------------------------------------------
 
-const ABSCHNITTE = [{ titel: 'Importierte Skelette posieren, Gelenke von Hand zuordnen', lauf: rigs }].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
+const ABSCHNITTE = [
+  { titel: 'Importierte Skelette posieren, Gelenke von Hand zuordnen', lauf: rigs },
+  { titel: 'Kurveneditor: Wertverlauf bearbeiten, Übergänge formen', lauf: kurven },
+  { titel: 'Animationsclips überblenden', lauf: clips },
+].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
 
 async function main() {
   const playwright = H.ladePlaywright();

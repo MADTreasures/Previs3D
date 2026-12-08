@@ -133,6 +133,15 @@ Unterstützt werden **GLB** (alles in einer Datei) und **glTF** (`.gltf` mit `.b
 - **Animationsclips:** Unter **Animationsclip** Clip, Startzeit, Tempo und Wiederholung wählen.
   Der Clip bewegt die Knochen des Modells; Position, Drehung und Skalierung des Objekts kommen aus
   dem Editor bzw. aus Keyframes. Beides überschreibt sich nicht.
+- **Clips überblenden:** **Clip überblenden** legt einen weiteren Clip über den Grundclip; er
+  beginnt am aktuellen Zeitpunkt. Jeder Clip hat ein **Gewicht** (1 = bestimmt die Bewegung
+  vollständig), Zeiten für das **Ein- und Ausblenden** und auf Wunsch eine begrenzte **Dauer**.
+  Ein Clip überschreibt nur die Knochen, die er selbst bewegt: Ein Winken über einer Kniebeuge
+  bewegt Arm und Kopf, Becken und Beine folgen weiter der Kniebeuge. Die Pfeile ändern die
+  Reihenfolge – der oberste Clip wirkt zuletzt. In der Timeline erscheint je Clip ein Balken, die
+  Blenden als Verlauf an seinen Enden; Ziehen am Balken verschiebt die Startzeit. Bis zu sechs
+  Clips über dem Grundclip. Ohne Ausblendzeit und Dauer hält ein einmal abgespielter Clip sein
+  letztes Bild.
 - **Skelett posieren:** Modell wählen und **P** drücken (oder doppelklicken): Alle Knochen
   erscheinen als Punkte. Einen Punkt anklicken und am Ring drehen – oder rechts unter **Pose** den
   Knochen aus der Liste wählen und Winkel eingeben. **L** wechselt zwischen den eigenen Achsen des
@@ -221,12 +230,30 @@ Die Timeline unten zeigt für jedes animierte Objekt eine Zeile mit seinen Keyfr
 - **Keyframes bearbeiten:** anklicken (Umschalt für mehrere), ziehen zum Verschieben,
   **Strg + C / Strg + V** kopiert sie an den aktuellen Frame, **Entf** löscht sie.
 - **Übergang:** Für gewählte Keyframes lässt sich die Art des Übergangs zum nächsten Keyframe
-  wählen – linear (gleichmäßig), weich (anfahren/abbremsen), fließend (ohne Halt) oder halten
-  (Sprung). Drehungen werden immer auf dem kürzesten Weg ohne Sprünge überblendet.
+  wählen – linear (gleichmäßig), weich (anfahren/abbremsen), fließend (ohne Halt), halten
+  (Sprung) oder Kurve (frei formbar). Drehungen werden immer auf dem kürzesten Weg ohne Sprünge
+  überblendet.
+- **Verlauf:** Das Feld daneben gibt dem Übergang eine fertige Form: gleichmäßig, weich, sanft
+  anfahren, sanft abbremsen, stark weich, Überschwingen (über das Ziel hinaus und zurück) oder
+  Ausholen (erst ein Stück in die Gegenrichtung). Der Übergang wird dabei zur „Kurve“.
+- **Kurveneditor:** Die beiden Schaltflächen links neben „Kopieren“ wechseln zwischen **Spuren**
+  und **Kurven**. Die Kurvenansicht zeigt für die gewählten Objekte (ohne Auswahl für alle
+  animierten) den Verlauf jedes Werts über die Zeit: Position, Skalierung, Zielpunkt in Metern
+  bzw. als Faktor, Drehungen als Winkel um X, Y und Z in Grad, Sichtfeld und Lichtstärke.
+  - Einen Keyframe-Punkt **ziehen**: waagerecht ändert den Zeitpunkt (ganze Frames), senkrecht den
+    Wert. **Umschalt** hält die Bewegung auf einer Achse.
+  - Ein **angeklickter** Keyframe zeigt zwei Anfasser. Sie formen den Übergang bis zum nächsten
+    Keyframe – steiler Beginn, spätes Abbremsen, Überschwingen. Das gilt für alle Werte des
+    Keyframes gemeinsam.
+  - Links lassen sich einzelne Kurven ein- und ausblenden; ein Klick auf den Kanalnamen zeigt nur
+    dessen Kurven.
+  - Posen (und Knochenposen importierter Modelle) erscheinen als **Verlauf** von Keyframe zu
+    Keyframe: Der Zeitpunkt und die Form des Übergangs lassen sich ändern, der Wert selbst nicht.
+  - Klick in die freie Fläche setzt den Zeitpunkt. Jedes Ziehen ist ein Schritt für „Rückgängig“.
 
 Animierbar sind Position, Drehung und Skalierung jedes Objekts, die Pose von Figuren, bei Kameras
 zusätzlich Zielpunkt und Sichtfeld, bei Lichtern die Stärke. Clips importierter Modelle laufen
-nach ihrer eigenen Zeitsteuerung mit (Abschnitt 5).
+nach ihrer eigenen Zeitsteuerung mit und lassen sich überblenden (Abschnitt 5).
 
 ## 9. Exportieren
 

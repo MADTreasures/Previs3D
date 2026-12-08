@@ -87,9 +87,18 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Sichtbare Keyframes; setzen, verschieben, kopieren, löschen; manueller Modus und Auto-Key.
 - Animierbar: Position, Drehung und Skalierung von Objekten, Posen und einzelne Gelenke,
   Kameraposition und -ausrichtung, Sichtfeld, Lichtstärke.
-- Übergänge linear, weich, fließend und halten; Drehungen werden ohne Sprünge überblendet.
+- Übergänge linear, weich, fließend, halten und frei geformte Kurve; Drehungen werden ohne
+  Sprünge überblendet.
+- Kurveneditor als zweite Ansicht der Timeline: Wertverlauf je Komponente (Drehungen als Winkel
+  in Grad), Keyframes in Zeit und Wert ziehen, Übergänge mit zwei Anfassern formen (auch mit
+  Überschwingen), fertige Verlaufsvorlagen, Kurven einzeln ein- und ausblenden. Posen erscheinen
+  als Verlauf von Keyframe zu Keyframe.
 - Animationsclips importierter Modelle: Clip, Startzeit, Tempo, Schleife. Der Clip bewegt die
   Knochen, Keyframes bewegen das Objekt als Ganzes.
+- Mehrere Clips je Instanz überblenden: bis zu sechs Clips über dem Grundclip, je mit Gewicht,
+  Ein- und Ausblendzeit und begrenzbarer Dauer; ein Clip überschreibt nur die Knochen, die er
+  bewegt. Clip-Balken in der Timeline, per Ziehen verschiebbar. Die Mischung wird für jeden Frame
+  neu aus den Clips berechnet (kein Aufsummieren, unabhängig von der Abspielreihenfolge).
 - Vorschau und Export werten dieselbe Funktion am exakten Zeitpunkt jedes Frames aus.
 
 ### Referenz-Export
@@ -125,7 +134,6 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 | Mehrere Kameras in einem Exportlauf | Ein Lauf verwendet eine Kamera; für weitere Kameras erneut exportieren. |
 | Vorschauvideo (WebM/MP4) | Nur PNG-Folgen. |
 | Direkte Verbindung zu ComfyUI | Übergabe über Dateien, siehe [COMFYUI.md](COMFYUI.md). |
-| Kurveneditor, Überblenden mehrerer Clips | Übergänge je Keyframe wählbar; ein Clip je Instanz. |
 | Schärfentiefe und weitere Bildeffekte | Nicht enthalten. |
 
 ## 3. Bekannte Grenzen

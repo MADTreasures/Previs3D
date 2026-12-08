@@ -165,9 +165,10 @@ const FEATURES: { area: string; items: [Status, string, string?][] }[] = [
     items: [
       ['ok', 'Timeline mit Keyframes für Position, Drehung, Skalierung, Pose, Kamera, Sichtfeld, Lichtstärke'],
       ['ok', 'Manueller Modus und Auto-Key, Keyframes verschieben/kopieren/löschen'],
-      ['ok', 'Übergänge: linear, weich, fließend, halten'],
+      ['ok', 'Übergänge: linear, weich, fließend, halten, frei geformte Kurve', 'mit Verlaufsvorlagen wie Überschwingen und Ausholen'],
+      ['ok', 'Kurveneditor', 'Wertverlauf je Komponente; Keyframes in Zeit und Wert ziehen, Übergänge mit Anfassern formen'],
       ['ok', 'Animationsclips importierter Modelle', 'Clip, Startzeit, Tempo, Schleife – exakt pro Frame ausgewertet'],
-      ['pending', 'Kurveneditor, Überblenden mehrerer Clips'],
+      ['ok', 'Mehrere Clips überblenden', 'bis zu sechs Clips über dem Grundclip mit Gewicht, Ein-/Ausblenden und Dauer; je Knochen gemischt'],
     ],
   },
   {

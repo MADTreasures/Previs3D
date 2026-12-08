@@ -1,7 +1,5 @@
 import {
-  AnimationAction,
   AnimationClip,
-  AnimationMixer,
   Box3,
   BufferGeometry,
   Camera,
@@ -38,7 +36,8 @@ import type {
 } from '../core/types';
 import { DEG, lookAtQuat, toQuaternion } from '../core/math';
 import { FigureSkeleton } from '../core/figure/skeleton';
-import { clipLocalTime } from '../core/timeline';
+import { resolveClips } from '../core/animation/clips';
+import { ClipMixer } from './clipMixer';
 import { applyMaterialSpec, createMaterial } from './materials';
 import { acquireFigureParts, figureGeometryKey, releaseFigureParts } from './figure/mannequin';
 import { buildPrimitiveGeometry, buildPropGeometry } from './geometry/shapes';
@@ -270,10 +269,8 @@ export class AssetObject extends NodeObject<AssetNode> {
   template: AssetTemplate | null = null;
   instance: Object3D | null = null;
   private record: AssetRecord | undefined;
-  private mixer: AnimationMixer | null = null;
-  private action: AnimationAction | null = null;
-  private clipName: string | null = null;
-  private lastClipTime = NaN;
+  private mixer: ClipMixer | null = null;
+  private clipDurations: Map<string, number> | null = null;
   private bones: Map<string, Object3D> | null = null;
   /** Knochen mit manueller Zusatzdrehung → ihre Grundlage (Ruhepose bzw. Clip) vor der Zusatzdrehung. */
   private readonly posed = new Map<Object3D, Quaternion>();
@@ -309,7 +306,10 @@ export class AssetObject extends NodeObject<AssetNode> {
           if ((o as Mesh).isMesh) useThinSurfaceShadows(o as Mesh);
         });
         this.fix.add(this.instance);
-        if (template.clips.length > 0) this.mixer = new AnimationMixer(this.instance);
+        if (template.clips.length > 0) {
+          this.mixer = new ClipMixer(this.instance, template.clips);
+          this.clipDurations = new Map(template.clips.map((c) => [c.name, c.duration]));
+        }
         rebuilt = true;
       }
     }
@@ -326,13 +326,12 @@ export class AssetObject extends NodeObject<AssetNode> {
         }
       });
     }
-    this.lastClipTime = NaN;
   }
 
   override tick(ctx: SyncContext): void {
     if (!this.instance) return;
-    // Zusatzdrehungen des letzten Abgleichs zurücknehmen: Der Mixer sieht stets die unveränderte
-    // Grundlage (Ruhepose bzw. Clip) und merkt sich nie eine bereits posierte Ruhestellung.
+    // Zusatzdrehungen des letzten Abgleichs zurücknehmen: Die Clips arbeiten stets auf der
+    // unveränderten Grundlage (Ruhepose bzw. Clip-Mischung), nie auf einer bereits posierten Stellung.
     for (const [bone, base] of this.posed) bone.quaternion.copy(base);
     this.posed.clear();
     this.evaluateClip(ctx.time);
@@ -346,24 +345,11 @@ export class AssetObject extends NodeObject<AssetNode> {
     }
   }
 
+  /** Mischt die Clip-Ebenen der Instanz für den exakten Zeitpunkt; nichts wird fortlaufend abgespielt. */
   private evaluateClip(time: number): void {
-    if (!this.mixer || !this.template) return;
-    const playback = this.node.playback;
-    const clip = playback.clip ? (this.template.clips.find((c) => c.name === playback.clip) ?? null) : null;
-    if ((clip?.name ?? null) !== this.clipName) {
-      this.mixer.stopAllAction();
-      this.action = clip ? this.mixer.clipAction(clip) : null;
-      this.action?.play();
-      this.clipName = clip?.name ?? null;
-      this.lastClipTime = NaN;
-    }
-    if (!this.action || !clip) return;
-    // Der Clip wird stets für einen exakten Zeitpunkt ausgewertet, nie fortlaufend abgespielt.
-    const local = clipLocalTime(playback, clip.duration, time);
-    if (local === this.lastClipTime) return;
-    this.lastClipTime = local;
-    this.action.time = local;
-    this.mixer.update(0);
+    if (!this.mixer || !this.clipDurations) return;
+    const durations = this.clipDurations;
+    this.mixer.apply(resolveClips(this.node, (clip) => durations.get(clip), time));
   }
 
   /** Knochen der Instanz nach Namen (für Pose-Export zugeordneter Humanoid-Rigs). */
@@ -411,13 +397,8 @@ export class AssetObject extends NodeObject<AssetNode> {
   }
 
   private clearInstance(): void {
-    if (this.mixer) {
-      this.mixer.stopAllAction();
-      if (this.instance) this.mixer.uncacheRoot(this.instance);
-    }
     this.mixer = null;
-    this.action = null;
-    this.clipName = null;
+    this.clipDurations = null;
     this.bones = null;
     this.skeleton = null;
     this.posed.clear();

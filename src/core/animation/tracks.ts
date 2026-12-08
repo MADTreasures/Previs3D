@@ -12,7 +12,8 @@ import type {
   Track,
 } from '../types';
 import { ID_PREFIX, newId } from '../ids';
-import { CHANNEL_KIND, cloneValue, sampleKeys } from './interpolate';
+import type { Ease } from '../types';
+import { CHANNEL_KIND, DEFAULT_EASE, clampEase, cloneValue, easeOfKey, sampleKeys } from './interpolate';
 
 export type ChannelValues = Partial<Record<ChannelId, ChannelValue>>;
 
@@ -256,14 +257,17 @@ export function upsertKey(
   }
   // Neuer Key übernimmt den Übergangstyp seines Vorgängers, damit eine Kurve einheitlich bleibt.
   let inherited: Interpolation = DEFAULT_INTERPOLATION;
+  let inheritedEase: Ease | undefined;
   let best = -Infinity;
   for (const k of track.keys) {
     if (k.time <= time && k.time > best) {
       best = k.time;
       inherited = k.interp;
+      inheritedEase = k.ease;
     }
   }
   const key: Keyframe = { id: newId(ID_PREFIX.key), time, value: stored, interp: interp ?? inherited };
+  if (key.interp === 'bezier') key.ease = [...(!interp && inheritedEase ? inheritedEase : DEFAULT_EASE)];
   track.keys.push(key);
   sortKeys(track);
   return key.id;
@@ -328,7 +332,31 @@ export function moveKeys(doc: ProjectDoc, keyIds: Iterable<string>, delta: numbe
 
 export function setKeyInterpolation(doc: ProjectDoc, keyIds: Iterable<string>, interp: Interpolation): void {
   const ids = new Set(keyIds);
-  for (const id in doc.tracks) for (const k of doc.tracks[id].keys) if (ids.has(k.id)) k.interp = interp;
+  for (const id in doc.tracks) {
+    for (const k of doc.tracks[id].keys) {
+      if (!ids.has(k.id)) continue;
+      if (interp === 'bezier') {
+        // Beim Wechsel auf „Kurve“ bleibt der bisherige Verlauf erhalten, soweit er sich so darstellen lässt.
+        if (k.interp !== 'bezier' || !k.ease) k.ease = [...(easeOfKey(k) ?? DEFAULT_EASE)];
+      } else {
+        delete k.ease;
+      }
+      k.interp = interp;
+    }
+  }
+}
+
+/** Formt den Übergang nach den genannten Keyframes als Bézierkurve (stellt sie auf „Kurve“ um). */
+export function setKeyEase(doc: ProjectDoc, keyIds: Iterable<string>, ease: Ease): void {
+  const ids = new Set(keyIds);
+  const clamped = clampEase(ease);
+  for (const id in doc.tracks) {
+    for (const k of doc.tracks[id].keys) {
+      if (!ids.has(k.id)) continue;
+      k.interp = 'bezier';
+      k.ease = [...clamped];
+    }
+  }
 }
 
 export interface CopiedKey {
@@ -338,6 +366,7 @@ export interface CopiedKey {
   offset: number;
   value: ChannelValue;
   interp: Interpolation;
+  ease?: Ease;
 }
 
 export function copyKeys(doc: ProjectDoc, keyIds: Iterable<string>): CopiedKey[] {
@@ -352,6 +381,7 @@ export function copyKeys(doc: ProjectDoc, keyIds: Iterable<string>): CopiedKey[]
     offset: key.time - start,
     value: cloneValue(key.value, CHANNEL_KIND[track.channel]),
     interp: key.interp,
+    ...(key.interp === 'bezier' && key.ease ? { ease: [...key.ease] as Ease } : {}),
   }));
 }
 
@@ -362,7 +392,9 @@ export function pasteKeys(doc: ProjectDoc, copied: readonly CopiedKey[], time: n
     const nodeId = targetNodeId ?? c.nodeId;
     const node = doc.nodes[nodeId];
     if (!node || !channelsForNode(node).includes(c.channel)) continue;
-    out.push(upsertKey(doc, nodeId, c.channel, time + c.offset, c.value, c.interp));
+    const id = upsertKey(doc, nodeId, c.channel, time + c.offset, c.value, c.interp);
+    if (c.interp === 'bezier' && c.ease) setKeyEase(doc, [id], c.ease);
+    out.push(id);
   }
   return out;
 }

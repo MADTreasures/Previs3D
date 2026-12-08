@@ -6,6 +6,7 @@ import { HUMANOID_SLOT_LABELS, REQUIRED_HUMANOID_SLOTS } from '../../../core/ass
 import { getController, updateAssetSettings } from '../../../state/project';
 import { openRigMapping, setActiveCamera, setViewMode, updateNode, useStore, writeChannel, writeChannels } from '../../../state/store';
 import { Button, ColorField, NumberField, Row, Section, Segmented, Select, Slider, TextField, Toggle, Vec3Field } from '../../components/controls';
+import { AssetClipsSection } from './AssetClips';
 import { AssetPoseSection } from './AssetPose';
 import { ChannelRow, useChannelTone } from './common';
 
@@ -39,48 +40,9 @@ export function AssetSection({ node }: { node: AssetNode }) {
   }
   const rig = RIG_TEXT[asset.rigClass];
   const missing = REQUIRED_HUMANOID_SLOTS.filter((slot) => !asset.humanoidMap[slot]);
-  const clip = asset.clips.find((c) => c.name === node.playback.clip) ?? null;
-  const setPlayback = (patch: Partial<AssetNode['playback']>, key: string) =>
-    updateNode<AssetNode>(
-      node.id,
-      'Clip-Wiedergabe ändern',
-      (n) => {
-        Object.assign(n.playback, patch);
-      },
-      `playback:${node.id}:${key}`,
-    );
-
   return (
     <>
-      <Section title="Animationsclip" id="asset-clip">
-        {asset.clips.length === 0 ? (
-          <div className="note">Dieses Modell enthält keine Animationsclips.</div>
-        ) : (
-          <>
-            <Row label="Clip">
-              <Select<string>
-                value={node.playback.clip ?? ''}
-                testId="clip-select"
-                options={[{ value: '', label: 'Kein Clip (Ruhepose)' }, ...asset.clips.map((c) => ({ value: c.name, label: `${c.name} · ${c.duration.toFixed(2)} s` }))]}
-                onChange={(value) => setPlayback({ clip: value || null }, 'clip')}
-              />
-            </Row>
-            <Row label="Startzeit" title="Zeitpunkt auf der Timeline, an dem der Clip beginnt">
-              <NumberField value={node.playback.start} min={-600} max={600} step={0.05} precision={3} unit="s" disabled={!clip} testId="clip-start" onChange={(start) => setPlayback({ start }, 'start')} />
-            </Row>
-            <Row label="Tempo" title="1 = Originalgeschwindigkeit">
-              <Slider value={node.playback.speed} min={0} max={4} step={0.05} precision={2} disabled={!clip} testId="clip-speed" onChange={(speed) => setPlayback({ speed }, 'speed')} />
-            </Row>
-            <Row label="Wiederholen">
-              <Toggle checked={node.playback.loop} disabled={!clip} onChange={(loop) => setPlayback({ loop }, 'loop')} label={node.playback.loop ? 'Schleife' : 'einmal, dann letztes Bild halten'} testId="clip-loop" />
-            </Row>
-            <div className="note">
-              Der Clip bewegt nur die inneren Knochen des Modells und wird an jedem Zeitpunkt exakt ausgewertet – beim Scrubben wie beim Export. Position, Drehung und Skalierung des Objekts
-              kommen aus dem Editor bzw. aus Keyframes; beides überschreibt sich nicht.
-            </div>
-          </>
-        )}
-      </Section>
+      <AssetClipsSection node={node} asset={asset} />
 
       {asset.boneNames.length > 0 && <AssetPoseSection node={node} asset={asset} />}
 

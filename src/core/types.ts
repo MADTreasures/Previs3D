@@ -167,6 +167,23 @@ export interface ClipPlayback {
   /** Wiedergabegeschwindigkeit (1 = Originaltempo). */
   speed: number;
   loop: boolean;
+  /** Anteil an der Mischung, 0 … 1 (Standard 1). */
+  weight?: number;
+  /** Einblendzeit ab der Startzeit in Sekunden (Standard 0 = sofort). */
+  fadeIn?: number;
+  /** Ausblendzeit vor dem Ende in Sekunden (Standard 0 = hart). */
+  fadeOut?: number;
+  /** Dauer auf der Timeline in Sekunden; null = ganze Cliplänge (bei Schleife: unbegrenzt). */
+  duration?: number | null;
+}
+
+/**
+ * Weiterer Clip, der über dem Grundclip (`playback`) liegt. Die Ebenen bilden einen Stapel:
+ * Jede Ebene überschreibt mit ihrem wirksamen Gewicht, was darunter liegt – je Knochen und nur
+ * für die Knochen, die ihr Clip bewegt.
+ */
+export interface ClipLayer extends ClipPlayback {
+  id: string;
 }
 
 /**
@@ -180,6 +197,8 @@ export interface AssetNode extends NodeBase {
   type: 'asset';
   assetId: string;
   playback: ClipPlayback;
+  /** Weitere Clips über dem Grundclip, von unten nach oben (leer = nur der Grundclip). */
+  clipLayers: ClipLayer[];
   /** Manuelle Pose der Knochen dieser Instanz (leer = unverändert). */
   bonePose: BonePose;
   castShadow: boolean;
@@ -323,14 +342,24 @@ export type ChannelValue = Vec3 | Quat | number | Pose | BonePose;
  *  smooth  weiches Anfahren und Abbremsen in jedem Abschnitt
  *  spline  fließende Kurve durch mehrere Keyframes (ohne Halt an Zwischen-Keys)
  *  step    Wert halten bis zum nächsten Keyframe
+ *  bezier  frei formbarer Verlauf (siehe Ease), im Kurveneditor mit zwei Anfassern einstellbar
  */
-export type Interpolation = 'linear' | 'smooth' | 'spline' | 'step';
+export type Interpolation = 'linear' | 'smooth' | 'spline' | 'step' | 'bezier';
+
+/**
+ * Verlauf eines Übergangs als kubische Bézierkurve wie bei CSS `cubic-bezier`: [x1, y1, x2, y2].
+ * x ist der Zeitanteil (0 … 1) des Abschnitts, y der Wertanteil (0 = Ausgangswert, 1 = Zielwert;
+ * Werte außerhalb erzeugen Ausholen bzw. Überschwingen).
+ */
+export type Ease = [number, number, number, number];
 
 export interface Keyframe {
   id: string;
   time: number;
   value: ChannelValue;
   interp: Interpolation;
+  /** Nur bei `interp === 'bezier'`: Form des Übergangs zum nächsten Keyframe. */
+  ease?: Ease;
 }
 
 export interface Track {

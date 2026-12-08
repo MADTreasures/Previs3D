@@ -20,6 +20,7 @@ export const ID_PREFIX = {
   assetRecord: 'asset',
   track: 'trk',
   key: 'key',
+  clipLayer: 'clip',
   pose: 'pose',
   view: 'view',
   mask: 'mask',

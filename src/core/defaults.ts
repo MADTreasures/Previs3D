@@ -26,6 +26,7 @@ import { focalLengthToFov, identityTransform, lookAtQuat, quatFromEulerDeg } fro
 import { PRIMITIVES, PROPS, defaultParams } from './shapes';
 import { DEFAULT_PROPORTIONS } from './figure/rig';
 import { resolvePreset, DEFAULT_POSE_ID } from './figure/presets';
+import { makePlayback } from './animation/clips';
 
 export const DEFAULT_MATERIAL: MaterialSpec = {
   color: '#c8ccd2',
@@ -177,7 +178,8 @@ export function makeAssetInstance(asset: AssetRecord, name?: string): AssetNode 
   return {
     ...base('asset', ID_PREFIX.asset, name ?? asset.name),
     assetId: asset.id,
-    playback: { clip: asset.clips[0]?.name ?? null, start: 0, speed: 1, loop: true },
+    playback: makePlayback({ clip: asset.clips[0]?.name ?? null }),
+    clipLayers: [],
     bonePose: {},
     castShadow: true,
     receiveShadow: true,
