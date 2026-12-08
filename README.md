@@ -84,11 +84,11 @@ In der Anwendung selbst zeigen **Hilfe** (F1) die Tastenkürzel und die **Funkti
 | `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
 | `npm run preview` | gebaute Fassung lokal ausliefern |
 | `npm run typecheck` | nur die Typprüfung (`tsc --noEmit`) |
-| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Export, Linienbilder und Canny, PNG, Asset-Analyse, ComfyUI-Anbindung |
+| `npm test` | Modultests (Vitest): Projektformat, Animation, Posen, Hände und Gesicht, Export, Linienbilder und Canny, PNG, Asset-Analyse, ComfyUI-Anbindung |
 | `npm run test:abnahme` | Abnahmeprüfung der zehn Kriterien in einem echten Browser (siehe unten) |
 | `npm run test:import` | Importprüfung im Browser: komprimierte glTF-Dateien, Lichter und Kameras in Modelldateien |
 | `npm run test:rundgang` | Rundgang im Browser durch die übrigen Editor-Funktionen (Gruppen, Posen, Kameras, Keyframes, eigene Modelle …) |
-| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und Canny, direkte Übertragung an ComfyUI …) |
+| `npm run test:erweiterungen` | Prüfung der Erweiterungen ab Version 0.2 im Browser (importierte Skelette posieren, Gelenkzuordnung, Kurveneditor, Clips überblenden, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und Canny, direkte Übertragung an ComfyUI, mehrere Kameras, Finger und Gesicht) |
 | `npm run test:bridge` | Custom-Node-Paket „Previs Bridge“ ohne ComfyUI prüfen: Python-Tests des Pakets und Test der Erweiterung der ComfyUI-Oberfläche (braucht Python mit NumPy und Pillow) |
 | `npm run assets:beispiele` | Beispielmodelle in `beispiel-assets/` neu erzeugen (GLB und glTF; die FBX- und OBJ-Fassungen entstehen daraus mit Blender, siehe `scripts/make-fbx-obj-beispiele.py`) |
 
@@ -136,7 +136,12 @@ Abschnitt zu mehreren Kameras exportiert drei Kameras in einem Lauf (eine davon 
 und vergleicht jeden Kameraordner Datei für Datei mit dem Export dieser einen Kamera, prüft die
 Lage eines bewegten Objekts je Frame und Kamera, die Übersicht des Pakets, Ordnernamen, das
 Anpassen des Tiefenbereichs über alle Kameras, die Auswahl im Dialog samt Vorschau und die
-Übertragung an ComfyUI mit Auswahl der Kamera in der Node. Mit
+Übertragung an ComfyUI mit Auswahl der Kamera in der Node. Der Abschnitt zu Fingern und Gesicht
+bedient die Abschnitte „Hände“ und „Gesicht“ (Vorlagen, Regler, Übertragen, Spiegeln,
+Rückgängig), vergleicht die Hand- und Gesichtspunkte des Pose-Exports mit den Fingergelenken und
+der Maske der Figur, prüft Farben und Zeichenreihenfolge in Nahaufnahmen, die Schalter für
+Hände, Gesicht und Pupillen, die Verdeckungsregeln, das Überblenden zwischen Pose-Keyframes, die
+Anzeige im Viewport sowie ein importiertes Modell mit Fingerknochen samt Zuordnungsdialog. Mit
 `PREVIS_NUR=<Teil des Abschnittstitels>` läuft nur ein Abschnitt.
 
 Für alle vier wird [Playwright](https://playwright.dev) mit einem Chromium gebraucht. Es gehört
@@ -208,8 +213,8 @@ Timeline hat einen Kurveneditor mit frei formbaren Übergängen, mehrere Animati
 Modells lassen sich überblenden, der Export schreibt auf Wunsch ein Vorschauvideo (MP4 oder
 WebM), neben GLB und glTF werden FBX und OBJ importiert, der Export liefert zusätzlich
 Konturen, Lineart und Canny-Kanten, das Custom-Node-Paket „Previs Bridge“ überträgt die
-Referenzen direkt an ComfyUI, und ein Exportlauf kann mehrere Kameras ausgeben – je Kamera ein
-Ordner mit allen Durchläufen.
-Ausstehend ist unter anderem die Finger- und Gesichtssteuerung mit Hand- und Gesichtspunkten. Die
-vollständige Liste samt bekannter Grenzen steht in
+Referenzen direkt an ComfyUI, ein Exportlauf kann mehrere Kameras ausgeben – je Kamera ein
+Ordner mit allen Durchläufen –, und die Gliederpuppe hat bewegliche Finger und einen
+einstellbaren Gesichtsausdruck, die der Pose-Export als Hand- und Gesichtspunkte ausgibt.
+Was noch aussteht und welche Grenzen bekannt sind, steht in
 [docs/FUNKTIONSSTAND.md](docs/FUNKTIONSSTAND.md).

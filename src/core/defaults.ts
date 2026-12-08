@@ -85,7 +85,7 @@ export function defaultExportSettings(): ExportSettings {
     range: { mode: 'all', startFrame: 0, endFrame: 119 },
     rgb: { transparentBackground: false },
     depth: { near: 0.5, far: 12, invert: false, curve: 'linear', bitDepth: 8, includeGround: true },
-    pose: { lineScale: 1, occlusion: 'face', includeMappedAssets: true, writeJson: true },
+    pose: { lineScale: 1, occlusion: 'face', includeMappedAssets: true, writeJson: true, hands: true, face: true, pupils: true },
     mask: { layers: [], antialias: false },
     lines: { width: 1.5, invert: false, innerContours: true, creaseAngle: 30 },
     canny: { low: 100, high: 200 },

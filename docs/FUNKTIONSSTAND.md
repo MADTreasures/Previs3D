@@ -5,8 +5,9 @@ Stand: 8. Dezember 2026 · Projektformat Version 2 (Projekte der Version 1 werde
 Umgesetzt sind **Etappe 1** (statischer Editor), **Etappe 2** (Animation und Sequenzexport) und
 aus **Etappe 3** (Erweiterungen) bisher: importierte Skelette posieren und Gelenke zuordnen,
 Kurveneditor und Überblenden von Clips, Vorschauvideo, FBX- und OBJ-Import, Konturen, Lineart und
-Canny im Export sowie die direkte Übertragung an ComfyUI über das Custom-Node-Paket „Previs
-Bridge“. Was noch aussteht, steht in Abschnitt 2. Denselben Stand zeigt die
+Canny im Export, die direkte Übertragung an ComfyUI über das Custom-Node-Paket „Previs
+Bridge“, mehrere Kameras in einem Exportlauf sowie Finger- und Gesichtssteuerung mit Hand- und
+Gesichtspunkten im Pose-Export. Was noch aussteht, steht in Abschnitt 2. Denselben Stand zeigt die
 Anwendung unter **Funktionsübersicht** (Listen-Symbol oben rechts); ausstehende Einträge tragen
 dort und in den Menüs die Marke „ausstehend“ und lassen sich nicht auslösen.
 
@@ -34,7 +35,19 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   Füßen.
 - 20 Grundposen (unter anderem Stehen, Sitzen, Knien, Liegen, ausgestreckte Arme), Zurücksetzen,
   Spiegeln, Kopieren und Übertragen, eigene Posen speichern und laden.
-- Skelett- und Gelenkansicht ein- und ausblendbar.
+- **Hände:** Jede Hand hat fünf Finger mit je drei Gliedern. Zehn Handhaltungen (flach, entspannt,
+  gespreizt, Faust, Zeigen, Greifen, Fassen, Daumen hoch, Victory, Kralle) für beide Hände oder
+  eine; je Finger Regler für Grundgelenk und Krümmung, dazu Spreizung, „Hand schließen“, Kopieren
+  von einer Hand zur anderen und Zurücksetzen. Die Grundposen bringen passende Hände mit (etwa
+  Fäuste in der Kampfhaltung).
+- **Gesicht:** Neun Werte – Mund öffnen, Mundwinkel, Lippen spitzen, Brauen und Lider je Seite,
+  Blickrichtung – mit zehn Ausdrücken (unter anderem Lächeln, Lachen, Überrascht, Ärgerlich,
+  Traurig, Zwinkern), einer Vorschau im Eigenschaftenfeld, Spiegeln und Zurücksetzen.
+- Hände und Gesicht gehören zur Pose: Sie werden mit ihr gespiegelt, kopiert, übertragen,
+  gespeichert und als Pose-Keyframe animiert; zwischen zwei Keyframes blenden Finger und
+  Gesichtswerte stetig über.
+- Skelett- und Gelenkansicht ein- und ausblendbar; sie zeigt auch die Fingerglieder und die
+  Gesichtslinien.
 
 ### Formen und Requisiten
 
@@ -75,6 +88,10 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   Pflichtgelenke und Doppelbelegungen und schlägt auf Wunsch eine Zuordnung anhand der
   Knochennamen vor. Mit vollständiger Zuordnung gilt das Modell als Humanoid und erscheint im
   Pose-Export.
+- **Fingerknochen importierter Modelle** (je Hand bis zu 15) werden an ihren Namen erkannt
+  (Mixamo, Unity-Humanoid/VRM, Rigify, Unreal) und lassen sich im selben Dialog von Hand zuordnen.
+  Sie sind freiwillig: Das Modell gilt auch ohne sie als Humanoid. Bewegt werden sie wie jeder
+  andere Knochen; zugeordnete Finger liefern die Handpunkte im Pose-Export.
 
 ### Licht und Darstellung
 
@@ -119,8 +136,17 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 ### Referenz-Export
 
 - Durchläufe: **RGB** (auf Wunsch mit transparentem Hintergrund), **Depth** (8 oder 16 Bit),
-  **Pose** (OpenPose BODY_18 als Bild und als JSON), **Masken** je Ebene, **Normalen**,
-  **Objekt-IDs**, **Konturen**, **Lineart**, **Canny-Kanten**.
+  **Pose** (OpenPose mit Körper, Händen und Gesicht als Bild und als JSON), **Masken** je Ebene,
+  **Normalen**, **Objekt-IDs**, **Konturen**, **Lineart**, **Canny-Kanten**.
+- **Pose mit Händen und Gesicht:** Zu den 18 Körperpunkten (BODY_18) kommen je Hand 21 Punkte
+  (HAND_21) und 70 Gesichtspunkte (FACE_70, ohne Pupillen FACE_68) – im Bild in der Darstellung
+  von OpenPose und DWPose (Finger in Regenbogenfarben mit blauen Punkten, Gesicht als weiße
+  Punkte), in der JSON-Datei in den Feldern `hand_left_keypoints_2d`, `hand_right_keypoints_2d`
+  und `face_keypoints_2d`. Alle Punkte werden aus der Lage der Gelenke und der Gesichtswerte
+  berechnet, nicht aus dem Bild geschätzt. Hände, Gesicht und Pupillen lassen sich einzeln
+  abschalten; ohne sie entspricht der Durchlauf dem bisherigen Körper-Export. Die Verdeckung
+  lässt sich wahlweise gar nicht, für Kopf und Gesicht oder für alle Punkte prüfen; ein von der
+  Kamera abgewandtes Gesicht wird nicht gezeichnet.
 - **Konturen und Lineart** sind Linienbilder aus der Geometrie, unabhängig von Licht, Schatten,
   Farben und Texturen: Konturen zeigen Umrisse und – abschaltbar – innere Konturen (wo ein Teil
   einen anderen desselben Objekts verdeckt); Lineart zeigt zusätzlich die Kanten der Formen ab
@@ -188,8 +214,6 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 | Collada, USD, VRM und weitere Formate | Gelesen werden GLB, glTF, FBX und OBJ. Andere Formate nennt der Importbericht beim Namen; Abhilfe: als GLB oder FBX exportieren. |
 | Retargeting, IK für importierte Skelette | Posen der Standardfigur lassen sich nicht auf fremde Skelette übertragen. Importierte Skelette werden Knochen für Knochen gedreht (ohne Ziehen an Händen und Füßen). |
 | Lichter und Kameras aus Modelldateien übernehmen | Werden beim Import ausgelassen und im Importbericht genannt. |
-| Finger- und Gesichtssteuerung | Hände und Gesicht der Gliederpuppe sind starr; es gibt keine Finger- und Gesichtsgelenke. |
-| Hand- und Gesichtspunkte im Pose-Export | Nur die 18 Körperpunkte; `hand_*` und `face_keypoints_2d` bleiben leer. |
 | Schärfentiefe und weitere Bildeffekte | Nicht enthalten. |
 
 ## 3. Bekannte Grenzen
@@ -199,8 +223,14 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
 - Die Erkennung von Humanoid-Skeletten beruht auf Knochennamen (Mixamo, Unity-Humanoid/VRM,
   Rigify, Bip01 und ähnliche). Anders benannte Skelette gelten als „nicht zugeordnet“ und fehlen
   im Pose-Export.
-- Bei erkannten Humanoid-Modellen sind die Gesichtspunkte (Nase, Augen, Ohren) aus der Lage des
-  Kopfknochens geschätzt, sofern keine Augenknochen vorhanden sind.
+- Bei erkannten Humanoid-Modellen sind die Kopfpunkte des Körpers (Nase, Augen, Ohren) aus der
+  Lage des Kopfknochens geschätzt, sofern keine Augenknochen vorhanden sind.
+- Importierte Modelle liefern **keine Gesichtspunkte** (`face_keypoints_2d` bleibt leer) und
+  haben keine Gesichtssteuerung; Blendshapes (Morph Targets) werden nicht ausgewertet.
+  **Handpunkte** liefern sie nur über zugeordnete Fingerknochen: Fehlt ein Fingerglied, fehlen im
+  Export dieses Gelenk und die folgenden desselben Fingers; die Fingerspitze stammt vom Endknochen
+  oder wird aus dem letzten Glied verlängert. Handhaltungen und Fingerregler gibt es nur für die
+  Gliederpuppe – die Finger eines importierten Modells werden Knochen für Knochen gedreht.
 - Clips gehören zu ihrem Modell: Animationen lassen sich nicht von einem Modell auf ein anderes
   übertragen. Je Instanz lassen sich über dem Grundclip bis zu sechs weitere Clips mischen.
 - Sehr große Modelle und Texturen sind durch den Speicher des Browsers begrenzt; es gibt keine
@@ -218,6 +248,27 @@ Inhalt: [Umgesetzt](#1-umgesetzt) · [Ausstehend](#2-ausstehend) ·
   Freiformflächen werden nicht übernommen.
 - Texturen in Formaten, die der Browser nicht darstellt (etwa TIFF, PSD, DDS, EXR), fehlen am
   Modell; der Importbericht nennt sie.
+
+**Hände und Gesicht**
+
+- Der Kopf der Gliederpuppe ist ein starrer Körper ohne modelliertes Gesicht. Der Gesichtsausdruck
+  wirkt auf die Gesichtspunkte des Pose-Exports, auf die Vorschau im Eigenschaftenfeld und auf die
+  Gesichtslinien der Skelettansicht – in RGB, Depth, Normalen, Masken und Linienbildern sieht der
+  Kopf bei jedem Ausdruck gleich aus. Die Finger sind dagegen Teil des Körpers und erscheinen in
+  allen Durchläufen.
+- Das Gesicht ist ein Schema in den Proportionen der Gliederpuppe, kein Abbild eines bestimmten
+  Menschen: Es gibt Ausdruck, Blickrichtung und Kopfhaltung vor, nicht die Gesichtsform.
+- Finger werden über zwei Werte je Finger und die Spreizung gesteuert; die beiden vorderen Glieder
+  krümmen sich gemeinsam. Einzelne Fingerglieder lassen sich nicht getrennt drehen und nicht mit
+  der Maus im Viewport ziehen. Eine Kollisionsprüfung gibt es nicht: Finger können einander und
+  einen gehaltenen Gegenstand durchdringen.
+- Bei kleinen Figuren im Bild liegen Hand- und Gesichtspunkte enger beieinander als ihre Punkte
+  groß sind und verschmelzen zu Flecken (wie bei jedem Pose-Bild in dieser Darstellung). Die
+  JSON-Datei enthält trotzdem alle Punkte genau; für solche Einstellungen lassen sich Hände und
+  Gesicht abschalten.
+- Die Verdeckung von Hand- und Gesichtspunkten wird je Punkt gegen das Tiefenbild geprüft. Ein
+  Punkt, der knapp hinter einer Kante liegt, kann von Frame zu Frame zwischen sichtbar und
+  verdeckt wechseln.
 
 **Animation**
 
@@ -311,12 +362,12 @@ Alle Angaben stammen aus Läufen auf dem ausgelieferten Stand (Linux, Node 22).
 | Prüfung | Befehl | Ergebnis |
 | --- | --- | --- |
 | Typprüfung | `npm run typecheck` | ohne Meldungen |
-| Modultests | `npm test` | 279 Tests in 12 Dateien bestanden |
+| Modultests | `npm test` | 327 Tests in 13 Dateien bestanden |
 | Produktions-Build | `npm run build` | erfolgreich |
-| Abnahmeprüfung im Browser | `npm run test:abnahme` | 120 Einzelprüfungen, 0 Fehler |
+| Abnahmeprüfung im Browser | `npm run test:abnahme` | 121 Einzelprüfungen, 0 Fehler |
 | Importprüfung im Browser | `npm run test:import` | 78 Einzelprüfungen, 0 Fehler (11 Fälle) |
 | Rundgang durch die Editor-Funktionen im Browser | `npm run test:rundgang` | 148 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
-| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 302 Einzelprüfungen, 0 Fehler (8 Abschnitte) |
+| Prüfung der Erweiterungen im Browser | `npm run test:erweiterungen` | 355 Einzelprüfungen, 0 Fehler (9 Abschnitte) |
 | Custom-Node-Paket „Previs Bridge“ ohne ComfyUI | `npm run test:bridge` | 45 Python-Tests des Pakets bestanden (mit PyTorch 2.15 und ohne PyTorch), 11 Tests der Oberflächenerweiterung bestanden |
 
 Die vier Browser-Prüfungen bedienen die echte Anwendung in einem Chromium ohne Fenster über
@@ -337,13 +388,13 @@ Grafikkarte.
 | 5 | Die Ausgabekamera behält ihren Bildausschnitt, wenn die Editoransicht bewegt wird | Editoransicht mit der Maus gedreht, gezoomt, verschoben; Kamerawerte unverändert und exportiertes Bild bytegleich | erfüllt (7/7) |
 | 6 | Exporte enthalten keine Editor-Hilfselemente | Export mit Raster, Achsen, Skeletten, Auswahl, Gizmo und Pose-Griffen bytegleich mit dem Export ohne Hilfen | erfüllt (8/8) |
 | 7 | Fünf Sekunden bei 24 FPS ergeben genau 120 Frames pro Durchlauf | Sequenzexport über den Dialog; ZIP ausgewertet: 120 Bilder je Ordner, lückenlose Nummerierung, Auflösung, Metadaten | erfüllt (19/19) |
-| 8 | RGB, Depth und Masken zeigen dieselbe Szene zum selben Zeitpunkt mit deckungsgleichem Bildausschnitt | Masken und Depth pixelweise gegen die Objekt-IDs, Pose-Punkte gegen berechnete Bildorte – in allen 120 Frames | erfüllt (15/15) |
+| 8 | RGB, Depth und Masken zeigen dieselbe Szene zum selben Zeitpunkt mit deckungsgleichem Bildausschnitt | Masken und Depth pixelweise gegen die Objekt-IDs, Pose-Punkte gegen berechnete Bildorte – in allen 120 Frames; in jedem zehnten Frame die Farbe jedes eindeutig bedeckten Körper-, Hand- und Gesichtspunkts im Pose-Bild gegen die Pose-JSON | erfüllt (16/16) |
 | 9 | Eine vorhandene GLB-Animation wird beim Scrubben und beim Export zum richtigen Zeitpunkt ausgewertet | Knochenlage beim Scrubben, bei der Wiedergabe und in allen 120 exportierten Frames gegen die berechnete Clip-Zeit | erfüllt (8/8) |
-| 10 | Nicht verfügbare Funktionen sind klar als ausstehend gekennzeichnet | Funktionsübersicht, Menüs, Bibliothek und Exportdialog auf die Marke „ausstehend“ geprüft; nichts davon ist auslösbar. Was inzwischen umgesetzt ist (direkte Übertragung an ComfyUI, Export mit mehreren Kameras), trägt die Marke nicht mehr und ist benutzbar | erfüllt (11/11) |
+| 10 | Nicht verfügbare Funktionen sind klar als ausstehend gekennzeichnet | Funktionsübersicht, Menüs, Bibliothek und Exportdialog auf die Marke „ausstehend“ geprüft; nichts davon ist auslösbar. Was inzwischen umgesetzt ist (direkte Übertragung an ComfyUI, Export mit mehreren Kameras, Hand- und Gesichtspunkte im Pose-Export), trägt die Marke nicht mehr und ist benutzbar | erfüllt (11/11) |
 
 In den Zahlen der Kriterien 4 und 7 stecken drei Zusatzprüfungen: das Wiederherstellen des
 Arbeitsstands samt Modellen nach dem Neuladen der Seite und das Abbrechen eines laufenden Exports
-(keine Datei, Projekt unverändert, neuer Export sofort möglich). Die übrigen vier der 120
+(keine Datei, Projekt unverändert, neuer Export sofort möglich). Die übrigen vier der 121
 Einzelprüfungen gehören zu keinem Kriterium: drei sichern das Einrichten der Animation ab, auf der
 die Kriterien 6 bis 9 aufbauen, eine verlangt eine Browser-Konsole ohne Fehlermeldungen.
 
@@ -377,8 +428,9 @@ ganzen Lauf.
 | Konturen, Lineart und Canny exportieren | Ordner und Bildformat; Linien nur an Objekträndern und lückenlos um jedes Objekt; keine Linie am Boden und am Horizont; innere Konturen der Figur ein und aus; Lineart enthält die Konturen und zusätzlich die Würfelkanten, die Kugel bleibt innen frei; Knickwinkel; Umkehren Bildpunkt für Bildpunkt; Linienstärke und ihr Mitwachsen mit der Auflösung; Canny Bildpunkt für Bildpunkt gegen `cv2.Canny` am exportierten RGB-Bild (zwei Schwellenpaare), ohne RGB-Durchlauf und mit transparentem RGB; Linien unabhängig von Licht, Farbe, Schatten und Hintergrund; Sequenz; `metadata.json` und `LIESMICH.txt`; Karten, Vorschaubilder und Einstellungen im Dialog, Einzelbild-Download; Speichern und Öffnen | 33/33 |
 | Direkte Übertragung an ComfyUI (Bridge-Node) | Menüeintrag und Ziel „ComfyUI“ im Exportdialog; Meldungen ohne Server und bei unbrauchbarer Adresse; Verbindungsstatus; Schreibweise der Kanäle; Übertragung einer Sequenz (fünf Bildordner mit je sechs Bildern, Pose-JSON, Metadaten): abgelegte Dateien und Manifest, bytegleich mit dem Export in den Arbeitsspeicher; Ausgänge der Node als PyTorch-Tensoren gegen die gesendeten PNG-Dateien (RGB, Pose, Konturen, 16-Bit-Tiefe, Maske), Reihenfolge der Frames, Bildrate, Bildzahl und Größe; Fehlermeldungen der Node (Kanal ohne Stand, fehlender Durchlauf); Meldung an die ComfyUI-Oberfläche; ein eingereihter Workflow behält seinen Stand, während der Editor einen neuen sendet; kein erneutes Laden ohne neuen Stand; Einzelbild; Start des Workflows auf Wunsch; Abbruch während der Übertragung; Projektdatei ohne Verbindungsdaten; Zugangsschlüssel (fehlend, falsch, richtig); Port von ComfyUI mit und ohne freigegebene Herkunft; Verhalten, wenn der Server während der Arbeit verschwindet | 54/54 |
 | Mehrere Kameras in einem Exportlauf | Umschalter „Eine Kamera | Mehrere Kameras“, Ankreuzliste mit Ordnernamen, „Alle ankreuzen“ und „Keine“, Hinweise und Dateiliste im Dialog; Vorschau je Kamera, Bildpunkt für Bildpunkt gleich dem Export dieser Kamera; Export von drei Kameras (eine mit Kamerafahrt) über den Dialog als ZIP mit Vorschauvideo je Kamera; Übersicht `metadata.json` und `LIESMICH.txt` des Pakets, Angaben je Kamera; jeder Kameraordner Datei für Datei bytegleich mit dem Export dieser einen Kamera (Bilder und Pose-JSON, 180 Dateien); Lage eines bewegten Objekts je Frame und Kamera gegen die berechnete Projektion; Pose-Punkte je Kamera; Tiefenbereich über alle angekreuzten Kameras anpassen; Ordnernamen bei gleichen und bei reservierten Namen; Übertragung an ComfyUI mit drei Ansichten, Auswahl in der Node über Name, Ordner und Nummer, Fehlermeldung bei unbekannter Kamera, zwei Nodes im selben Workflow; Speichern und Öffnen; Kamera löschen und Rückgängig; eine angekreuzte Kamera ergibt das gewohnte Paket | 47/47 |
+| Finger- und Gesichtssteuerung, Hand- und Gesichtspunkte im Pose-Export | Abschnitte „Hände“ und „Gesicht“ im Eigenschaftenfeld: Vorlagen, Regler je Finger, Schließen, Spreizen, Kopieren zwischen den Händen, Spiegeln, Zurücksetzen, Rückgängig und Wiederholen – jeweils an den Fingerspitzen der Figur gemessen; Grundposen bringen Hände mit und lassen das Gesicht stehen; Pose spiegeln, kopieren, einfügen, zurücksetzen; Pose-JSON mit 21 Punkten je Hand und 70 Gesichtspunkten, Felder im OpenPose-Format gegen den `previs`-Block; Handpunkte gegen die berechnete Projektion der Fingergelenke (unter 0,75 Bildpunkten), alle Hand- und Gesichtspunkte auf der Maske der Figur; Schalter Hände, Gesicht und Pupillen (Körperpunkte bleiben gleich, das Bild ändert sich nur an Händen und Gesicht); Farben der Punkte und der 20 Fingerlinien in Nahaufnahmen; Wirkung jedes Gesichtswerts auf die Punkte; Verdeckung (keine, Gesicht, alle) mit einem Quader vor der Hand und von hinten; Skelettansicht im Viewport; Überblenden zwischen Pose-Keyframes und eine Bildfolge von 25 Frames; Speichern und Öffnen; importiertes Modell mit 30 Fingerknochen (Benennung wie Mixamo): Erkennung, Zuordnungsdialog, Handpunkte im Export, fehlendes Fingerglied, gedrehter Fingerknochen | 53/53 |
 
-Die 302. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
+Die 355. Einzelprüfung verlangt auch hier eine Browser-Konsole ohne Fehlermeldungen. Der Vergleich
 mit `cv2.Canny` braucht ein Python mit OpenCV (hier OpenCV 5.1.0, über `PREVIS_PYTHON` angegeben);
 ohne ein solches entfallen diese beiden Vergleiche, und der Lauf vermerkt das. Die Modultests
 vergleichen das Verfahren unabhängig davon mit gespeicherten OpenCV-Ergebnissen.
@@ -388,6 +440,19 @@ PyTorch 2.15, NumPy 2.5, Pillow 13 und aiohttp 3.14 (über `PREVIS_BRIDGE_PYTHON
 nachgestelltes ComfyUI, das das Paket wie ein Custom Node lädt, Workflows mit der Bridge-Node
 einreiht und ausführt und die Regeln von ComfyUI für Herkunft und `--enable-cors-header`
 nachbildet. Eine echte ComfyUI-Installation ersetzt das nicht (siehe „Nicht durchgeführt“).
+
+**Pose-Bild gegen die Zeichenroutine der ControlNet-Präprozessoren** (einmaliger Vergleich, nicht
+Teil der wiederholbaren Prüfungen): Vier Pose-Bilder der Gliederpuppe mit Händen und Gesicht
+(768 × 512, Ganzkörper, erhobene Arme, Schrägansicht, Kopf nah) wurden mit dem verglichen, was die
+Zeichenfunktionen des Python-Pakets `controlnet_aux` 0.0.10 (DWPose-Zweig: `draw_bodypose`,
+`draw_handpose`, `draw_facepose`) aus den Punkten der exportierten JSON-Datei zeichnen. Jede
+gezeichnete Fläche hat im jeweils anderen Bild innerhalb von zwei Bildpunkten ihr Gegenstück, die
+Farben stimmen in allen einfarbigen Flächen überein (größte Abweichung 20 von 255), die
+gezeichnete Fläche ist 2 bis 3 % kleiner (weiche statt harter Kanten); Zeichenreihenfolge,
+Punktgrößen, Linienbreiten und Fingerfarben sind damit dieselben. Abweichung mit Absicht: Der
+Editor zieht Verbindungen zu Punkten außerhalb des Bildes bis zum Bildrand, die Referenz lässt sie
+teils weg. Sind mehrere Figuren im Bild und überdecken sich, kann die Reihenfolge der Ebenen von
+der Referenz abweichen (dort erst alle Körper, dann alle Hände, dann alle Gesichter).
 
 **Importprüfung:** Jede komprimierte Fassung der beiden Beispielmodelle (Draco, Meshopt, KTX2 in
 zwei Verfahren) wird mit ihrem Original verglichen: Dreieckszahl, Skelett, Clips, geladene Textur,
@@ -407,7 +472,12 @@ Modelldatei nicht in die Szene gelangen und im Importbericht genannt werden.
 - **Fremde Modelle:** Getestet wurde mit den eigenen Beispielmodellen, deren komprimierten
   Varianten und deren Umwandlungen nach FBX und OBJ (geschrieben von Blender 4.0 und
   Assimp 5.3). Dateien aus Mixamo, Maya, 3ds Max, VRM-Werkzeugen oder Modellbörsen wurden nicht
-  importiert; ihre Skelettbenennungen sind nur als Namenslisten in den Modultests abgedeckt.
+  importiert; ihre Skelettbenennungen sind nur als Namenslisten in den Modultests abgedeckt. Das
+  gilt auch für Fingerknochen: Im Browser geprüft wurde ein eigens erzeugtes Modell mit
+  Fingerknochen in der Benennung von Mixamo.
+- **Hand- und Gesichtspunkte in einem Modell:** Die Pose-Bilder wurden mit der Zeichenroutine der
+  Präprozessoren verglichen (siehe oben), aber von keinem ControlNet oder Videomodell verarbeitet.
+  Wie gut ein bestimmtes Modell den Händen und dem schematischen Gesicht folgt, ist nicht belegt.
 - **Videodateien in anderen Programmen:** Die exportierten Vorschauvideos wurden mit dem Browser
   und mit ffmpeg gelesen und ausgewertet, aber nicht in Schnittprogrammen oder Videoplayern
   anderer Systeme geöffnet.

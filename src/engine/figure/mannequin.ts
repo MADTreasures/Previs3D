@@ -1,7 +1,10 @@
-import { BufferGeometry, CapsuleGeometry, Matrix4, SphereGeometry, Vector3 } from 'three';
+import { BufferGeometry, Matrix4, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { JointId } from '../../core/types';
+import { FINGER_IDS } from '../../core/types';
 import type { RigMetrics } from '../../core/figure/rig';
+import { FINGER_DEFS, FINGER_LABELS, FINGER_SEGMENTS, fingerBoneId, type FingerBoneId } from '../../core/figure/hands';
+import { HEAD_CAP_CHIN, HEAD_CAP_TOP, HEAD_NOSE, HEAD_RINGS } from '../../core/figure/head';
 import { buildLoft, mirrorGeometryX, ring } from '../geometry/loft';
 
 /**
@@ -10,13 +13,16 @@ import { buildLoft, mirrorGeometryX, ring } from '../geometry/loft';
  * Jedes Körperteil ist ein starres, glatt geformtes Mesh, das an genau einem Gelenk
  * hängt. Kugeln an den Gelenken schließen die Übergänge. Dadurch bleibt die Figur
  * in jeder Pose sauber (keine Verzerrungen wie bei Hautgewichten) und die
- * Gelenkbewegung ist gut ablesbar.
+ * Gelenkbewegung ist gut ablesbar. Die Hände bestehen aus dem Handteller und je
+ * drei Gliedern für die fünf Finger; jedes Glied hängt an seinem Fingerknochen.
  *
  * Alle Maße in Rig-Einheiten (Meter der 1,75-m-Referenzfigur).
  */
 
 export interface FigurePart {
   joint: JointId;
+  /** Fingerglied, an dem das Teil hängt (statt direkt am Gelenk `joint`, hier dem Handgelenk). */
+  finger?: FingerBoneId;
   geometry: BufferGeometry;
   material: 'body' | 'joint';
   name: string;
@@ -40,50 +46,52 @@ function ellipsoid(rx: number, ry: number, rz: number, x: number, y: number, z: 
 }
 
 function buildHead(): BufferGeometry {
+  // Die Querschnitte stehen in core/figure/head.ts – aus ihnen liest auch die Gesichtssteuerung
+  // die Lage der Gesichtspunkte ab.
   const skull = buildLoft(
-    [
-      ring(-0.05, 0.027, 0.031, 0, 0.053),
-      ring(-0.03, 0.049, 0.057, 0, 0.041),
-      ring(0.0, 0.065, 0.08, 0, 0.028),
-      ring(0.04, 0.0735, 0.093, 0, 0.02),
-      ring(0.085, 0.0775, 0.098, 0, 0.016),
-      ring(0.115, 0.0745, 0.0945, 0, 0.014),
-      ring(0.14, 0.066, 0.084, 0, 0.012),
-      ring(0.16, 0.0535, 0.068, 0, 0.011),
-      ring(0.175, 0.036, 0.046, 0, 0.01),
-    ],
-    { radial: 36, subdivisions: 5, capStart: 0.012, capEnd: 0.011 },
+    HEAD_RINGS.map((r) => ring(r.y, r.a, r.b, 0, r.cz)),
+    { radial: 36, subdivisions: 5, capStart: HEAD_CAP_CHIN, capEnd: HEAD_CAP_TOP },
   );
   // Dezente Nase und Ohren: machen die Blickrichtung des Kopfs eindeutig ablesbar.
-  const nose = ellipsoid(0.0125, 0.021, 0.02, 0, 0.05, 0.106);
+  const nose = ellipsoid(HEAD_NOSE.radii[0], HEAD_NOSE.radii[1], HEAD_NOSE.radii[2], HEAD_NOSE.center[0], HEAD_NOSE.center[1], HEAD_NOSE.center[2]);
   const earL = ellipsoid(0.011, 0.027, 0.018, 0.076, 0.066, 0.014);
   const earR = ellipsoid(0.011, 0.027, 0.018, -0.076, 0.066, 0.014);
   // Die weichen Normalen der Einzelteile bleiben beim Zusammenfügen erhalten.
   return mergeGeometries([skull, nose, earL, earR].map((g) => (g.index ? g.toNonIndexed() : g)));
 }
 
-function buildHandL(scale: number): BufferGeometry {
+/** Handteller der linken Hand: vom Handgelenk bis zu den Grundgelenken der Finger. */
+function buildPalmL(scale: number): BufferGeometry {
   const palm = buildLoft(
     [
       ring(0.0, 0.02, 0.026, 0, 0, 2.4),
-      ring(0.03, 0.017, 0.039, 0, 0.002, 3),
-      ring(0.075, 0.016, 0.045, 0, 0.003, 3.2),
-      ring(0.125, 0.0135, 0.042, 0, 0.002, 3.2),
-      ring(0.165, 0.0105, 0.035, 0, 0.001, 3),
+      ring(0.03, 0.017, 0.038, 0, 0.002, 3),
+      ring(0.066, 0.0155, 0.042, 0, 0.0005, 3.2),
+      ring(0.09, 0.0125, 0.0395, 0, 0, 3.2),
     ],
-    { radial: 24, subdivisions: 4, capStart: 0.012, capEnd: 0.02 },
+    { radial: 24, subdivisions: 4, capStart: 0.012, capEnd: 0.008 },
   );
   // Aufbau entlang +Y, dann nach +X drehen: Ringachse a (X) wird zur Handdicke (−Y).
   rotZ(palm, -Math.PI / 2);
-  const thumb = new CapsuleGeometry(0.0115, 0.045, 6, 12);
-  thumb.deleteAttribute('uv');
-  thumb.translate(0, 0.03, 0);
-  const dir = new Vector3(0.6, -0.16, 0.78).normalize();
-  thumb.applyMatrix4(new Matrix4().lookAt(new Vector3(), dir, new Vector3(0, 1, 0)).multiply(new Matrix4().makeRotationX(-Math.PI / 2)));
-  thumb.translate(0.03, -0.004, 0.032);
-  const merged = mergeGeometries([palm.toNonIndexed(), thumb.index ? thumb.toNonIndexed() : thumb]);
-  merged.scale(scale, scale, scale);
-  return merged;
+  palm.scale(scale, scale, scale);
+  return palm;
+}
+
+/**
+ * Ein Fingerglied der linken Hand: entlang +X vom eigenen Gelenk zum nächsten, an beiden Enden
+ * rund – die Enden benachbarter Glieder greifen ineinander, sodass der Finger in jeder Beugung
+ * geschlossen wirkt.
+ */
+function buildFingerSegmentL(length: number, r0: number, r1: number, scale: number): BufferGeometry {
+  const segment = buildLoft([ring(0, r0 * 0.9, r0), ring(length * 0.5, (r0 + r1) * 0.45, (r0 + r1) * 0.5), ring(length, r1 * 0.9, r1)], {
+    radial: 12,
+    subdivisions: 2,
+    capStart: r0 * 0.9,
+    capEnd: r1 * 0.9,
+  });
+  rotZ(segment, -Math.PI / 2);
+  segment.scale(scale, scale, scale);
+  return segment;
 }
 
 function buildFoot(): BufferGeometry {
@@ -202,21 +210,36 @@ export function buildFigureParts(metrics: RigMetrics): FigurePart[] {
     ),
     -Math.PI / 2,
   );
-  const handL = buildHandL(0.5 + 0.5 * p.armLength);
+  const palmL = buildPalmL(metrics.handScale);
 
   ball('upperarm_l', 'Schultergelenk links', 0.06 * k);
   body('upperarm_l', 'Oberarm links', upperArmL);
   ball('forearm_l', 'Ellbogengelenk links', 0.04 * k);
   body('forearm_l', 'Unterarm links', forearmL);
   ball('hand_l', 'Handgelenk links', 0.027 * ks);
-  body('hand_l', 'Hand links', handL);
+  body('hand_l', 'Hand links', palmL);
 
   ball('upperarm_r', 'Schultergelenk rechts', 0.06 * k);
   body('upperarm_r', 'Oberarm rechts', mirrorGeometryX(upperArmL));
   ball('forearm_r', 'Ellbogengelenk rechts', 0.04 * k);
   body('forearm_r', 'Unterarm rechts', mirrorGeometryX(forearmL));
   ball('hand_r', 'Handgelenk rechts', 0.027 * ks);
-  body('hand_r', 'Hand rechts', mirrorGeometryX(handL));
+  body('hand_r', 'Hand rechts', mirrorGeometryX(palmL));
+
+  for (const finger of FINGER_IDS) {
+    const def = FINGER_DEFS[finger];
+    for (const segment of FINGER_SEGMENTS) {
+      const geometry = buildFingerSegmentL(def.lengths[segment - 1], def.radii[segment - 1], def.radii[segment], metrics.handScale);
+      parts.push({ joint: 'hand_l', finger: fingerBoneId(finger, segment, 'l'), name: `${FINGER_LABELS[finger]} links, Glied ${segment}`, geometry, material: 'body' });
+      parts.push({
+        joint: 'hand_r',
+        finger: fingerBoneId(finger, segment, 'r'),
+        name: `${FINGER_LABELS[finger]} rechts, Glied ${segment}`,
+        geometry: mirrorGeometryX(geometry),
+        material: 'body',
+      });
+    }
+  }
 
   // --- Beine ---------------------------------------------------------------
   const thighGeo = buildLoft(

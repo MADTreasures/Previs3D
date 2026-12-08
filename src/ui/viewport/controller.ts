@@ -976,7 +976,7 @@ export class ViewportController {
     let pose: Pose;
     if (joint === 'pelvis') {
       const rest = _scratch.metrics.offsets.pelvis;
-      const moved: Pose = { joints: figure.pose.joints, rootOffset: [target.x - rest[0], target.y - rest[1], target.z - rest[2]] };
+      const moved: Pose = { ...figure.pose, rootOffset: [target.x - rest[0], target.y - rest[1], target.z - rest[2]] };
       if (state.pinFeet) {
         _scratch.applyPose(moved);
         _scratch.solveLimb('leg_l', figure.feet.l.position, { keepEndRotation: figure.feet.l.rotation, respectLimits: state.jointLimits });

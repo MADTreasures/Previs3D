@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CircleCheck, TriangleAlert, Wand2 } from 'lucide-react';
 import type { HumanoidSlot } from '../../core/types';
-import { HUMANOID_SLOTS } from '../../core/types';
+import { FINGER_SLOTS, HUMANOID_SLOTS } from '../../core/types';
 import { HUMANOID_SLOT_LABELS, REQUIRED_HUMANOID_SLOTS, classifyRig } from '../../core/assets/analyze';
 import { checkHumanoidMap } from '../../core/assets/bones';
 import { setHumanoidMap } from '../../state/project';
@@ -16,6 +16,12 @@ const GROUPS: { title: string; slots: HumanoidSlot[] }[] = [
   { title: 'Rechter Arm', slots: ['shoulder_r', 'upperarm_r', 'forearm_r', 'hand_r'] },
   { title: 'Linkes Bein', slots: ['thigh_l', 'shin_l', 'foot_l'] },
   { title: 'Rechtes Bein', slots: ['thigh_r', 'shin_r', 'foot_r'] },
+];
+
+/** Fingerglieder je Hand – optional und deshalb eingeklappt. */
+const FINGER_GROUPS: { title: string; side: 'l' | 'r'; slots: HumanoidSlot[] }[] = [
+  { title: 'Finger der linken Hand', side: 'l', slots: FINGER_SLOTS.filter((slot) => slot.endsWith('_l')) },
+  { title: 'Finger der rechten Hand', side: 'r', slots: FINGER_SLOTS.filter((slot) => slot.endsWith('_r')) },
 ];
 
 /**
@@ -69,6 +75,20 @@ export function RigMappingDialog() {
     if (result.rigClass === 'humanoid') toast('success', `„${asset.name}“ ist jetzt als Humanoid zugeordnet und wird im Pose-Export ausgegeben.`);
     else toast('info', `Zuordnung gespeichert. Für den Pose-Export fehlen noch ${result.missing.length} Pflichtgelenk(e).`);
     close();
+  };
+
+  const row = (slot: HumanoidSlot) => {
+    const required = REQUIRED_HUMANOID_SLOTS.includes(slot);
+    const bone = draft[slot] ?? '';
+    const invalid = (required && !bone) || duplicateSlots.has(slot);
+    return (
+      <div key={slot} className={invalid ? 'rigmap-row is-invalid' : 'rigmap-row'} data-slot={slot}>
+        <span className="rigmap-label" title={required ? 'Pflichtgelenk' : 'optional'}>
+          <i>{required ? '●' : '○'}</i> {HUMANOID_SLOT_LABELS[slot]}
+        </span>
+        <Select<string> value={bone} options={options} testId={`rigmap-${slot}`} onChange={(value) => setSlot(slot, value)} />
+      </div>
+    );
   };
 
   return (
@@ -127,25 +147,25 @@ export function RigMappingDialog() {
         {GROUPS.map((group) => (
           <div key={group.title} className="rigmap-group">
             <h3>{group.title}</h3>
-            {group.slots.map((slot) => {
-              const required = REQUIRED_HUMANOID_SLOTS.includes(slot);
-              const bone = draft[slot] ?? '';
-              const invalid = (required && !bone) || duplicateSlots.has(slot);
-              return (
-                <div key={slot} className={invalid ? 'rigmap-row is-invalid' : 'rigmap-row'} data-slot={slot}>
-                  <span className="rigmap-label" title={required ? 'Pflichtgelenk' : 'optional'}>
-                    <i>{required ? '●' : '○'}</i> {HUMANOID_SLOT_LABELS[slot]}
-                  </span>
-                  <Select<string> value={bone} options={options} testId={`rigmap-${slot}`} onChange={(value) => setSlot(slot, value)} />
-                </div>
-              );
-            })}
+            {group.slots.map(row)}
           </div>
         ))}
+        {FINGER_GROUPS.map((group) => {
+          const mapped = group.slots.filter((slot) => draft[slot]).length;
+          return (
+            <details key={group.title} className="rigmap-group rigmap-fingers" data-testid={`rigmap-fingers-${group.side}`} open={group.slots.some((slot) => duplicateSlots.has(slot)) || undefined}>
+              <summary title="Fingerglieder sind optional. Sind je Finger drei Glieder zugeordnet, erscheinen die Handpunkte im Pose-Export.">
+                {group.title} <span data-testid={`rigmap-fingers-${group.side}-count`}>· {mapped} von {group.slots.length} zugeordnet</span>
+              </summary>
+              {group.slots.map(row)}
+            </details>
+          );
+        })}
       </div>
       <div className="note" style={{ marginTop: 10 }}>
         {asset.boneNames.length} Knochen im Modell. Die Zuordnung gilt für alle Instanzen dieses Modells und wird im Projekt gespeichert. Wirbelsäule und Brustkorb dürfen denselben Knochen
-        verwenden (Skelette mit nur einem Rumpfknochen); Augen sind optional – ohne sie wird das Gesicht aus der Kopfhaltung geschätzt.
+        verwenden (Skelette mit nur einem Rumpfknochen); Augen sind optional – ohne sie wird das Gesicht aus der Kopfhaltung geschätzt. Finger sind ebenfalls optional: Zugeordnete
+        Fingerglieder liefern die Handpunkte im Pose-Export (Glied 1 liegt am Handteller, Glied 3 an der Fingerspitze).
       </div>
     </Dialog>
   );

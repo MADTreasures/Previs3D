@@ -243,16 +243,28 @@ Ergebnis mit einer anderen Bildrate ab, läuft die Bewegung entsprechend schnell
 
 - Format **OpenPose BODY_18** mit den üblichen Farben – direkt als Eingabe einer
   OpenPose-Steuerung verwendbar.
-- **Hände und Gesicht sind nicht enthalten.** Modelle, die mit Hand- und Gesichtspunkten trainiert
-  wurden, arbeiten auch ohne sie, steuern Finger und Mimik dann aber nicht.
-- **Verdeckung:** In der Vorgabe werden nur Nase, Augen und Ohren ausgeblendet, wenn sie nicht zu
-  sehen sind. So erkennt das Modell, ob eine Figur zur Kamera oder von ihr weg blickt. Stehen
-  Figuren hintereinander, können sich Skelette überlagern; hilft das dem Ergebnis nicht, die
-  Einstellung **Alle verdeckten Punkte weglassen** wählen.
+- **Hände und Gesicht** sind in der Vorgabe enthalten: je Hand 21 Punkte mit farbigen
+  Verbindungen, im Gesicht 70 weiße Punkte (ohne Pupillen 68) – gezeichnet wie von den
+  Vorverarbeitungen „OpenPose“ und „DWPose“. Damit lassen sich Fingerhaltung und Mimik steuern,
+  soweit das verwendete Modell mit solchen Bildern trainiert wurde („openpose_full“, DWPose,
+  viele Video-Steuerungen). Erwartet ein Modell nur den Körper, **Hände** und **Gesicht** im
+  Exportdialog abschalten; das Bild entspricht dann dem reinen Körperskelett.
+- **Kleine Figuren:** Hand- und Gesichtspunkte liegen bei kleinen Figuren enger beieinander als
+  ihr Punktradius und verschmelzen zu einem Fleck. Für lesbare Hände und Gesichter die Figur
+  größer ins Bild nehmen oder höher auflösen; hilft das nicht, Hände und Gesicht abschalten.
+- **Gesichtsform:** Die Gesichtspunkte liegen auf dem Kopf der Gliederpuppe, der länglicher ist
+  als ein menschliches Gesicht. Sie steuern Blickrichtung, Mundöffnung und Ausdruck; die
+  Gesichtsform selbst bestimmt das Modell aus Prompt und Referenzbild.
+- **Verdeckung:** In der Vorgabe werden Nase, Augen, Ohren und die Gesichtspunkte ausgeblendet,
+  wenn sie nicht zu sehen sind; von hinten entfällt das Gesicht ganz. So erkennt das Modell, ob
+  eine Figur zur Kamera oder von ihr weg blickt. Stehen Figuren hintereinander, können sich
+  Skelette überlagern; hilft das dem Ergebnis nicht, die Einstellung **Alle verdeckten Punkte
+  weglassen** wählen – sie lässt auch verdeckte Finger weg.
 - **Linienstärke:** Die Linienbreite folgt der Bildgröße. Bei kleinen Figuren im Bild kann eine
   geringere Linienstärke die Punkte besser trennen.
-- Importierte Modelle erscheinen nur, wenn ihr Skelett als Humanoid erkannt wurde; ihre
-  Gesichtspunkte sind geschätzt.
+- Importierte Modelle erscheinen nur, wenn ihr Skelett als Humanoid erkannt wurde; Nase, Augen
+  und Ohren sind bei ihnen geschätzt. Handpunkte liefern sie, wenn ihre Fingerknochen zugeordnet
+  sind, Gesichtspunkte nicht.
 
 ### Masken und Objekt-IDs
 

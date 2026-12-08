@@ -35,6 +35,7 @@ import {
 } from '../defaults';
 import { PRIMITIVES, PROPS, sanitizeParams } from '../shapes';
 import { sanitizeProportions } from '../figure/rig';
+import { sanitizePoseDetail } from '../figure/pose';
 import { CHANNEL_KIND, DEFAULT_EASE, clampEase, isEase } from '../animation/interpolate';
 import { MAX_CLIP_LAYERS } from '../animation/clips';
 import { channelsForNode } from '../animation/tracks';
@@ -145,7 +146,7 @@ function pose(v: unknown): Pose | null {
     const q = (v.joints as Record<string, unknown>)[id];
     if (Array.isArray(q) && q.length === 4 && q.every(isNum)) joints[id] = unitQuat(q[0], q[1], q[2], q[3]);
   }
-  return { joints, rootOffset: vec3(v.rootOffset, [0, 0, 0]) };
+  return { joints, rootOffset: vec3(v.rootOffset, [0, 0, 0]), ...sanitizePoseDetail(v) };
 }
 
 
@@ -577,6 +578,9 @@ export function parseProject(input: string | unknown): ParsedProject {
       occlusion: oneOf(poseSettings.occlusion, ['none', 'face', 'all'] as const, eD.pose.occlusion),
       includeMappedAssets: bool(poseSettings.includeMappedAssets, eD.pose.includeMappedAssets),
       writeJson: bool(poseSettings.writeJson, eD.pose.writeJson),
+      hands: bool(poseSettings.hands, eD.pose.hands),
+      face: bool(poseSettings.face, eD.pose.face),
+      pupils: bool(poseSettings.pupils, eD.pose.pupils),
     },
     mask: {
       layers: (Array.isArray(mask.layers) ? mask.layers : [])

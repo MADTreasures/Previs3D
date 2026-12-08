@@ -357,9 +357,16 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
       const evaluated = evaluateDocument(doc, time, usePending ? request.pending : null);
       engine.applyDocument(evaluated, time);
       if (beautyTarget) engine.prepare(true);
-      const subjects = enabled.has('pose') ? collectPoseSubjects(engine.sync, evaluated, settings.pose.includeMappedAssets) : [];
+      const subjects = enabled.has('pose') ? collectPoseSubjects(engine.sync, evaluated, settings.pose) : [];
       if (enabled.has('pose') && index === 0) {
-        posePeople = subjects.map((s) => ({ id: s.id, name: s.name, source: s.source, faceEstimated: s.faceEstimated }));
+        posePeople = subjects.map((s) => ({
+          id: s.id,
+          name: s.name,
+          source: s.source,
+          faceEstimated: s.faceEstimated,
+          hands: Boolean(s.handLeft || s.handRight),
+          face: Boolean(s.face),
+        }));
       }
 
       for (const run of runs) {
@@ -428,7 +435,7 @@ export async function runExport(engine: Engine, request: ExportRequest, sink: Ex
             image: { width, height, channels: 3, bitDepth: 8, data: rgbaToRgb(ctx.getImageData(0, 0, width, height).data, width, height) },
             options: { level, filter: 'up' },
           });
-          if (plan.poseJson) poseJson = JSON.stringify(toOpenPoseJson(projected.people, width, height, frame, time));
+          if (plan.poseJson) poseJson = JSON.stringify(toOpenPoseJson(projected.people, width, height, frame, time, settings.pose));
         }
 
         if (enabled.has('mask')) {

@@ -392,7 +392,7 @@ function metadataFor(doc: ProjectDoc, settings: ExportSettings) {
     camera,
     cameraFrames,
     objectIds: buildObjectIdMap(doc),
-    posePeople: [{ id: 'fig_1', name: 'Figur', source: 'mannequin', faceEstimated: false }],
+    posePeople: [{ id: 'fig_1', name: 'Figur', source: 'mannequin', faceEstimated: false, hands: true, face: true }],
     createdAt: '2026-01-02T03:04:05.000Z',
     files: { count: plan.totalFiles - 1, bytes: 123456 },
   });
@@ -452,7 +452,13 @@ describe('metadata.json', () => {
     expect(JSON.parse(text)).toEqual(meta);
     expect(text).not.toMatch(/NaN|Infinity|undefined/);
     expect(meta.notes.join(' ')).toMatch(/garantieren aber kein identisches Ergebnis/);
-    expect(meta.passes.pose.handsAndFace).toMatch(/nicht ausgegeben/);
+    expect(meta.passes.pose.handsAndFace).toMatch(/Standardfigur/);
+    expect(meta.passes.pose.hands).toMatchObject({ topology: 'OpenPose HAND_21', pointsPerHand: 21, pointColor: [0, 0, 255] });
+    expect(meta.passes.pose.hands.edges).toHaveLength(20);
+    expect(meta.passes.pose.hands.keypoints[8]).toEqual({ index: 8, name: 'index_tip' });
+    expect(meta.passes.pose.face).toMatchObject({ topology: 'OpenPose FACE_70', points: 70, pupils: true, pointColor: [255, 255, 255] });
+    expect(meta.passes.pose.face.groups.pupilLeft).toEqual([69, 69]);
+    expect(meta.passes.pose.people[0]).toMatchObject({ hands: true, face: true });
   });
 
   it('legt eine kurze Erklärung in Klartext bei', () => {
@@ -853,7 +859,7 @@ describe('Pose im Format OpenPose BODY_18', () => {
     expect(flat.slice(0, 3)).toEqual([10.123, 20.988, 1]);
     for (const i of [4, 7, 10, 16]) expect(flat.slice(i * 3, i * 3 + 3)).toEqual([0, 0, 0]);
     expect(flat.filter((_, i) => i % 3 === 2).reduce((a, b) => a + b, 0)).toBe(14);
-    // keine Hand- und Gesichtspunkte: die Figuren besitzen dafür keine Gelenke
+    // eine Person ohne Hand- und Gesichtspunkte: leere Listen
     expect(json.people[0].face_keypoints_2d).toEqual([]);
     expect(json.people[0].hand_left_keypoints_2d).toEqual([]);
     expect(json.people[0].hand_right_keypoints_2d).toEqual([]);

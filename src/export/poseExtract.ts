@@ -1,6 +1,8 @@
 import { Matrix4, Object3D, Vector3, type Camera, type OrthographicCamera, type PerspectiveCamera } from 'three';
 import type { HumanoidSlot, JointId, PoseOcclusionRule, ProjectDoc } from '../core/types';
 import { isEffectivelyVisible, orderedNodeIds } from '../core/document';
+import { FACE_CONTOUR_POINT_COUNT, faceLandmarks } from '../core/figure/face';
+import { HAND_POINTS, fingerBoneId, type HandSide } from '../core/figure/hands';
 import { HEAD_LANDMARKS } from '../core/figure/rig';
 import { FigureSkeleton } from '../core/figure/skeleton';
 import { AssetObject, FigureObject } from '../engine/nodes';
@@ -11,24 +13,42 @@ import {
   classifyInFrame,
   type DrawPerson,
   type PoseKeypoint,
+  type PoseParts,
   type PosePerson,
   type PoseProjection,
   type ViewPoint,
 } from './openpose';
 
 /**
- * Ermittelt die 2D-Pose (OpenPose BODY_18) aus den 3D-Gelenken der Figuren und der
- * Ausgabekamera.
+ * Ermittelt die 2D-Pose (OpenPose BODY_18 mit Hand- und Gesichtspunkten) aus den 3D-Gelenken
+ * der Figuren und der Ausgabekamera.
  *
- * Herkunft der 18 Punkte bei der Standardfigur:
+ * Herkunft der 18 Körperpunkte bei der Standardfigur:
  *   Schultern, Ellbogen, Handgelenke, Hüften, Knie, Fußgelenke = Gelenkzentren des Rigs;
  *   Hals = Mitte zwischen beiden Schultergelenken (Definition von OpenPose);
  *   Nase, Augen, Ohren = feste Messpunkte auf dem Kopf, die jede Kopfdrehung mitmachen.
+ * Handpunkte der Standardfigur: Handgelenk, die Gelenke der Fingerglieder und die Fingerspitzen.
+ * Gesichtspunkte der Standardfigur: 70 Punkte auf der Kopfoberfläche, die dem Gesichtsausdruck folgen.
  *
  * Importierte Modelle mit erkanntem Humanoid-Skelett liefern dieselben Körperpunkte aus
  * ihren Knochen. Nase, Augen und Ohren besitzen sie in der Regel nicht; sie werden aus
- * Kopfknochen und Körpermaßen geschätzt (`faceEstimated`).
+ * Kopfknochen und Körpermaßen geschätzt (`faceEstimated`). Handpunkte liefern sie aus den
+ * zugeordneten Fingerknochen, Gesichtspunkte liefern sie nicht.
  */
+
+/** Eine Gruppe von Punkten (Hand oder Gesicht) in Weltkoordinaten. */
+export interface PosePointSet {
+  /** null = Punkt existiert nicht. */
+  world: (Vector3 | null)[];
+  /** Zulässiger Abstand hinter der sichtbaren Oberfläche je Punkt (Meter). */
+  tolerance: number[];
+  /**
+   * Nur beim Gesicht: ein Punkt der Fläche und die Richtung, in die sie zeigt (Weltkoordinaten,
+   * Einheitsvektor). Ist das Gesicht von der Kamera abgewandt, gelten seine Punkte als verdeckt –
+   * auch die am Kopfumriss, die der Tiefentest allein noch durchließe.
+   */
+  facing?: { origin: Vector3; forward: Vector3 };
+}
 
 export interface PoseSubject {
   id: string;
@@ -40,6 +60,21 @@ export interface PoseSubject {
   world: (Vector3 | null)[];
   /** Zulässiger Abstand hinter der sichtbaren Oberfläche je Keypoint (Meter), siehe Verdeckungsregel. */
   tolerance: number[];
+  /** 21 Punkte je Hand; fehlt, wenn die Figur keine Finger hat oder Hände nicht verlangt sind. */
+  handLeft?: PosePointSet;
+  handRight?: PosePointSet;
+  /** 70 Gesichtspunkte (68 ohne Pupillen); fehlt, wenn nicht vorhanden oder nicht verlangt. */
+  face?: PosePointSet;
+}
+
+/** Was außer den Körperpunkten ermittelt wird. */
+export interface PoseCollectOptions {
+  /** Importierte Modelle mit erkanntem Humanoid-Skelett einbeziehen. */
+  includeMappedAssets: boolean;
+  hands: boolean;
+  face: boolean;
+  /** Gesicht mit Pupillen (70 Punkte) statt ohne (68 Punkte). */
+  pupils: boolean;
 }
 
 /** Keypoint-Index → Gelenk der Standardfigur (Körperpunkte). */
@@ -94,16 +129,43 @@ const FACE_LANDMARKS: Record<number, keyof typeof HEAD_LANDMARKS> = { 0: 'nose',
  * Gelenkzentren liegen im Körperinneren; ohne diese Toleranz gälte jedes Gelenk als verdeckt.
  */
 const BODY_SURFACE_DEPTH = [0, 0.13, 0.085, 0.065, 0.055, 0.085, 0.065, 0.055, 0.13, 0.085, 0.07, 0.13, 0.085, 0.07, 0, 0, 0, 0];
+/** Dasselbe für die Punkte der Finger (Rig-Einheiten bei Handmaßstab 1) und des Gesichts (bei Kopfgröße 1). */
+const FINGER_SURFACE_DEPTH = 0.02;
+const FACE_SURFACE_DEPTH = 0.03;
 
 const _a = new Vector3();
 const _b = new Vector3();
+const _c = new Vector3();
 const _scale = new Vector3();
 
 function worldOf(object: Object3D): Vector3 {
   return new Vector3().setFromMatrixPosition(object.matrixWorld);
 }
 
-function mannequinSubject(id: string, name: string, figure: FigureObject): PoseSubject {
+/** Handpunkte der Standardfigur: Handgelenk, Ursprünge der drei Glieder je Finger und Fingerspitze. */
+function mannequinHand(skeleton: FigureSkeleton, side: HandSide, worldScale: number): PosePointSet {
+  const world = HAND_POINTS.map((point) => {
+    if ('wrist' in point) return worldOf(skeleton.bones[side === 'l' ? 'hand_l' : 'hand_r']);
+    const bone = skeleton.fingerBones[fingerBoneId(point.finger, point.segment, side)];
+    return point.tip ? bone.localToWorld(skeleton.fingerTip(point.finger, side)) : worldOf(bone);
+  });
+  const depth = FINGER_SURFACE_DEPTH * skeleton.metrics.handScale * worldScale;
+  return { world, tolerance: world.map((_, i) => (i === 0 ? depth * 1.5 : depth)) };
+}
+
+/** Gesichtspunkte der Standardfigur im aktuellen Ausdruck. */
+function mannequinFace(skeleton: FigureSkeleton, worldScale: number, pupils: boolean): PosePointSet {
+  const k = skeleton.metrics.proportions.headSize;
+  const head = skeleton.bones.head;
+  const points = faceLandmarks(skeleton.facePose);
+  const used = pupils ? points : points.slice(0, FACE_CONTOUR_POINT_COUNT);
+  const world = used.map((p) => head.localToWorld(new Vector3(p[0] * k, p[1] * k, p[2] * k)));
+  const origin = world.reduce((sum, point) => sum.add(point), new Vector3()).divideScalar(world.length);
+  const forward = new Vector3(0, 0, 1).transformDirection(head.matrixWorld);
+  return { world, tolerance: world.map(() => FACE_SURFACE_DEPTH * k * worldScale), facing: { origin, forward } };
+}
+
+function mannequinSubject(id: string, name: string, figure: FigureObject, options: PoseCollectOptions): PoseSubject {
   const { skeleton } = figure;
   const metrics = skeleton.metrics;
   const world: (Vector3 | null)[] = new Array(OPENPOSE_KEYPOINT_COUNT).fill(null);
@@ -127,7 +189,13 @@ function mannequinSubject(id: string, name: string, figure: FigureObject): PoseS
     world[Number(index)] = head.localToWorld(new Vector3(mark.offset[0] * k, mark.offset[1] * k, mark.offset[2] * k));
     tolerance[Number(index)] = mark.surfaceDepth * k * worldScale;
   }
-  return { id, name, source: 'mannequin', faceEstimated: false, world, tolerance };
+  const subject: PoseSubject = { id, name, source: 'mannequin', faceEstimated: false, world, tolerance };
+  if (options.hands) {
+    subject.handLeft = mannequinHand(skeleton, 'l', worldScale);
+    subject.handRight = mannequinHand(skeleton, 'r', worldScale);
+  }
+  if (options.face) subject.face = mannequinFace(skeleton, worldScale, options.pupils);
+  return subject;
 }
 
 /** Maße der Standardfigur in Ruhehaltung als Vergleichsgröße für fremde Rigs. */
@@ -201,7 +269,49 @@ function assetFaceModel(template: Object3D, map: Partial<Record<HumanoidSlot, st
   return model;
 }
 
-function assetSubject(id: string, name: string, asset: AssetObject, map: Partial<Record<HumanoidSlot, string>>): PoseSubject | null {
+/**
+ * Handpunkte eines importierten Modells aus den zugeordneten Fingerknochen. Die Fingerspitze ist
+ * das Ende des dritten Glieds: der erste Kindknochen (viele Rigs führen dort ein Endglied), sonst
+ * die Verlängerung des dritten Glieds um 80 % der Länge des zweiten. Ohne einen einzigen
+ * zugeordneten Fingerknochen liefert die Hand keine Punkte.
+ */
+function assetHand(asset: AssetObject, map: Partial<Record<HumanoidSlot, string>>, side: HandSide, tolerance: number): PosePointSet | null {
+  const bone = (slot: HumanoidSlot): Object3D | null => {
+    const name = map[slot];
+    return name ? asset.getBone(name) : null;
+  };
+  let fingers = 0;
+  const world = HAND_POINTS.map((point): Vector3 | null => {
+    if ('wrist' in point) {
+      const hand = bone(side === 'l' ? 'hand_l' : 'hand_r');
+      return hand ? worldOf(hand) : null;
+    }
+    const segment = bone(fingerBoneId(point.finger, point.segment, side));
+    if (!segment) return null;
+    if (!point.tip) {
+      fingers++;
+      return worldOf(segment);
+    }
+    // Endglied: ein Kindknochen oder – bei glTF ohne Hautbindung des Endes – ein leerer Kindknoten.
+    const end = segment.children.find((child) => (child as Object3D & { isBone?: boolean }).isBone) ?? segment.children.find((child) => child.type === 'Object3D');
+    if (end) return worldOf(end);
+    const middle = bone(fingerBoneId(point.finger, 2, side));
+    if (!middle) return null;
+    const from = worldOf(middle);
+    const to = worldOf(segment);
+    return to.clone().addScaledVector(to.clone().sub(from), 0.8);
+  });
+  if (fingers === 0) return null;
+  return { world, tolerance: world.map(() => tolerance) };
+}
+
+function assetSubject(
+  id: string,
+  name: string,
+  asset: AssetObject,
+  map: Partial<Record<HumanoidSlot, string>>,
+  options: PoseCollectOptions,
+): PoseSubject | null {
   if (!asset.instance || !asset.template) return null;
   const world: (Vector3 | null)[] = new Array(OPENPOSE_KEYPOINT_COUNT).fill(null);
   const tolerance: number[] = new Array(OPENPOSE_KEYPOINT_COUNT).fill(0);
@@ -238,14 +348,22 @@ function assetSubject(id: string, name: string, asset: AssetObject, map: Partial
     if (eyeL) world[15] = worldOf(eyeL);
     if (eyeR) world[14] = worldOf(eyeR);
   }
-  return { id, name, source: 'asset', faceEstimated, world, tolerance };
+  const subject: PoseSubject = { id, name, source: 'asset', faceEstimated, world, tolerance };
+  if (options.hands) {
+    const depth = FINGER_SURFACE_DEPTH * 1.3 * ratio;
+    const left = assetHand(asset, map, 'l', depth);
+    const right = assetHand(asset, map, 'r', depth);
+    if (left) subject.handLeft = left;
+    if (right) subject.handRight = right;
+  }
+  return subject;
 }
 
 /**
  * Alle Figuren, die im Pose-Bild erscheinen, in fester Reihenfolge (Szenenbaum).
  * Die Weltmatrizen der Szene müssen aktuell sein (nach `Engine.applyDocument`).
  */
-export function collectPoseSubjects(sync: SceneSync, doc: ProjectDoc, includeMappedAssets: boolean): PoseSubject[] {
+export function collectPoseSubjects(sync: SceneSync, doc: ProjectDoc, options: PoseCollectOptions): PoseSubject[] {
   sync.content.updateMatrixWorld(true);
   const subjects: PoseSubject[] = [];
   for (const id of orderedNodeIds(doc)) {
@@ -253,12 +371,12 @@ export function collectPoseSubjects(sync: SceneSync, doc: ProjectDoc, includeMap
     if (!isEffectivelyVisible(doc, id)) continue;
     if (node.type === 'figure') {
       const figure = sync.getFigure(id);
-      if (figure) subjects.push(mannequinSubject(id, node.name, figure));
-    } else if (node.type === 'asset' && includeMappedAssets) {
+      if (figure) subjects.push(mannequinSubject(id, node.name, figure, options));
+    } else if (node.type === 'asset' && options.includeMappedAssets) {
       const record = doc.assets[node.assetId];
       const object = sync.getObject(id);
       if (record?.rigClass === 'humanoid' && object instanceof AssetObject) {
-        const subject = assetSubject(id, node.name, object, record.humanoidMap);
+        const subject = assetSubject(id, node.name, object, record.humanoidMap, options);
         if (subject) subjects.push(subject);
       }
     }
@@ -273,7 +391,16 @@ export function collectPoseSubjects(sync: SceneSync, doc: ProjectDoc, includeMap
 export interface CameraProjection extends PoseProjection {
   /** Weltpunkt → Kameraraum (x rechts, y oben, sichtbar ist z < 0). */
   toView(world: Vector3): ViewPoint;
+  /** Einheitsvektor vom Weltpunkt zur Kamera; bei orthografischer Kamera gegen die Blickrichtung. Schreibt nach `target`. */
+  toCamera(world: Vector3, target: Vector3): Vector3;
 }
+
+/**
+ * Ein Gesicht gilt als abgewandt, wenn der Winkel zwischen seiner Blickrichtung und der Richtung
+ * zur Kamera größer ist als etwa 101° (Skalarprodukt ≤ −0,2) – wie bei den Gesichtslinien im Viewport.
+ * Im Profil und leicht von hinten bleibt die zugewandte Gesichtshälfte also erhalten.
+ */
+export const FACE_AWAY_DOT = -0.2;
 
 /**
  * Pixelkoordinaten: Ursprung an der oberen linken Bildecke, x nach rechts, y nach unten;
@@ -293,6 +420,10 @@ export function createProjection(camera: Camera, width: number, height: number):
     toView(world) {
       _a.copy(world).applyMatrix4(viewMatrix);
       return { x: _a.x, y: _a.y, z: _a.z };
+    },
+    toCamera(world, target) {
+      if (orthographic) return target.set(0, 0, 1).transformDirection(camera.matrixWorld);
+      return target.setFromMatrixPosition(camera.matrixWorld).sub(world).normalize();
     },
     project(v) {
       if (!orthographic && v.z > -near + 1e-9) return null;
@@ -351,7 +482,8 @@ export interface ProjectedPose {
  *  4. Verdeckungsregel trifft zu und eine Oberfläche liegt um mehr als die
  *     Toleranz des Punkts näher an der Kamera        → 'occluded'
  *  5. sonst                                          → 'visible'
- * Verdeckungsregel: 'none' prüft nie, 'face' nur Nase/Augen/Ohren, 'all' alle Punkte.
+ * Verdeckungsregel: 'none' prüft nie, 'face' nur Nase/Augen/Ohren und die Gesichtspunkte,
+ * 'all' alle Punkte einschließlich der Hände.
  * Gezeichnet werden nur sichtbare Punkte; Verbindungen enden an sichtbaren Punkten oder
  * laufen zu Punkten außerhalb des Bildes weiter (am Bildrand abgeschnitten).
  */
@@ -363,32 +495,43 @@ export function projectSubjects(
 ): ProjectedPose {
   const people: PosePerson[] = [];
   const draw: DrawPerson[] = [];
+  /** Projiziert einen Punkt und ordnet ihn ein; `test` = dieser Punkt wird auf Verdeckung geprüft. */
+  const classify = (world: Vector3 | null, tolerance: number, test: boolean): { keypoint: PoseKeypoint; view: ViewPoint | null } => {
+    if (!world) return { keypoint: { x: 0, y: 0, depth: 0, state: 'missing' }, view: null };
+    const v = projection.toView(_b.copy(world));
+    const depth = -v.z;
+    const p = projection.project(v);
+    if (!p) return { keypoint: { x: 0, y: 0, depth, state: 'behind' }, view: v };
+    let state: PoseKeypoint['state'] = classifyInFrame(p.x, p.y, projection.width, projection.height);
+    if (state === 'visible' && test && sampler && sampler(p.x, p.y) < depth - tolerance - 0.005) state = 'occluded';
+    return { keypoint: { x: p.x, y: p.y, depth, state }, view: v };
+  };
+  const classifySet = (set: PosePointSet | undefined, test: boolean): PoseKeypoint[] | undefined =>
+    set ? set.world.map((world, i) => classify(world, set.tolerance[i] ?? 0, test).keypoint) : undefined;
+
   for (const subject of subjects) {
     const keypoints: PoseKeypoint[] = [];
     const view: (ViewPoint | null)[] = [];
     for (let i = 0; i < OPENPOSE_KEYPOINT_COUNT; i++) {
-      const world = subject.world[i];
-      if (!world) {
-        keypoints.push({ x: 0, y: 0, depth: 0, state: 'missing' });
-        view.push(null);
-        continue;
-      }
-      const v = projection.toView(_b.copy(world));
-      view.push(v);
-      const depth = -v.z;
-      const p = projection.project(v);
-      if (!p) {
-        keypoints.push({ x: 0, y: 0, depth, state: 'behind' });
-        continue;
-      }
-      let state: PoseKeypoint['state'] = classifyInFrame(p.x, p.y, projection.width, projection.height);
-      if (state === 'visible' && sampler && (rule === 'all' || (rule === 'face' && OPENPOSE_FACE_INDICES.includes(i)))) {
-        if (sampler(p.x, p.y) < depth - subject.tolerance[i] - 0.005) state = 'occluded';
-      }
-      keypoints.push({ x: p.x, y: p.y, depth, state });
+      const test = rule === 'all' || (rule === 'face' && OPENPOSE_FACE_INDICES.includes(i));
+      const result = classify(subject.world[i], subject.tolerance[i], test);
+      keypoints.push(result.keypoint);
+      view.push(result.view);
     }
-    people.push({ id: subject.id, name: subject.name, keypoints });
-    draw.push({ keypoints, view });
+    const parts: PoseParts = {};
+    const handLeft = classifySet(subject.handLeft, rule === 'all');
+    const handRight = classifySet(subject.handRight, rule === 'all');
+    let face = classifySet(subject.face, rule !== 'none');
+    const facing = subject.face?.facing;
+    // Von hinten ist kein Gesicht zu sehen: Auch Randpunkte, die am Kopfumriss frei liegen, entfallen.
+    if (face && facing && rule !== 'none' && facing.forward.dot(projection.toCamera(facing.origin, _c)) <= FACE_AWAY_DOT) {
+      face = face.map((k) => (k.state === 'visible' ? { ...k, state: 'occluded' } : k));
+    }
+    if (handLeft) parts.handLeft = handLeft;
+    if (handRight) parts.handRight = handRight;
+    if (face) parts.face = face;
+    people.push({ id: subject.id, name: subject.name, keypoints, ...parts });
+    draw.push({ keypoints, view, ...parts });
   }
   return { people, draw };
 }

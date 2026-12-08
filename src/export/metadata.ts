@@ -5,11 +5,22 @@ import { SENSOR_HEIGHT_MM, fovToFocalLength } from '../core/math';
 import { frameFileName } from '../core/timeline';
 import {
   OPENPOSE_COLORS,
+  OPENPOSE_FACE_CONTOUR_COUNT,
+  OPENPOSE_FACE_POINT_COLOR,
+  OPENPOSE_FACE_POINT_COUNT,
+  OPENPOSE_FACE_POINT_RATIO,
+  OPENPOSE_HAND_EDGES,
+  OPENPOSE_HAND_LINE_RATIO,
+  OPENPOSE_HAND_POINT_COLOR,
+  OPENPOSE_HAND_POINT_COUNT,
+  OPENPOSE_HAND_POINT_NAMES,
+  OPENPOSE_HAND_POINT_RATIO,
   OPENPOSE_KEYPOINT_NAMES,
   OPENPOSE_LIMBS,
   OPENPOSE_LIMB_BRIGHTNESS,
   OPENPOSE_REF_SHORT_SIDE,
   OPENPOSE_REF_STICK,
+  handEdgeColor,
   stickHalfWidth,
 } from './openpose';
 import { LINE_REF_SHORT_SIDE, lineSupersampling, lineWidthPx } from './edges';
@@ -48,7 +59,11 @@ export interface PosePersonInfo {
   id: string;
   name: string;
   source: 'mannequin' | 'asset';
+  /** Nase, Augen und Ohren sind geschätzt statt gemessen (importierte Modelle). */
   faceEstimated: boolean;
+  /** Die Person liefert Hand- bzw. Gesichtspunkte. */
+  hands: boolean;
+  face: boolean;
 }
 
 /** Eine geschriebene Videodatei des Exports. */
@@ -180,6 +195,8 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
     };
   }
   if (enabled.has('pose')) {
+    const stick = stickHalfWidth(plan.width, plan.height, settings.pose.lineScale);
+    const facePoints = settings.pose.pupils ? OPENPOSE_FACE_POINT_COUNT : OPENPOSE_FACE_CONTOUR_COUNT;
     passes.pose = {
       folder: PASS_FOLDERS.pose,
       files: pattern(PASS_FOLDERS.pose),
@@ -197,22 +214,60 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
       coordinates: 'Pixel; Ursprung obere linke Bildecke, x nach rechts, y nach unten; Mitte des ersten Pixels bei (0.5, 0.5).',
       drawing: {
         background: [0, 0, 0],
-        stickHalfWidthPx: r(stickHalfWidth(plan.width, plan.height, settings.pose.lineScale), 3),
+        stickHalfWidthPx: r(stick, 3),
         rule: `Halbe Linienbreite und Punktradius = ${OPENPOSE_REF_STICK} px · (kurze Bildseite / ${OPENPOSE_REF_SHORT_SIDE}) · Linienstärke`,
         lineScale: settings.pose.lineScale,
         limbs: 'gefüllte Ellipse zwischen zwei Punkten mit 60 % der Farbhelligkeit',
         points: 'gefüllter Kreis in voller Farbhelligkeit, über den Verbindungen',
         order:
-          'zuerst alle Verbindungen aller Personen, danach alle Punkte: Personen in der Reihenfolge der Liste people, je Person nach Index. Später gezeichnete Punkte überdecken frühere, wenn sie enger als der Punktradius beieinanderliegen.',
+          'zuerst alle Verbindungen aller Personen, danach alle Körperpunkte: Personen in der Reihenfolge der Liste people, je Person nach Index. Darüber je Person linke Hand, rechte Hand (jeweils Verbindungen, dann Punkte) und Gesicht. Später gezeichnete Punkte überdecken frühere, wenn sie enger als der Punktradius beieinanderliegen – der blaue Handgelenkpunkt der Hand liegt deshalb über dem Körperpunkt des Handgelenks.',
       },
+      hands: settings.pose.hands
+        ? {
+            topology: 'OpenPose HAND_21',
+            pointsPerHand: OPENPOSE_HAND_POINT_COUNT,
+            keypoints: OPENPOSE_HAND_POINT_NAMES.map((name, index) => ({ index, name })),
+            edges: OPENPOSE_HAND_EDGES.map(([from, to], index) => ({ index, from, to, color: handEdgeColor(index) })),
+            pointColor: OPENPOSE_HAND_POINT_COLOR,
+            lineWidthPx: r(Math.max(1, stick * OPENPOSE_HAND_LINE_RATIO), 3),
+            pointRadiusPx: r(stick * OPENPOSE_HAND_POINT_RATIO, 3),
+            description:
+              'Je Hand 21 Punkte: 0 Handgelenk, danach je Finger vier Punkte vom Handteller zur Fingerspitze (Daumen, Zeigefinger, Mittelfinger, Ringfinger, kleiner Finger). Verbindungen als Linien im Farbverlauf von Rot (Daumen) bis Magenta (kleiner Finger), Punkte blau.',
+          }
+        : null,
+      face: settings.pose.face
+        ? {
+            topology: settings.pose.pupils ? 'OpenPose FACE_70' : 'FACE_68 (ohne Pupillen, wie DWPose)',
+            points: facePoints,
+            pupils: settings.pose.pupils,
+            groups: {
+              contour: [0, 16],
+              browRight: [17, 21],
+              browLeft: [22, 26],
+              noseBridge: [27, 30],
+              noseBase: [31, 35],
+              eyeRight: [36, 41],
+              eyeLeft: [42, 47],
+              lipsOuter: [48, 59],
+              lipsInner: [60, 67],
+              ...(settings.pose.pupils ? { pupilRight: [68, 68], pupilLeft: [69, 69] } : {}),
+            },
+            pointColor: OPENPOSE_FACE_POINT_COLOR,
+            pointRadiusPx: r(stick * OPENPOSE_FACE_POINT_RATIO, 3),
+            description:
+              'Weiße Punkte ohne Verbindungen. Die Punkte folgen dem Gesichtsausdruck der Figur (Mund, Brauen, Lider, Blick). groups nennt je Gruppe den ersten und letzten Index.',
+          }
+        : null,
       occlusion: {
         rule: settings.pose.occlusion,
         description: {
           none: 'Kein Verdeckungstest: Alle Punkte im Bild werden gezeichnet.',
-          face: 'Nur Nase, Augen und Ohren werden auf Verdeckung geprüft (zeigt die Blickrichtung an). Körperpunkte werden immer gezeichnet.',
-          all: 'Alle Punkte werden auf Verdeckung geprüft.',
+          face: 'Nur Nase, Augen, Ohren und die Gesichtspunkte werden auf Verdeckung geprüft (zeigt die Blickrichtung an). Körper- und Handpunkte werden immer gezeichnet.',
+          all: 'Alle Punkte werden auf Verdeckung geprüft, auch die der Hände.',
         }[settings.pose.occlusion],
         test: 'Ein Punkt gilt als verdeckt, wenn die vorderste Oberfläche an seinem Bildpunkt um mehr als seine Toleranz (Abstand des Punkts zur Körperoberfläche) näher an der Kamera liegt.',
+        faceAway:
+          'Mit Verdeckungstest entfallen alle Gesichtspunkte einer Figur, deren Gesicht von der Kamera abgewandt ist (Winkel zwischen Blickrichtung des Kopfes und Richtung zur Kamera über etwa 101°) – auch Randpunkte, die am Kopfumriss frei liegen.',
       },
       states: {
         visible: 'im Bild und gezeichnet',
@@ -221,13 +276,16 @@ export function buildMetadata(input: MetadataInput): Record<string, unknown> {
         behind: 'hinter der Kamera: nicht gezeichnet',
         missing: 'Punkt existiert für diese Figur nicht',
       },
-      handsAndFace: 'Hand- und Gesichtspunkte (Finger, Gesichtskontur) werden nicht ausgegeben – die Figuren besitzen dafür keine Gelenke.',
+      handsAndFace:
+        'Hand- und Gesichtspunkte liefert die Standardfigur aus ihren Fingergelenken und ihrem Gesichtsausdruck. Importierte Modelle liefern Handpunkte, soweit ihre Fingerknochen zugeordnet sind, und keine Gesichtspunkte. Welche Person was enthält, steht in people (hands, face).',
       people: input.posePeople,
       json: plan.poseJson
         ? {
             folder: PASS_FOLDERS.poseJson,
             files: pattern(PASS_FOLDERS.poseJson, 'json'),
-            format: 'OpenPose-JSON (pose_keypoints_2d = [x, y, c] × 18 in Pixeln; c = 1 sichtbar, sonst 0) mit Zusatzblock "previs" (alle Punkte samt Zustand und Tiefe)',
+            format: `OpenPose-JSON in Pixeln: pose_keypoints_2d = [x, y, c] × 18${settings.pose.hands ? ', hand_left_keypoints_2d und hand_right_keypoints_2d = [x, y, c] × 21' : ''}${
+              settings.pose.face ? `, face_keypoints_2d = [x, y, c] × ${facePoints}` : ''
+            }; c = 1 sichtbar, sonst 0. Listen von Teilen, die eine Person nicht hat, sind leer. Zusatzblock "previs": alle Punkte samt Zustand und Tiefe.`,
           }
         : null,
     };
@@ -524,7 +582,8 @@ function contentLines(plan: ExportPlan, settings: ExportSettings, videos: VideoF
       text = `Tiefe, ${settings.depth.bitDepth} Bit Graustufen, ${settings.depth.invert ? 'nah = dunkel' : 'nah = hell'}, ${settings.depth.near} m bis ${settings.depth.far} m, ${
         settings.depth.curve === 'inverse' ? 'inverser Verlauf' : 'linearer Verlauf'
       }`;
-    else if (output.pass === 'pose') text = 'Pose im Format OpenPose BODY_18 auf schwarzem Grund';
+    else if (output.pass === 'pose')
+      text = `Pose im Format OpenPose BODY_18${settings.pose.hands ? (settings.pose.face ? ' mit Händen und Gesicht' : ' mit Händen') : settings.pose.face ? ' mit Gesicht' : ''} auf schwarzem Grund`;
     else if (output.pass === 'mask') text = `Maske (weiß = sichtbarer Teil der gewählten Objekte): ${output.layer?.name ?? ''}`;
     else if (output.pass === 'normal') text = 'Normalen im Kameraraum';
     else if (output.pass === 'objectId') text = 'Objekt-IDs als feste Farben (Zuordnung in metadata.json)';

@@ -1,7 +1,8 @@
-import type { BonePose, ChannelId, ChannelValue, Ease, Interpolation, JointId, Keyframe, Pose, Quat, Vec3 } from '../types';
-import { JOINT_IDS } from '../types';
+import type { BonePose, ChannelId, ChannelValue, Ease, HandPose, Interpolation, JointId, Keyframe, Pose, Quat, Vec3 } from '../types';
+import { FINGER_IDS, JOINT_IDS } from '../types';
 import { IDENTITY_QUAT, quatSlerp, vec3Lerp } from '../math';
-import { blendPose } from '../figure/pose';
+import { blendPose, clonePose } from '../figure/pose';
+import { FACE_KEYS, FACE_RANGE, neutralFace } from '../figure/face';
 import { blendBonePose, boneLayout, cloneBonePose } from '../assets/bones';
 
 export type ValueKind = 'vec3' | 'quat' | 'number' | 'pose' | 'bones';
@@ -173,7 +174,28 @@ export function findSegment(keys: readonly Keyframe[], time: number): number {
 // Flache Darstellung für die Spline-Interpolation
 // ---------------------------------------------------------------------------
 
-const POSE_FLAT_LENGTH = JOINT_IDS.length * 4 + 3;
+/** Je Hand: Grundgelenk und Krümmung je Finger, dazu die Spreizung. */
+const HAND_FLAT_LENGTH = FINGER_IDS.length * 2 + 1;
+const POSE_BODY_LENGTH = JOINT_IDS.length * 4 + 3;
+const POSE_FLAT_LENGTH = POSE_BODY_LENGTH + 2 * HAND_FLAT_LENGTH + FACE_KEYS.length;
+
+function flattenHand(out: number[], offset: number, hand: HandPose | undefined): void {
+  for (let i = 0; i < FINGER_IDS.length; i++) {
+    out[offset + i] = hand?.base[i] ?? 0;
+    out[offset + FINGER_IDS.length + i] = hand?.curl[i] ?? 0;
+  }
+  out[offset + FINGER_IDS.length * 2] = hand?.spread ?? 0;
+}
+
+/** Werte außerhalb des Bereichs (Überschwingen der Kurve) werden begrenzt. */
+function unflattenHand(values: number[], offset: number): HandPose {
+  const unit = (v: number): number => Math.min(1, Math.max(0, v));
+  return {
+    base: FINGER_IDS.map((_, i) => unit(values[offset + i])),
+    curl: FINGER_IDS.map((_, i) => unit(values[offset + FINGER_IDS.length + i])),
+    spread: unit(values[offset + FINGER_IDS.length * 2]),
+  };
+}
 
 /**
  * Wandelt einen Wert in ein Zahlenfeld. Quaternionen werden so ausgerichtet, dass
@@ -218,6 +240,10 @@ function flatten(value: ChannelValue, kind: ValueKind, reference: number[] | nul
   out[base] = pose.rootOffset[0];
   out[base + 1] = pose.rootOffset[1];
   out[base + 2] = pose.rootOffset[2];
+  flattenHand(out, POSE_BODY_LENGTH, pose.hands?.l);
+  flattenHand(out, POSE_BODY_LENGTH + HAND_FLAT_LENGTH, pose.hands?.r);
+  const faceBase = POSE_BODY_LENGTH + 2 * HAND_FLAT_LENGTH;
+  for (let i = 0; i < FACE_KEYS.length; i++) out[faceBase + i] = pose.face?.[FACE_KEYS[i]] ?? 0;
   return out;
 }
 
@@ -261,7 +287,19 @@ function unflatten(values: number[], kind: ValueKind, layout: readonly string[] 
     if (Math.abs(q[0]) > 1e-9 || Math.abs(q[1]) > 1e-9 || Math.abs(q[2]) > 1e-9) joints[JOINT_IDS[j]] = q;
   }
   const base = JOINT_IDS.length * 4;
-  return { joints, rootOffset: [values[base], values[base + 1], values[base + 2]] };
+  const face = neutralFace();
+  const faceBase = POSE_BODY_LENGTH + 2 * HAND_FLAT_LENGTH;
+  for (let i = 0; i < FACE_KEYS.length; i++) {
+    const key = FACE_KEYS[i];
+    face[key] = Math.min(FACE_RANGE[key][1], Math.max(FACE_RANGE[key][0], values[faceBase + i]));
+  }
+  // Über clonePose fallen Hände in Ruhe und ein neutrales Gesicht wieder weg.
+  return clonePose({
+    joints,
+    rootOffset: [values[base], values[base + 1], values[base + 2]],
+    hands: { l: unflattenHand(values, POSE_BODY_LENGTH), r: unflattenHand(values, POSE_BODY_LENGTH + HAND_FLAT_LENGTH) },
+    face,
+  });
 }
 
 function interpolateSpline(keys: readonly Keyframe[], i: number, u: number, kind: ValueKind): ChannelValue {
@@ -363,11 +401,5 @@ export function cloneValue(value: ChannelValue, kind: ValueKind): ChannelValue {
   if (kind === 'number') return value as number;
   if (kind === 'vec3' || kind === 'quat') return [...(value as number[])] as ChannelValue;
   if (kind === 'bones') return cloneBonePose(value as BonePose);
-  const pose = value as Pose;
-  const joints: Partial<Record<JointId, Quat>> = {};
-  for (const id of JOINT_IDS) {
-    const q = pose.joints[id];
-    if (q) joints[id] = [q[0], q[1], q[2], q[3]];
-  }
-  return { joints, rootOffset: [pose.rootOffset[0], pose.rootOffset[1], pose.rootOffset[2]] };
+  return clonePose(value as Pose);
 }

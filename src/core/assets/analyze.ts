@@ -1,4 +1,6 @@
-import type { HumanoidSlot, RigClass } from '../types';
+import type { FingerId, FingerSlot, HumanoidBodySlot, HumanoidSlot, RigClass } from '../types';
+import { FINGER_IDS, FINGER_SLOTS } from '../types';
+import { FINGER_LABELS } from '../figure/hands';
 
 /**
  * Reine Hilfsfunktionen für den Asset-Import (ohne Browser- oder Three.js-Abhängigkeit):
@@ -228,7 +230,7 @@ export const REQUIRED_HUMANOID_SLOTS: HumanoidSlot[] = [
   'foot_r',
 ];
 
-export const HUMANOID_SLOT_LABELS: Record<HumanoidSlot, string> = {
+const BODY_SLOT_LABELS: Record<HumanoidBodySlot, string> = {
   hips: 'Becken',
   spine: 'Wirbelsäule',
   chest: 'Brustkorb',
@@ -250,6 +252,24 @@ export const HUMANOID_SLOT_LABELS: Record<HumanoidSlot, string> = {
   foot_r: 'Fuß rechts',
   eye_l: 'Auge links',
   eye_r: 'Auge rechts',
+};
+
+/** Finger, Glied und Seite eines Fingerglieds, z. B. `index2_l` → Zeigefinger, 2, links. */
+export function parseFingerSlot(slot: string): { finger: FingerId; segment: 1 | 2 | 3; side: 'l' | 'r' } | null {
+  const match = /^([a-z]+)([123])_([lr])$/.exec(slot);
+  if (!match || !(FINGER_IDS as readonly string[]).includes(match[1])) return null;
+  return { finger: match[1] as FingerId, segment: Number(match[2]) as 1 | 2 | 3, side: match[3] as 'l' | 'r' };
+}
+
+/** Beschriftungen aller Gelenke; Fingerglieder zählen vom Handteller (1) zur Spitze (3). */
+export const HUMANOID_SLOT_LABELS: Record<HumanoidSlot, string> = {
+  ...BODY_SLOT_LABELS,
+  ...(Object.fromEntries(
+    FINGER_SLOTS.map((slot) => {
+      const part = parseFingerSlot(slot)!;
+      return [slot, `${FINGER_LABELS[part.finger]} ${part.side === 'l' ? 'links' : 'rechts'} ${part.segment}`];
+    }),
+  ) as Record<FingerSlot, string>),
 };
 
 type Side = 'l' | 'r' | '';
@@ -316,6 +336,44 @@ const SIDE_SYNONYMS: Record<string, string[]> = {
   eye: ['eye'],
 };
 
+/** Bezeichnungen der Finger in Knochennamen. */
+const FINGER_WORDS: Record<FingerId, string[]> = {
+  thumb: ['thumb'],
+  index: ['index', 'pointer', 'forefinger'],
+  middle: ['middle', 'mid'],
+  ring: ['ring'],
+  pinky: ['pinky', 'pinkie', 'little'],
+};
+const FINGER_OF_WORD = new Map<string, FingerId>(FINGER_IDS.flatMap((finger) => FINGER_WORDS[finger].map((word) => [word, finger] as const)));
+/** „HandIndex1“, „IndexProximal“, „f_index.01“, „index_01“ … – Gruppe 1: Finger, Gruppe 2: Glied. */
+const FINGER_PATTERN = new RegExp(`^(?:hand)?(?:f|finger)?(${[...FINGER_OF_WORD.keys()].sort((a, b) => b.length - a.length).join('|')})(?:finger)?(\\d+|metacarpal|proximal|intermediate|distal)$`);
+
+/**
+ * Ordnet die Fingerknochen einer Hand zu: je Finger die ersten drei verschieden benannten Glieder
+ * in Hierarchiereihenfolge. Mittelhandknochen der vier Finger zählen nicht mit (beim Daumen ist
+ * er das erste Glied); ein viertes Glied ist das Fingerende und bleibt ohne Zuordnung.
+ */
+function classifyFingers(parsed: readonly ParsedBone[], map: Partial<Record<HumanoidSlot, string>>): void {
+  for (const side of ['l', 'r'] as const) {
+    const found = new Map<FingerId, Map<string, string>>();
+    for (const bone of parsed) {
+      if (bone.side !== side) continue;
+      const match = FINGER_PATTERN.exec(bone.base);
+      if (!match) continue;
+      const finger = FINGER_OF_WORD.get(match[1])!;
+      if (finger !== 'thumb' && match[2] === 'metacarpal') continue;
+      let segments = found.get(finger);
+      if (!segments) found.set(finger, (segments = new Map()));
+      if (!segments.has(match[2])) segments.set(match[2], bone.name);
+    }
+    for (const [finger, segments] of found) {
+      [...segments.values()].slice(0, 3).forEach((name, index) => {
+        map[`${finger}${(index + 1) as 1 | 2 | 3}_${side}`] = name;
+      });
+    }
+  }
+}
+
 export interface RigClassification {
   rigClass: RigClass;
   humanoidMap: Partial<Record<HumanoidSlot, string>>;
@@ -326,6 +384,7 @@ export interface RigClassification {
 /**
  * Ordnet Knochennamen den Humanoid-Gelenken zu (Namensheuristik für gängige Rigs wie
  * Mixamo, Unity-Humanoid/VRM, Rigify, Bip01). `boneNames` in Hierarchiereihenfolge.
+ * Fingerknochen werden mit zugeordnet, soweit ihre Namen den Finger nennen; sie sind nie Pflicht.
  */
 export function classifyRig(boneNames: readonly string[]): RigClassification {
   if (boneNames.length === 0) return { rigClass: 'none', humanoidMap: {}, missing: [] };
@@ -360,6 +419,7 @@ export function classifyRig(boneNames: readonly string[]): RigClassification {
       }
     }
   }
+  classifyFingers(parsed, map);
   const missing = REQUIRED_HUMANOID_SLOTS.filter((slot) => !map[slot]);
   return { rigClass: missing.length === 0 ? 'humanoid' : 'unmapped', humanoidMap: map, missing };
 }

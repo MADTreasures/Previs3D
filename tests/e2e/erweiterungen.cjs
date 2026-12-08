@@ -11,6 +11,7 @@
  * PREVIS_PYTHON=<Programm> nennt ein Python mit OpenCV für den Gegenversuch zu den Canny-Kanten.
  * PREVIS_BRIDGE_PYTHON=<Programm> nennt ein Python mit numpy, Pillow und aiohttp (wie ComfyUI es
  * mitbringt) für die Prüfung der ComfyUI-Übertragung; ohne ein solches Python entfällt dieser Teil.
+ * PREVIS_BILDER=<Ordner> legt einzelne Pose-Bilder der Hand- und Gesichtsprüfung zur Ansicht ab.
  */
 
 const crypto = require('crypto');
@@ -3115,6 +3116,781 @@ async function kameras(page, h, check) {
   await h.wait(200);
 }
 
+// ---------------------------------------------------------------------------------------------
+// 8. Finger- und Gesichtssteuerung, Hand- und Gesichtspunkte im Pose-Export
+// ---------------------------------------------------------------------------------------------
+
+const FINGER_NAMEN = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'];
+/** Lage der Fingerknochen der linken Hand relativ zum Vorgänger: je Finger drei Glieder und das Endglied (rechts gespiegelt). */
+const FINGER_LAGE = {
+  Thumb: [[0.03, -0.01, 0.03], [0.03, 0, 0.012], [0.028, 0, 0.008], [0.024, 0, 0.006]],
+  Index: [[0.09, 0, 0.03], [0.035, 0, 0], [0.025, 0, 0], [0.02, 0, 0]],
+  Middle: [[0.095, 0, 0.01], [0.04, 0, 0], [0.028, 0, 0], [0.022, 0, 0]],
+  Ring: [[0.09, 0, -0.01], [0.036, 0, 0], [0.026, 0, 0], [0.02, 0, 0]],
+  Pinky: [[0.082, 0, -0.03], [0.028, 0, 0], [0.02, 0, 0], [0.018, 0, 0]],
+};
+
+/**
+ * Ergänzt die Blockfigur um Fingerknochen, benannt wie bei Mixamo (LeftHandIndex1 … LeftHandIndex4):
+ * 40 neue Knoten unter den beiden Handknochen, in die Hautbindung aufgenommen (ohne Gewichte – die
+ * Haut bleibt, wie sie ist). Die Knochen der Blockfigur sind reine Verschiebungen; die inverse
+ * Bindematrix eines neuen Knochens ist deshalb die Verschiebung um seine negative Weltposition.
+ */
+function glbMitFingern(daten) {
+  const jsonLaenge = daten.readUInt32LE(12);
+  const json = JSON.parse(daten.subarray(20, 20 + jsonLaenge).toString('utf8'));
+  const binLaenge = daten.readUInt32LE(20 + jsonLaenge);
+  let bin = daten.subarray(28 + jsonLaenge, 28 + jsonLaenge + binLaenge);
+  const skin = json.skins[0];
+  const eltern = new Map();
+  json.nodes.forEach((n, i) => (n.children ?? []).forEach((kind) => eltern.set(kind, i)));
+  const welt = (i) => {
+    const t = json.nodes[i].translation ?? [0, 0, 0];
+    const e = eltern.has(i) ? welt(eltern.get(i)) : [0, 0, 0];
+    return [e[0] + t[0], e[1] + t[1], e[2] + t[2]];
+  };
+  const neu = [];
+  for (const [seite, vorzeichen] of [['Left', 1], ['Right', -1]]) {
+    const hand = json.nodes.findIndex((n) => n.name === `mixamorig:${seite}Hand`);
+    const handOrt = welt(hand);
+    for (const finger of FINGER_NAMEN) {
+      let vorgaenger = hand;
+      let ort = handOrt;
+      FINGER_LAGE[finger].forEach((lage, glied) => {
+        const t = [lage[0] * vorzeichen, lage[1], lage[2]];
+        const index = json.nodes.length;
+        json.nodes.push({ name: `mixamorig:${seite}Hand${finger}${glied + 1}`, translation: t });
+        const knoten = json.nodes[vorgaenger];
+        knoten.children = [...(knoten.children ?? []), index];
+        ort = [ort[0] + t[0], ort[1] + t[1], ort[2] + t[2]];
+        skin.joints.push(index);
+        neu.push(ort);
+        vorgaenger = index;
+      });
+    }
+  }
+  // Inverse Bindematrizen: die vorhandenen übernehmen, die neuen anhängen
+  const alt = json.accessors[skin.inverseBindMatrices];
+  const sicht = json.bufferViews[alt.bufferView];
+  const altStart = (sicht.byteOffset ?? 0) + (alt.byteOffset ?? 0);
+  const matrizen = Buffer.alloc((alt.count + neu.length) * 64);
+  bin.copy(matrizen, 0, altStart, altStart + alt.count * 64);
+  neu.forEach((ort, i) => {
+    const m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -ort[0], -ort[1], -ort[2], 1];
+    m.forEach((wert, k) => matrizen.writeFloatLE(wert, (alt.count + i) * 64 + k * 4));
+  });
+  const versatz = bin.length + ((4 - (bin.length % 4)) % 4);
+  bin = Buffer.concat([bin, Buffer.alloc(versatz - bin.length), matrizen]);
+  json.bufferViews.push({ buffer: 0, byteOffset: versatz, byteLength: matrizen.length });
+  json.accessors.push({ bufferView: json.bufferViews.length - 1, componentType: 5126, count: alt.count + neu.length, type: 'MAT4' });
+  skin.inverseBindMatrices = json.accessors.length - 1;
+  json.buffers[0].byteLength = bin.length;
+  let text = Buffer.from(JSON.stringify(json), 'utf8');
+  if (text.length % 4) text = Buffer.concat([text, Buffer.alloc(4 - (text.length % 4), 0x20)]);
+  const kopf = Buffer.alloc(20);
+  kopf.writeUInt32LE(0x46546c67, 0);
+  kopf.writeUInt32LE(2, 4);
+  kopf.writeUInt32LE(20 + text.length + 8 + bin.length, 8);
+  kopf.writeUInt32LE(text.length, 12);
+  kopf.writeUInt32LE(0x4e4f534a, 16);
+  const binKopf = Buffer.alloc(8);
+  binKopf.writeUInt32LE(bin.length, 0);
+  binKopf.writeUInt32LE(0x004e4942, 4);
+  return Buffer.concat([kopf, text, binKopf, bin]);
+}
+
+async function haende(page, h, check) {
+  const ALLE = ['rgb', 'depth', 'pose', 'mask', 'normal', 'objectId', 'contour', 'lineart', 'canny'];
+  const NUR = (...an) => Object.fromEntries(ALLE.map((pass) => [pass, an.includes(pass)]));
+  const FINGER = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+  const SPITZEN = [4, 8, 12, 16, 20];
+  const json = (daten) => JSON.parse(H.puffer(daten).toString('utf8'));
+  const pose = async (id) => (await A(page, 'knotenDaten', id)).pose;
+  const gleich = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const cm = (liste) => liste.map((v) => (v * 100).toFixed(1)).join(' / ');
+  const mittel = (liste) => liste.reduce((s, v) => s + v, 0) / liste.length;
+  const abschnittAuf = async (titel) => {
+    const kopf = page.locator('.section-toggle', { hasText: titel }).first();
+    if ((await kopf.getAttribute('aria-expanded')) !== 'true') await kopf.click();
+    await h.wait(120);
+  };
+  /** Stellt einen Schieberegler ohne Zahlenfeld. */
+  const regler = async (id, wert) => {
+    await h.tid(id).fill(String(wert));
+    await h.wait(80);
+  };
+  /** Abstand der fünf Fingerspitzen vom Handgelenk in Metern, gemessen am Skelett der Figur im Viewport. */
+  const spitzen = async (id, seite) => {
+    const p = await A(page, 'handWelt', id, seite);
+    return SPITZEN.map((i) => abstand(p[i], p[0]));
+  };
+  /** Pose-Export des aktuellen Frames: Bild, JSON und Metadaten; ohne weitere Angabe werden alle Punkte gezeichnet. */
+  const exportiere = async (patch = {}, groesse = { width: 1280, height: 720 }) => {
+    const ex = await h.exportiere(
+      { range: { mode: 'current' }, passes: NUR('pose'), multiCamera: false, ...patch, pose: { lineScale: 1, includeMappedAssets: true, writeJson: true, occlusion: 'none', hands: true, face: true, pupils: true, ...(patch.pose ?? {}) } },
+      groesse,
+    );
+    const namen = Object.keys(ex.files);
+    const bildName = namen.find((n) => n.startsWith('pose/') && n.endsWith('.png'));
+    return { ex, namen, png: ex.files[bildName], bild: H.lesePng(ex.files[bildName]), json: json(ex.files[namen.find((n) => n.startsWith('pose_keypoints/') && n.endsWith('.json'))]), meta: json(ex.files['metadata.json']), ...groesse };
+  };
+  /** Legt ein Bild zur Ansicht ab, wenn PREVIS_BILDER einen Ordner nennt. */
+  const ablegenBild = (name, png) => {
+    if (process.env.PREVIS_BILDER) fs.writeFileSync(path.join(process.env.PREVIS_BILDER, name), H.puffer(png));
+  };
+  const sichtbar = (punkte) => (punkte ?? []).filter((k) => k.state === 'visible').length;
+  const person = (x, id) => x.json.previs.people.find((p) => p.id === id);
+  const roh = (x, id) => x.json.people[x.json.previs.people.findIndex((p) => p.id === id)];
+
+  // --- Szene: eine Figur, eine Kamera ---------------------------------------------------------------
+  await neuesProjekt(h);
+  await h.ev(() => {
+    window.__previs.store.commit('Auflösung', (d) => {
+      d.output.aspect = '16:9';
+      d.output.width = 1280;
+      d.output.height = 720;
+    });
+    window.__previs.store.renameProject('Handprobe');
+  });
+  await h.tid('library-tab-figures').click();
+  await h.tid('add-figure-stand').click();
+  await h.wait(300);
+  await feld(h, 'pos-0', 0);
+  await feld(h, 'pos-2', 0);
+  const figur = (await zustand(h)).auswahl[0];
+  const kamera = (await A(page, 'knoten')).find((n) => n.type === 'camera').id;
+  const stelleKamera = async (ort, ziel, fov = 30) => {
+    await h.ev(
+      ([id, o, z, f]) =>
+        window.__previs.store.updateNode(id, 'Kamera stellen', (n) => {
+          n.transform.position = o;
+          n.useTarget = true;
+          n.target = z;
+          n.fov = f;
+        }),
+      [kamera, ort, ziel, fov],
+    );
+    await h.wait(120);
+  };
+  const VORN = [[0, 1.0, 4.6], [0, 0.95, 0]];
+  await stelleKamera(...VORN);
+
+  // --- Hände im Eigenschaften-Panel -----------------------------------------------------------------
+  let p = await pose(figur);
+  check(
+    'Eine neue Figur steht mit lockeren Händen und neutralem Gesicht da',
+    !!p.hands?.l && gleich(p.hands.l, p.hands.r) && p.hands.l.curl.every((v) => v > 0.1 && v < 0.6) && p.face === undefined,
+    `Krümmung der Finger ${p.hands?.l?.curl.join(' / ')}`,
+  );
+  await abschnittAuf('Hände');
+  check(
+    'Abschnitt „Hände“: zehn Vorlagen, zwei Regler je Finger, Ziel „Beide“',
+    (await page.locator('[data-testid^="hand-preset-"]').count()) === 10 && (await h.tid('finger-grid').locator('input[type="range"]').count()) === 10 && (await h.tid('hand-target-both').getAttribute('aria-checked')) === 'true',
+    (await page.locator('[data-testid^="hand-preset-"]').allInnerTexts()).join(' · '),
+  );
+  await h.tid('hand-preset-flat').click();
+  await h.wait(120);
+  p = await pose(figur);
+  const flach = { l: await spitzen(figur, 'l'), r: await spitzen(figur, 'r') };
+  check(
+    'Vorlage „Flach“: Die Pose führt keine Handhaltung mehr, die Finger beider Hände sind gestreckt',
+    p.hands === undefined && flach.l.every((d, i) => Math.abs(d - flach.r[i]) < 1e-6) && flach.l[2] > 0.15,
+    `Fingerspitzen ${cm(flach.l)} cm vom Handgelenk`,
+  );
+  await h.tid('hand-preset-fist').click();
+  await h.wait(120);
+  p = await pose(figur);
+  const faust = { l: await spitzen(figur, 'l'), r: await spitzen(figur, 'r') };
+  check(
+    'Vorlage „Faust“ schließt beide Hände: Die Fingerspitzen liegen am Handteller',
+    !!p.hands && gleich(p.hands.l, p.hands.r) && [1, 2, 3, 4].every((i) => faust.l[i] < flach.l[i] * 0.62 && Math.abs(faust.l[i] - faust.r[i]) < 1e-6),
+    `Fingerspitzen ${cm(faust.l)} cm statt ${cm(flach.l)} cm vom Handgelenk`,
+  );
+
+  await h.tid('hand-target-l').click();
+  await h.tid('hand-preset-point').click();
+  await h.wait(120);
+  p = await pose(figur);
+  let links = await spitzen(figur, 'l');
+  let rechts = await spitzen(figur, 'r');
+  check(
+    'Ziel „Links“: „Zeigen“ streckt nur den linken Zeigefinger, die rechte Hand bleibt Faust',
+    links[1] > flach.l[1] * 0.97 && links[2] < flach.l[2] * 0.62 && rechts.every((d, i) => Math.abs(d - faust.r[i]) < 1e-6) && !gleich(p.hands.l, p.hands.r),
+    `links ${cm(links)} cm, rechts ${cm(rechts)} cm`,
+  );
+  await regler('finger-middle-base', 0);
+  await regler('finger-middle-curl', 0);
+  p = await pose(figur);
+  links = await spitzen(figur, 'l');
+  check(
+    'Regler je Finger: Grundgelenk und Krümmung des Mittelfingers auf 0 strecken genau diesen Finger',
+    p.hands.l.base[2] === 0 && p.hands.l.curl[2] === 0 && Math.abs(links[2] - flach.l[2]) < 1e-6 && links[3] < flach.l[3] * 0.62 && Math.abs(links[3] - faust.l[3]) < 1e-6,
+    `Mittelfinger ${cm([links[2]])} cm, Ringfinger ${cm([links[3]])} cm`,
+  );
+  await regler('finger-ring-curl', 0.5);
+  const halb = (await spitzen(figur, 'l'))[3];
+  check('Ein Regler auf 0,5 krümmt den Finger teilweise', (await pose(figur)).hands.l.curl[3] === 0.5 && halb > faust.l[3] + 0.005 && halb < flach.l[3] - 0.01, `Ringfinger ${cm([halb])} cm`);
+  await h.tid('undo').click();
+  await h.wait(150);
+  const zurueck = await pose(figur);
+  await h.tid('redo').click();
+  await h.wait(150);
+  check('Rückgängig und Wiederholen wirken auf einzelne Fingeränderungen', zurueck.hands.l.curl[3] === 1 && zurueck.hands.l.curl[2] === 0 && (await pose(figur)).hands.l.curl[3] === 0.5);
+
+  await h.tid('hand-target-r').click();
+  await feld(h, 'hand-close', 0.5);
+  p = await pose(figur);
+  rechts = await spitzen(figur, 'r');
+  check(
+    '„Schließen“ auf 0,5 stellt die rechte Hand zwischen flach und Faust; die linke bleibt',
+    p.hands.r.curl.slice(1).every((v) => Math.abs(v - 0.5) < 1e-9) && [1, 2, 3, 4].every((i) => rechts[i] < flach.r[i] - 0.01 && rechts[i] > faust.r[i] + 0.01) && p.hands.l.curl[3] === 0.5 && p.hands.l.curl[4] === 1,
+    `rechts ${cm(rechts)} cm`,
+  );
+  await h.tid('hand-target-both').click();
+  await h.tid('hand-preset-flat').click();
+  await h.wait(120);
+  const zu = await A(page, 'handWelt', figur, 'l');
+  await feld(h, 'hand-spread', 1);
+  const auf = await A(page, 'handWelt', figur, 'l');
+  check(
+    '„Spreizung“ fächert die Finger auf: Der Abstand Zeigefinger – kleiner Finger wächst, die Finger bleiben gestreckt',
+    (await pose(figur)).hands.l.spread === 1 && abstand(auf[8], auf[20]) > abstand(zu[8], zu[20]) + 0.04 && Math.abs(abstand(auf[8], auf[5]) - abstand(zu[8], zu[5])) < 1e-6,
+    `${cm([abstand(zu[8], zu[20])])} cm → ${cm([abstand(auf[8], auf[20])])} cm`,
+  );
+  await h.tid('hand-target-l').click();
+  await h.tid('hand-preset-victory').click();
+  await h.tid('hand-copy-lr').click();
+  await h.wait(120);
+  p = await pose(figur);
+  const lr = gleich(p.hands.l, p.hands.r) && p.hands.r.curl[3] === 1 && p.hands.r.curl[1] === 0;
+  await h.tid('hand-target-r').click();
+  await h.tid('hand-preset-claw').click();
+  await h.tid('hand-copy-rl').click();
+  await h.wait(120);
+  p = await pose(figur);
+  check('Die Haltung einer Hand lässt sich auf die andere übertragen (links → rechts, rechts → links)', lr && gleich(p.hands.l, p.hands.r) && p.hands.l.curl[1] === 0.8);
+  await h.tid('hand-target-both').click();
+  await h.tid('hand-reset').click();
+  await h.wait(120);
+  check('„Zurücksetzen“ im Abschnitt Hände führt zur flachen Hand zurück', (await pose(figur)).hands === undefined);
+
+  // --- Gesicht im Eigenschaften-Panel ---------------------------------------------------------------
+  await abschnittAuf('Gesicht');
+  const vorschau = () => h.tid('face-preview').locator('path').evaluateAll((els) => els.map((el) => el.getAttribute('d')).join(' '));
+  const neutral = await vorschau();
+  check(
+    'Abschnitt „Gesicht“: Vorschau von vorn, zehn Vorlagen, neun Regler',
+    neutral.length > 200 && (await page.locator('[data-testid^="face-preset-"]').count()) === 10 && (await page.locator('[data-testid^="face-"]:not([data-testid^="face-preset-"]):not([data-testid="face-preview"]):not([data-testid="face-mirror"]):not([data-testid="face-reset"])').count()) === 9 && (await h.tid('face-reset').isDisabled()),
+    (await page.locator('[data-testid^="face-preset-"]').allInnerTexts()).join(' · '),
+  );
+  await h.tid('face-preset-laugh').click();
+  await h.wait(120);
+  p = await pose(figur);
+  const lachen = await vorschau();
+  check('Vorlage „Lachen“ öffnet den Mund und hebt die Mundwinkel; die Vorschau zeigt es', !!p.face && p.face.mouthOpen > 0.3 && p.face.smile > 0.5 && lachen !== neutral, JSON.stringify(p.face));
+  await feld(h, 'face-mouthOpen', 1);
+  await feld(h, 'face-browL', 1);
+  await feld(h, 'face-browR', -0.5);
+  await feld(h, 'face-eyeL', 0.75);
+  await feld(h, 'face-gazeX', 5);
+  p = await pose(figur);
+  check('Regler des Gesichts schreiben in die Pose; Werte außerhalb des Bereichs werden begrenzt', p.face.mouthOpen === 1 && p.face.browL === 1 && p.face.browR === -0.5 && p.face.eyeL === 0.75 && p.face.gazeX === 1, JSON.stringify(p.face));
+  await h.tid('face-mirror').click();
+  await h.wait(120);
+  p = await pose(figur);
+  check('„Spiegeln“ tauscht die Gesichtshälften: Brauen, Lider und Blickrichtung', p.face.browL === -0.5 && p.face.browR === 1 && p.face.eyeL === 0.35 && p.face.eyeR === 0.75 && p.face.gazeX === -1 && p.face.mouthOpen === 1, JSON.stringify(p.face));
+
+  // Grundposen bringen ihre Hände mit und lassen das Gesicht stehen
+  const gesicht = p.face;
+  await h.tid('preset-fight').click();
+  await h.wait(120);
+  p = await pose(figur);
+  const kampf = !!p.hands && gleich(p.hands.l, p.hands.r) && p.hands.l.curl[2] === 1 && gleich(p.face, gesicht);
+  await h.tid('preset-wave').click();
+  await h.wait(120);
+  p = await pose(figur);
+  check(
+    'Grundposen bringen ihre Handhaltung mit (Kampfstellung: Fäuste, Winken: offene rechte Hand) und lassen den Gesichtsausdruck stehen',
+    kampf && !gleich(p.hands.l, p.hands.r) && p.hands.r.curl.every((v) => v < 0.1) && p.hands.l.curl[2] > 0.1 && gleich(p.face, gesicht),
+    `Winken: rechts gekrümmt ${p.hands.r.curl.join(' / ')}, links ${p.hands.l.curl.join(' / ')}`,
+  );
+  const winken = p;
+  await h.tid('pose-mirror').click();
+  await h.wait(120);
+  p = await pose(figur);
+  check('„Pose spiegeln“ tauscht auch die Hände und spiegelt das Gesicht', gleich(p.hands.l, winken.hands.r) && gleich(p.hands.r, winken.hands.l) && p.face.browL === winken.face.browR && p.face.gazeX === -winken.face.gazeX);
+  await h.tid('pose-copy').click();
+  await h.tid('library-tab-figures').click();
+  await h.tid('add-figure-stand').click();
+  await h.wait(300);
+  const zweite = (await zustand(h)).auswahl[0];
+  await h.tid('pose-paste').click();
+  await h.wait(150);
+  const eingefuegt = await pose(zweite);
+  check('Kopieren und Einfügen überträgt Hände und Gesicht auf eine andere Figur', zweite !== figur && gleich(eingefuegt.hands, p.hands) && gleich(eingefuegt.face, p.face));
+  await h.ev((id) => window.__previs.store.deleteNodes([id]), zweite);
+  await zeile(page, figur).click();
+  await h.wait(200);
+  await h.tid('face-reset').click();
+  await h.wait(120);
+  const ohneGesicht = (await pose(figur)).face === undefined;
+  await h.tid('face-preset-smile').click();
+  await h.tid('pose-reset').click();
+  await h.wait(120);
+  p = await pose(figur);
+  check('„Zurücksetzen“ im Gesicht führt zum neutralen Ausdruck; „Zurücksetzen“ der Pose zu lockeren Händen und neutralem Gesicht', ohneGesicht && p.face === undefined && gleich(p.hands.l, p.hands.r) && p.hands.l.curl[1] > 0.1 && p.hands.l.curl[1] < 0.6);
+
+  // --- Pose-Export: Punkte liegen auf der Figur ------------------------------------------------------
+  await h.tid('preset-tpose').click();
+  await h.tid('hand-preset-spread').click();
+  await h.wait(150);
+  let x = await exportiere({ passes: NUR('pose', 'mask'), mask: { layers: [{ id: 'mask_figur', name: 'Figur', nodeIds: [figur] }], antialias: false } });
+  let wer = person(x, figur);
+  let zahlen = roh(x, figur);
+  check(
+    'Pose-JSON führt je Person 21 Punkte je Hand und 70 Gesichtspunkte – in den OpenPose-Feldern und mit Namen im Block „previs“',
+    x.json.people.length === 1 && zahlen.pose_keypoints_2d.length === 54 && zahlen.hand_left_keypoints_2d.length === 63 && zahlen.hand_right_keypoints_2d.length === 63 && zahlen.face_keypoints_2d.length === 210 && x.json.previs.hands === 'HAND_21' && x.json.previs.face === 'FACE_70' && wer.handLeft.length === 21 && wer.handRight.length === 21 && wer.face.length === 70 && wer.handLeft[0].name === 'wrist' && wer.handLeft[8].name === 'index_tip' && wer.handLeft[20].name === 'pinky_tip',
+    `${zahlen.hand_left_keypoints_2d.length} + ${zahlen.hand_right_keypoints_2d.length} + ${zahlen.face_keypoints_2d.length} Zahlen`,
+  );
+  const felderGleich = (feld2d, punkte) =>
+    punkte.every((k, i) => (k.state === 'visible' ? Math.abs(feld2d[i * 3] - k.x) < 0.002 && Math.abs(feld2d[i * 3 + 1] - k.y) < 0.002 && feld2d[i * 3 + 2] === 1 : feld2d[i * 3] === 0 && feld2d[i * 3 + 1] === 0 && feld2d[i * 3 + 2] === 0));
+  check(
+    'Die OpenPose-Felder und der Block „previs“ nennen dieselben Punkte; alle sind sichtbar (Verdeckung „keine“)',
+    felderGleich(zahlen.hand_left_keypoints_2d, wer.handLeft) && felderGleich(zahlen.hand_right_keypoints_2d, wer.handRight) && felderGleich(zahlen.face_keypoints_2d, wer.face) && sichtbar(wer.handLeft) === 21 && sichtbar(wer.handRight) === 21 && sichtbar(wer.face) === 70,
+  );
+  let groesste = 0;
+  for (const [seite, punkte] of [['l', wer.handLeft], ['r', wer.handRight]]) {
+    const welt = await A(page, 'handWelt', figur, seite);
+    welt.forEach((ort, i) => {
+      const soll = H.projiziere(x.meta.camera.frames[0], x.width, x.height, ort);
+      groesste = Math.max(groesste, Math.hypot(punkte[i].x - soll[0], punkte[i].y - soll[1]));
+    });
+  }
+  const koerper = wer.keypoints;
+  check(
+    'Die Handpunkte liegen auf den Fingergelenken der Figur (Projektion mit den Kameradaten aus metadata.json); Punkt 0 ist das Handgelenk des Körpers',
+    groesste < 0.75 && Math.hypot(wer.handLeft[0].x - koerper[7].x, wer.handLeft[0].y - koerper[7].y) < 0.01 && Math.hypot(wer.handRight[0].x - koerper[4].x, wer.handRight[0].y - koerper[4].y) < 0.01 && wer.handLeft[0].x > wer.handRight[0].x,
+    `größte Abweichung ${groesste.toFixed(3)} px`,
+  );
+  const maske = H.lesePng(x.ex.files[x.namen.find((n) => n.startsWith('mask') && n.endsWith('.png'))]);
+  const aufMaske = (k) => {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const px = Math.round(k.x - 0.5) + dx;
+        const py = Math.round(k.y - 0.5) + dy;
+        if (px >= 0 && py >= 0 && px < maske.width && py < maske.height && maske.data[(py * maske.width + px) * 4] > 127) return true;
+      }
+    }
+    return false;
+  };
+  const handAuf = [...wer.handLeft, ...wer.handRight].filter(aufMaske).length;
+  const gesichtAuf = wer.face.filter(aufMaske).length;
+  check('Alle Hand- und Gesichtspunkte liegen auf der Maske der Figur', handAuf === 42 && gesichtAuf === 70, `${handAuf} von 42 Handpunkten, ${gesichtAuf} von 70 Gesichtspunkten`);
+  const f = wer.face;
+  const xMittel = (von, bis) => mittel(f.slice(von, bis + 1).map((k) => k.x));
+  const yMittel = (von, bis) => mittel(f.slice(von, bis + 1).map((k) => k.y));
+  check(
+    'Das Gesicht ist richtig angeordnet: linkes Auge der Figur rechts im Bild, Brauen über den Augen, Nase darunter, dann Mund und Kinn; Nasenspitze und Pupillen passen zu Nase und Augen des Körpers',
+    xMittel(42, 47) > xMittel(36, 41) + 5 && yMittel(22, 26) < yMittel(42, 47) && yMittel(17, 21) < yMittel(36, 41) && yMittel(36, 47) < f[30].y && f[30].y < yMittel(48, 59) && yMittel(48, 59) < f[8].y && Math.hypot(f[30].x - koerper[0].x, f[30].y - koerper[0].y) < 6 && Math.hypot(f[68].x - koerper[14].x, f[68].y - koerper[14].y) < 4 && Math.hypot(f[69].x - koerper[15].x, f[69].y - koerper[15].y) < 4,
+    `Nasenspitze ${Math.hypot(f[30].x - koerper[0].x, f[30].y - koerper[0].y).toFixed(1)} px von der Nase des Körpers, Pupillen ${Math.hypot(f[68].x - koerper[14].x, f[68].y - koerper[14].y).toFixed(1)} und ${Math.hypot(f[69].x - koerper[15].x, f[69].y - koerper[15].y).toFixed(1)} px von den Augen`,
+  );
+
+  // --- Schalter: Hände, Gesicht, Pupillen -----------------------------------------------------------
+  const ganz = await exportiere();
+  const ohneHaende = await exportiere({ pose: { hands: false } });
+  const ohneGesichtX = await exportiere({ pose: { face: false } });
+  const ohnePupillen = await exportiere({ pose: { pupils: false } });
+  const nurKoerper = await exportiere({ pose: { hands: false, face: false } });
+  const zahlenVon = (e) => roh(e, figur);
+  check(
+    'Hände abgeschaltet: leere Handfelder, „previs.hands“ ist null, das Gesicht bleibt',
+    zahlenVon(ohneHaende).hand_left_keypoints_2d.length === 0 && zahlenVon(ohneHaende).hand_right_keypoints_2d.length === 0 && zahlenVon(ohneHaende).face_keypoints_2d.length === 210 && ohneHaende.json.previs.hands === null && person(ohneHaende, figur).handLeft === undefined && ohneHaende.meta.passes.pose.hands === null && !!ohneHaende.meta.passes.pose.face,
+  );
+  check(
+    'Gesicht abgeschaltet: leeres Gesichtsfeld, „previs.face“ ist null, die Hände bleiben',
+    zahlenVon(ohneGesichtX).face_keypoints_2d.length === 0 && zahlenVon(ohneGesichtX).hand_left_keypoints_2d.length === 63 && ohneGesichtX.json.previs.face === null && person(ohneGesichtX, figur).face === undefined && ohneGesichtX.meta.passes.pose.face === null && !!ohneGesichtX.meta.passes.pose.hands,
+  );
+  check(
+    'Pupillen abgeschaltet: 68 statt 70 Gesichtspunkte (wie DWPose), die übrigen Punkte bleiben gleich',
+    zahlenVon(ohnePupillen).face_keypoints_2d.length === 204 && ohnePupillen.json.previs.face === 'FACE_68' && ohnePupillen.meta.passes.pose.face.points === 68 && ohnePupillen.meta.passes.pose.face.pupils === false && gleich(zahlenVon(ohnePupillen).face_keypoints_2d, zahlenVon(ganz).face_keypoints_2d.slice(0, 204)),
+    ohnePupillen.meta.passes.pose.face.topology,
+  );
+  check(
+    'Die 18 Körperpunkte sind in allen Fassungen dieselben',
+    [ohneHaende, ohneGesichtX, ohnePupillen, nurKoerper].every((e) => gleich(zahlenVon(e).pose_keypoints_2d, zahlenVon(ganz).pose_keypoints_2d)) && zahlenVon(nurKoerper).hand_left_keypoints_2d.length === 0 && zahlenVon(nurKoerper).face_keypoints_2d.length === 0,
+  );
+  // Das Bild ändert sich nur dort, wo Hand- und Gesichtspunkte und die Handlinien liegen.
+  const regel = ganz.meta.passes.pose;
+  const ganzPerson = person(ganz, figur);
+  let anders = 0;
+  let fremd = 0;
+  for (let py = 0; py < ganz.height; py++) {
+    for (let px = 0; px < ganz.width; px++) {
+      const j = (py * ganz.width + px) * 4;
+      if (ganz.bild.data[j] === nurKoerper.bild.data[j] && ganz.bild.data[j + 1] === nurKoerper.bild.data[j + 1] && ganz.bild.data[j + 2] === nurKoerper.bild.data[j + 2]) continue;
+      anders++;
+      const nah =
+        ganzPerson.face.some((k) => Math.hypot(k.x - (px + 0.5), k.y - (py + 0.5)) <= regel.face.pointRadiusPx + 1.5) ||
+        [ganzPerson.handLeft, ganzPerson.handRight].some(
+          (hand) => hand.some((k) => Math.hypot(k.x - (px + 0.5), k.y - (py + 0.5)) <= regel.hands.pointRadiusPx + 1.5) || regel.hands.edges.some((kante) => H.abstandZurStrecke(px + 0.5, py + 0.5, hand[kante.from], hand[kante.to]) <= regel.hands.lineWidthPx / 2 + 1.5),
+        );
+      if (!nah) fremd++;
+    }
+  }
+  check('Hände und Gesicht verändern das Pose-Bild nur an ihren Punkten und Linien; der Körper wird gezeichnet wie zuvor', anders > 500 && fremd === 0, `${anders} geänderte Bildpunkte, ${fremd} davon abseits von Hand und Gesicht`);
+  check(
+    'metadata.json beschreibt Hände und Gesicht: Punktnamen, 20 Verbindungen mit Farben, Gruppen der Gesichtspunkte; die Figur ist mit Händen und Gesicht geführt',
+    regel.hands.topology === 'OpenPose HAND_21' && regel.hands.keypoints.length === 21 && regel.hands.edges.length === 20 && gleich(regel.hands.edges[0].color, [255, 0, 0]) && gleich(regel.hands.pointColor, [0, 0, 255]) && regel.face.topology === 'OpenPose FACE_70' && gleich(regel.face.groups.lipsOuter, [48, 59]) && gleich(regel.face.pointColor, [255, 255, 255]) && regel.people[0].hands === true && regel.people[0].face === true,
+    `Linienbreite ${regel.hands.lineWidthPx} px, Punktradius Hand ${regel.hands.pointRadiusPx} px, Gesicht ${regel.face.pointRadiusPx} px`,
+  );
+
+  // --- Farben und Zeichenreihenfolge in Nahaufnahmen -------------------------------------------------
+  const handgelenk = await A(page, 'gelenkWelt', figur, 'hand_l');
+  const handMitte = [handgelenk[0] + 0.09, handgelenk[1], handgelenk[2]];
+  await stelleKamera([handMitte[0], handMitte[1] + 0.55, handMitte[2] + 0.05], handMitte);
+  x = await exportiere();
+  let e = H.pruefePoseBild(x.bild, x.json, x.meta.passes.pose);
+  ablegenBild('pose-hand.png', x.png);
+  check(
+    'Nahaufnahme der linken Hand: Jeder frei liegende Handpunkt ist blau, jede der 20 Verbindungen trägt ihre dokumentierte Farbe (Verlauf von Rot am Daumen bis Magenta am kleinen Finger)',
+    e.hand[0] >= 18 && e.hand[1] === e.hand[0] && e.linie[0] >= 18 && e.linie[1] === e.linie[0],
+    `${e.hand[1]} von ${e.hand[0]} Punkten, ${e.linie[1]} von ${e.linie[0]} Linien${e.falsch.length ? ' · ' + e.falsch.slice(0, 3).join(' · ') : ''}`,
+  );
+  const kopf = await A(page, 'gelenkWelt', figur, 'head');
+  const kopfMitte = [kopf[0], kopf[1] + 0.1, kopf[2]];
+  const NAH = [[kopfMitte[0], kopfMitte[1], kopfMitte[2] + 0.9], kopfMitte];
+  await stelleKamera(...NAH);
+  x = await exportiere();
+  e = H.pruefePoseBild(x.bild, x.json, x.meta.passes.pose);
+  ablegenBild('pose-gesicht.png', x.png);
+  check(
+    'Nahaufnahme des Kopfes: Jeder frei liegende Gesichtspunkt ist weiß; die Gesichtspunkte liegen über den Körperpunkten',
+    e.gesicht[0] >= 40 && e.gesicht[1] === e.gesicht[0] && e.körper[1] === e.körper[0],
+    `${e.gesicht[1]} von ${e.gesicht[0]} Gesichtspunkten, ${e.körper[1]} von ${e.körper[0]} Körperpunkten${e.falsch.length ? ' · ' + e.falsch.slice(0, 3).join(' · ') : ''}`,
+  );
+
+  // --- Der Gesichtsausdruck bewegt die Punkte --------------------------------------------------------
+  const gesichtBei = async (werte) => {
+    await h.tid('face-preset-neutral').click();
+    for (const [name, wert] of Object.entries(werte)) await feld(h, `face-${name}`, wert);
+    return person(await exportiere(), figur).face;
+  };
+  const ruhe = await gesichtBei({});
+  const ver = (a, b, von, bis) => Math.max(...a.slice(von, bis + 1).map((k, i) => Math.hypot(k.x - b[von + i].x, k.y - b[von + i].y)));
+  let g = await gesichtBei({ mouthOpen: 1 });
+  const spalt = (punkte) => punkte[66].y - punkte[62].y;
+  check(
+    '„Mund öffnen“ senkt Unterlippe und Kinn; Augen, Brauen und Nase bleiben',
+    spalt(g) > spalt(ruhe) + 15 && g[8].y > ruhe[8].y + 10 && ver(g, ruhe, 17, 47) < 0.01,
+    `Lippenspalt ${spalt(ruhe).toFixed(1)} → ${spalt(g).toFixed(1)} px, Kinn ${(g[8].y - ruhe[8].y).toFixed(1)} px tiefer`,
+  );
+  g = await gesichtBei({ smile: 1 });
+  const laecheln = [ruhe[48].y - g[48].y, ruhe[54].y - g[54].y, g[54].x - g[48].x - (ruhe[54].x - ruhe[48].x)];
+  g = await gesichtBei({ smile: -1 });
+  check(
+    '„Mundwinkel“ hebt die Mundwinkel zum Lächeln und zieht sie breiter; negative Werte senken sie',
+    laecheln[0] > 3 && laecheln[1] > 3 && laecheln[2] > 2 && g[48].y > ruhe[48].y + 2 && g[54].y > ruhe[54].y + 2,
+    `Mundwinkel ${laecheln[0].toFixed(1)} und ${laecheln[1].toFixed(1)} px höher, Mund ${laecheln[2].toFixed(1)} px breiter`,
+  );
+  g = await gesichtBei({ pucker: 1 });
+  check('„Lippen spitzen“ macht den Mund schmaler', g[54].x - g[48].x < (ruhe[54].x - ruhe[48].x) * 0.8, `Mundbreite ${(ruhe[54].x - ruhe[48].x).toFixed(1)} → ${(g[54].x - g[48].x).toFixed(1)} px`);
+  g = await gesichtBei({ browL: 1 });
+  const yVon = (punkte, von, bis) => mittel(punkte.slice(von, bis + 1).map((k) => k.y));
+  check(
+    '„Braue links“ hebt nur die linke Braue der Figur (im Bild rechts)',
+    yVon(ruhe, 22, 26) - yVon(g, 22, 26) > 3 && ver(g, ruhe, 17, 21) < 0.01 && ver(g, ruhe, 27, 67) < 0.01,
+    `${(yVon(ruhe, 22, 26) - yVon(g, 22, 26)).toFixed(1)} px höher`,
+  );
+  g = await gesichtBei({ eyeL: 1 });
+  const lid = (punkte, oben, unten) => punkte[unten].y - punkte[oben].y;
+  check(
+    '„Lid links“ schließt nur das linke Auge',
+    lid(ruhe, 44, 46) > 4 && lid(g, 44, 46) < 2.5 && Math.abs(lid(g, 38, 40) - lid(ruhe, 38, 40)) < 0.01,
+    `Lidspalt links ${lid(ruhe, 44, 46).toFixed(1)} → ${lid(g, 44, 46).toFixed(1)} px, rechts ${lid(g, 38, 40).toFixed(1)} px`,
+  );
+  g = await gesichtBei({ gazeX: 1, gazeY: 1 });
+  const blick = [g[68].x - ruhe[68].x, g[69].x - ruhe[69].x, ruhe[68].y - g[68].y, ruhe[69].y - g[69].y];
+  check(
+    '„Blick“ verschiebt nur die beiden Pupillen – beide in dieselbe Richtung',
+    Math.abs(blick[0]) > 2 && Math.sign(blick[0]) === Math.sign(blick[1]) && Math.abs(blick[0] - blick[1]) < 0.5 && blick[2] > 1 && Math.abs(blick[2] - blick[3]) < 0.5 && ver(g, ruhe, 0, 67) < 0.01,
+    `Pupillen ${blick[0].toFixed(1)} px zur Seite, ${blick[2].toFixed(1)} px nach oben`,
+  );
+  await h.tid('face-preset-neutral').click();
+
+  // --- Verdeckung ------------------------------------------------------------------------------------
+  await stelleKamera(...VORN);
+  const alleVorn = person(await exportiere({ pose: { occlusion: 'all' } }), figur);
+  check(
+    'Verdeckung „alle“ von vorn: Das Gesicht ist ganz zu sehen, beide Hände gleich weit (die hinteren Finger liegen hinter den vorderen)',
+    sichtbar(alleVorn.face) === 70 && Math.abs(sichtbar(alleVorn.handLeft) - sichtbar(alleVorn.handRight)) <= 2 && sichtbar(alleVorn.handLeft) >= 5 && sichtbar(alleVorn.handLeft) < 21,
+    `${sichtbar(alleVorn.face)} Gesichtspunkte, ${sichtbar(alleVorn.handLeft)} und ${sichtbar(alleVorn.handRight)} Handpunkte sichtbar`,
+  );
+  await h.tid('library-tab-shapes').click();
+  await h.tid('add-shape-box').click();
+  await h.wait(300);
+  const wand = (await zustand(h)).auswahl[0];
+  await h.ev(
+    ([id, ort]) =>
+      window.__previs.store.updateNode(id, 'Wand stellen', (n) => {
+        n.transform.position = ort;
+        n.transform.scale = [0.5, 0.5, 0.1];
+      }),
+    // auf der Sichtlinie von der Kamera zur Hand, 0,6 m vor der Figur
+    [wand, [handMitte[0] * (4 / 4.6), 1.0 + (handMitte[1] - 1.0) * (4 / 4.6), 0.6]],
+  );
+  await h.wait(150);
+  const mitWand = {};
+  for (const regelName of ['all', 'face', 'none']) mitWand[regelName] = person(await exportiere({ pose: { occlusion: regelName } }), figur);
+  check(
+    'Ein Kasten vor der linken Hand: Bei „alle“ entfallen ihre 21 Punkte, die rechte Hand bleibt; bei „Gesicht“ und „keine“ werden Handpunkte nicht geprüft',
+    sichtbar(mitWand.all.handLeft) === 0 && mitWand.all.handLeft.every((k) => k.state === 'occluded') && sichtbar(mitWand.all.handRight) === sichtbar(alleVorn.handRight) && sichtbar(mitWand.face.handLeft) === 21 && sichtbar(mitWand.none.handLeft) === 21,
+    `links sichtbar: alle ${sichtbar(mitWand.all.handLeft)}, Gesicht ${sichtbar(mitWand.face.handLeft)}, keine ${sichtbar(mitWand.none.handLeft)}`,
+  );
+  await h.ev((id) => window.__previs.store.deleteNodes([id]), wand);
+  await stelleKamera([0, 1.0, -4.6], [0, 0.95, 0]);
+  const hinten = {};
+  for (const regelName of ['face', 'none']) hinten[regelName] = await exportiere({ pose: { occlusion: regelName } });
+  const hintenWer = person(hinten.face, figur);
+  e = H.pruefePoseBild(hinten.face.bild, hinten.face.json, hinten.face.meta.passes.pose);
+  check(
+    'Von hinten mit Verdeckung „Gesicht“: Kein Gesichtspunkt wird gezeichnet (alle verdeckt), die Hände bleiben; bei „keine“ erscheinen alle 70',
+    sichtbar(hintenWer.face) === 0 && hintenWer.face.every((k) => k.state === 'occluded') && roh(hinten.face, figur).face_keypoints_2d.every((v, i) => i % 3 !== 2 || v === 0) && sichtbar(hintenWer.handLeft) === 21 && sichtbar(hintenWer.handRight) === 21 && sichtbar(person(hinten.none, figur).face) === 70 && e.gesicht[0] === 0 && e.richtig === e.geprueft,
+    `${sichtbar(hintenWer.face)} Gesichtspunkte sichtbar, ${sichtbar(hintenWer.handLeft) + sichtbar(hintenWer.handRight)} Handpunkte`,
+  );
+  await stelleKamera(...VORN);
+
+  // --- Anzeige im Viewport ---------------------------------------------------------------------------
+  await h.ev(() => window.__previs.store.clearSelection());
+  await h.ev(([ort, ziel]) => {
+    const c = window.__previs.controller;
+    const cam = c.currentCamera;
+    cam.position.set(ort[0], ort[1], ort[2]);
+    cam.lookAt(ziel[0], ziel[1], ziel[2]);
+    cam.updateMatrixWorld(true);
+    if (c.orbit) {
+      c.orbit.target.set(ziel[0], ziel[1], ziel[2]);
+      if (c.orbit.update) c.orbit.update();
+    }
+    if (c.requestRender) c.requestRender();
+  }, [[kopfMitte[0] + 0.2, kopfMitte[1] + 0.05, kopfMitte[2] + 0.8], kopfMitte]);
+  await h.wait(400);
+  const schirm = async () => H.lesePng(await h.tid('viewport-surface').screenshot());
+  const unterschied = (a, b) => {
+    let n = 0;
+    for (let i = 0; i < a.data.length; i += 4) if (Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]) > 60) n++;
+    return n;
+  };
+  const UEBERRASCHT = { mouthOpen: 0.6, smile: 0, pucker: 0.35, browL: 1, browR: 1, eyeL: 0, eyeR: 0, gazeX: 0, gazeY: 0 };
+  const setzeGesicht = async (ausdruck) => {
+    await h.ev(
+      ([id, face]) =>
+        window.__previs.store.updateNode(id, 'Gesicht', (n) => {
+          if (face) n.pose.face = face;
+          else delete n.pose.face;
+        }),
+      [figur, ausdruck],
+    );
+    await h.wait(250);
+  };
+  const skelettAn = await h.ev(() => window.__previs.store.useStore.getState().view.skeleton);
+  if (skelettAn) await h.tid('view-skeleton').click();
+  await h.wait(200);
+  const ohne0 = await schirm();
+  await setzeGesicht(UEBERRASCHT);
+  const ohne1 = await schirm();
+  await setzeGesicht(null);
+  await h.tid('view-skeleton').click();
+  await h.wait(250);
+  const mit0 = await schirm();
+  await setzeGesicht(UEBERRASCHT);
+  const mit1 = await schirm();
+  await setzeGesicht(null);
+  check(
+    'Skelettansicht im Viewport: Finger und Gesichtslinien werden gezeichnet und folgen dem Ausdruck; ohne Skelettansicht bleibt der Kopf unverändert (er ist starr)',
+    unterschied(ohne0, mit0) > 300 && unterschied(mit0, mit1) > 60 && unterschied(ohne0, ohne1) === 0,
+    `Skelettansicht an/aus: ${unterschied(ohne0, mit0)} Bildpunkte; Ausdruck geändert: ${unterschied(mit0, mit1)} mit, ${unterschied(ohne0, ohne1)} ohne Skelettansicht`,
+  );
+  await h.tid('view-skeleton').click();
+
+  // --- Hände und Gesicht in Keyframes ----------------------------------------------------------------
+  await zeile(page, figur).click();
+  await h.wait(200);
+  await feld(h, 'frame-field', 0);
+  await h.tid('hand-preset-flat').click();
+  await h.tid('key-pose').click();
+  await feld(h, 'frame-field', 24);
+  await h.tid('hand-preset-fist').click();
+  await h.tid('face-preset-laugh').click();
+  await h.wait(150);
+  await h.tid('key-pose').click();
+  await h.wait(150);
+  const verlauf = [];
+  for (const frame of [0, 12, 24]) {
+    await feld(h, 'frame-field', frame);
+    const a = (await A(page, 'ausgewertet', figur)).pose;
+    verlauf.push({ kruemmung: a.hands?.l?.curl[2] ?? 0, mund: a.face?.mouthOpen ?? 0, spitze: (await spitzen(figur, 'l'))[2] });
+  }
+  check(
+    'Pose-Keyframes blenden Hände und Gesicht über: flache Hand → Faust, neutral → Lachen',
+    verlauf[0].kruemmung === 0 && verlauf[2].kruemmung === 1 && Math.abs(verlauf[1].kruemmung - 0.5) < 0.05 && verlauf[0].mund === 0 && verlauf[1].mund > 0.1 && verlauf[1].mund < verlauf[2].mund - 0.1 && verlauf[1].spitze < verlauf[0].spitze - 0.01 && verlauf[1].spitze > verlauf[2].spitze + 0.01,
+    `Mittelfinger bei Frame 0 / 12 / 24: Krümmung ${verlauf.map((v) => v.kruemmung.toFixed(2)).join(' / ')}, Spitze ${cm(verlauf.map((v) => v.spitze))} cm; Mund ${verlauf.map((v) => v.mund.toFixed(2)).join(' / ')}`,
+  );
+  const folge = await h.exportiere({ range: { mode: 'custom', startFrame: 0, endFrame: 24 }, passes: NUR('pose'), multiCamera: false, pose: { lineScale: 1, includeMappedAssets: true, writeJson: true, occlusion: 'none', hands: true, face: true, pupils: true } }, { width: 640, height: 360 });
+  const reihe = [];
+  for (let frame = 0; frame <= 24; frame++) {
+    const daten = json(folge.files[`pose_keypoints/frame_${String(frame).padStart(6, '0')}.json`]).previs.people[0];
+    reihe.push({ hand: Math.hypot(daten.handLeft[12].x - daten.handLeft[0].x, daten.handLeft[12].y - daten.handLeft[0].y), mund: daten.face[66].y - daten.face[62].y });
+  }
+  const steigt = (werte) => werte.every((v, i) => i === 0 || v >= werte[i - 1] - 1e-6);
+  check(
+    'Bildfolge: Über 25 Frames schließt sich die Hand, und der Mund öffnet sich stetig',
+    reihe.length === 25 && reihe[0].hand > reihe[12].hand + 1 && reihe[12].hand > reihe[24].hand + 1 && reihe[0].hand > reihe[24].hand * 1.5 && steigt(reihe.map((r) => r.mund)) && reihe[24].mund > reihe[0].mund + 1,
+    `Abstand Mittelfingerspitze – Handgelenk bei Frame 0 / 12 / 24: ${[0, 12, 24].map((n) => reihe[n]?.hand.toFixed(1)).join(' / ')} px, Lippenspalt ${reihe[0].mund.toFixed(1)} → ${reihe[24].mund.toFixed(1)} px`,
+  );
+
+  // --- Projektdatei ----------------------------------------------------------------------------------
+  await h.ev(() => window.__previs.exportFlow.updateExportSettings((s) => void ((s.pose.pupils = false), (s.pose.hands = true), (s.pose.face = true))));
+  const vorher = await A(page, 'dokument');
+  await speichernUndOeffnen(page, h, 'Handprobe');
+  const nachher = await A(page, 'dokument');
+  const diff = H.vergleiche(vorher, nachher);
+  const spurPose = Object.values(nachher.tracks).find((t) => t.nodeId === figur && t.channel === 'pose');
+  check(
+    'Speichern und Öffnen erhält Hände und Gesicht in Pose und Keyframes sowie die Schalter des Pose-Exports',
+    diff.length === 0 && spurPose?.keys.length === 2 && spurPose.keys[1].value.hands.l.curl[2] === 1 && spurPose.keys[1].value.face.mouthOpen > 0.3 && nachher.exportSettings.pose.pupils === false && nachher.exportSettings.pose.hands === true,
+    diff.slice(0, 3).join('; '),
+  );
+
+  // --- Importiertes Modell mit Fingerknochen ---------------------------------------------------------
+  await neuesProjekt(h);
+  await h.ev(() => {
+    window.__previs.store.commit('Auflösung', (d) => {
+      d.output.aspect = '16:9';
+      d.output.width = 1280;
+      d.output.height = 720;
+    });
+  });
+  const kamera2 = (await A(page, 'knoten')).find((n) => n.type === 'camera').id;
+  const stelleKamera2 = async (ort, ziel) => {
+    await h.ev(
+      ([id, o, z]) =>
+        window.__previs.store.updateNode(id, 'Kamera stellen', (n) => {
+          n.transform.position = o;
+          n.useTarget = true;
+          n.target = z;
+          n.fov = 30;
+        }),
+      [kamera2, ort, ziel],
+    );
+    await h.wait(120);
+  };
+  await stelleKamera2([0, 1.1, 5.4], [0, 0.95, 0]);
+  const K = (n) => `mixamorig${n}`;
+  let stand1 = await ablegen(page, h, [{ name: 'fingerfigur.glb', daten: glbMitFingern(fs.readFileSync(path.join(BEISPIELE, 'blockfigur.glb'))) }]);
+  const fingerAsset = stand1.assets.find((a) => a.name === 'fingerfigur');
+  const fingerfigur = stand1.instanzen.find((i) => i.assetId === fingerAsset?.id)?.id;
+  const fingerPlaetze = Object.keys(fingerAsset?.zuordnung ?? {}).filter((slot) => /^(thumb|index|middle|ring|pinky)[123]_[lr]$/.test(slot));
+  check(
+    'Import eines Modells mit Fingerknochen (Benennung wie Mixamo): Der Import läuft fehlerfrei, das Skelett gilt als Humanoid, alle 30 Fingerglieder sind zugeordnet',
+    stand1.berichte.every((b) => !b.fehler) && fingerAsset?.skelett === 'humanoid' && fingerAsset.knochen.length === 62 && fingerPlaetze.length === 30 && fingerAsset.zuordnung.index1_l === K('LeftHandIndex1') && fingerAsset.zuordnung.thumb3_r === K('RightHandThumb3') && fingerAsset.zuordnung.pinky2_l === K('LeftHandPinky2') && !Object.values(fingerAsset.zuordnung).some((name) => /4$/.test(name)),
+    `${fingerAsset?.knochen.length} Knochen, ${fingerPlaetze.length} Fingerglieder zugeordnet`,
+  );
+  stand1 = await ablegen(page, h, [path.join(BEISPIELE, 'blockfigur.glb')]);
+  const blockAsset = stand1.assets.find((a) => a.name === 'blockfigur');
+  const blockfigur = stand1.instanzen.find((i) => i.assetId === blockAsset?.id)?.id;
+  await h.ev(([a, b]) => {
+    window.__previs.store.updateNode(a, 'Stellen', (n) => void (n.transform.position = [-0.9, 0, 0]));
+    window.__previs.store.updateNode(b, 'Stellen', (n) => void (n.transform.position = [0.9, 0, 0]));
+  }, [fingerfigur, blockfigur]);
+  await h.wait(200);
+  const handPunkteVon = async (id, seite) => {
+    const S = seite === 'l' ? 'Left' : 'Right';
+    const orte = [await A(page, 'knochenWelt', id, K(`${S}Hand`))];
+    for (const finger of FINGER_NAMEN) for (const glied of [1, 2, 3, 4]) orte.push(await A(page, 'knochenWelt', id, K(`${S}Hand${finger}${glied}`)));
+    return orte;
+  };
+  const abweichungHand = async (ex, id) => {
+    let max = 0;
+    for (const [seite, punkte] of [['l', person(ex, id).handLeft], ['r', person(ex, id).handRight]]) {
+      const orte = await handPunkteVon(id, seite);
+      orte.forEach((ort, i) => {
+        if (punkte[i].state !== 'visible') return;
+        const soll = H.projiziere(ex.meta.camera.frames[0], ex.width, ex.height, ort);
+        max = Math.max(max, Math.hypot(punkte[i].x - soll[0], punkte[i].y - soll[1]));
+      });
+    }
+    return max;
+  };
+  x = await exportiere();
+  let mitFingern = person(x, fingerfigur);
+  const ohneFinger = person(x, blockfigur);
+  let abw = mitFingern?.handLeft ? await abweichungHand(x, fingerfigur) : Infinity;
+  check(
+    'Pose-Export: Das Modell mit Fingerknochen liefert 21 Punkte je Hand auf seinen Knochen (Spitze = Endglied); ein Modell ohne Fingerknochen liefert keine Handpunkte; Gesichtspunkte liefert keins von beiden',
+    x.json.people.length === 2 && sichtbar(mitFingern?.handLeft) === 21 && sichtbar(mitFingern?.handRight) === 21 && abw < 0.75 && roh(x, fingerfigur).hand_left_keypoints_2d.length === 63 && mitFingern.face === undefined && roh(x, fingerfigur).face_keypoints_2d.length === 0 && ohneFinger.handLeft === undefined && roh(x, blockfigur).hand_left_keypoints_2d.length === 0 && roh(x, blockfigur).hand_right_keypoints_2d.length === 0,
+    `größte Abweichung ${abw.toFixed(3)} px`,
+  );
+  const leute = x.meta.passes.pose.people;
+  check(
+    'metadata.json führt je Person, ob Hände und Gesicht geliefert werden',
+    leute.find((l) => l.id === fingerfigur)?.hands === true && leute.find((l) => l.id === fingerfigur)?.face === false && leute.find((l) => l.id === blockfigur)?.hands === false,
+    leute.map((l) => `${l.name}: Hände ${l.hands ? 'ja' : 'nein'}, Gesicht ${l.face ? 'ja' : 'nein'}`).join(' · '),
+  );
+  const handOrt = await A(page, 'knochenWelt', fingerfigur, K('LeftHand'));
+  const FERN = [[0, 1.1, 5.4], [0, 0.95, 0]];
+  await stelleKamera2([handOrt[0] + 0.08, handOrt[1] + 0.5, handOrt[2] + 0.05], [handOrt[0] + 0.08, handOrt[1], handOrt[2]]);
+  const nah = await exportiere();
+  ablegenBild('pose-hand-import.png', nah.png);
+  e = H.pruefePoseBild(nah.bild, nah.json, nah.meta.passes.pose);
+  check(
+    'Nahaufnahme: Im Pose-Bild tragen die Handpunkte und -linien des importierten Modells die dokumentierten Farben',
+    e.hand[0] >= 18 && e.linie[0] >= 18 && e.richtig === e.geprueft,
+    `${e.hand[1]} von ${e.hand[0]} Punkten, ${e.linie[1]} von ${e.linie[0]} Linien${e.falsch.length ? ' · ' + e.falsch.slice(0, 3).join(' · ') : ''}`,
+  );
+  await stelleKamera2(...FERN);
+
+  // Zuordnung von Hand: Fingerglieder sind freiwillig
+  await zeile(page, fingerfigur).click();
+  await h.wait(200);
+  await h.tid('rigmap-open').click();
+  await h.wait(250);
+  const zahl = async (seite) => (await h.tid(`rigmap-fingers-${seite}-count`).innerText()).replace(/\s+/g, ' ').trim();
+  const offenVorher = await h.tid('rigmap-fingers-l').evaluate((el) => el.open);
+  const zaehlung = [await zahl('l'), await zahl('r')];
+  if (!(await h.tid('rigmap-fingers-r').evaluate((el) => el.open))) await h.tid('rigmap-fingers-r').locator('summary').click();
+  await h.wait(120);
+  const vorgabe = await h.tid('rigmap-pinky3_r').inputValue();
+  await h.tid('rigmap-pinky3_r').selectOption('');
+  await h.wait(150);
+  check(
+    'Zuordnungsdialog: Die Finger stehen in zwei zugeklappten Gruppen mit Zähler; ein gelöstes Fingerglied lässt die Zuordnung vollständig',
+    offenVorher === false && zaehlung.every((t) => /15 von 15/.test(t)) && vorgabe === K('RightHandPinky3') && /14 von 15/.test(await zahl('r')) && (await h.tid('rigmap-status').getAttribute('data-rig')) === 'humanoid',
+    `${zaehlung.join(' · ')} → ${await zahl('r')}`,
+  );
+  await h.tid('rigmap-apply').click();
+  await h.wait(300);
+  x = await exportiere();
+  mitFingern = person(x, fingerfigur);
+  check(
+    'Ohne das Endglied des kleinen Fingers fehlen genau dessen Gelenk und Spitze; die übrigen 19 Punkte der Hand bleiben',
+    sichtbar(mitFingern.handRight) === 19 && mitFingern.handRight[19].state === 'missing' && mitFingern.handRight[20].state === 'missing' && sichtbar(mitFingern.handLeft) === 21 && roh(x, fingerfigur).hand_right_keypoints_2d.length === 63 && roh(x, fingerfigur).hand_right_keypoints_2d.slice(57).every((v) => v === 0),
+    `rechts ${sichtbar(mitFingern.handRight)} von 21 Punkten`,
+  );
+  // Ein gedrehter Fingerknochen nimmt seine Punkte mit
+  const vorDrehung = person(x, fingerfigur).handLeft.map((k) => [k.x, k.y]);
+  await h.tid('bone-select').selectOption(K('LeftHandIndex1'));
+  await feld(h, 'bone-rot-2', 70);
+  x = await exportiere();
+  mitFingern = person(x, fingerfigur);
+  abw = await abweichungHand(x, fingerfigur);
+  const bewegt = mitFingern.handLeft.map((k, i) => Math.hypot(k.x - vorDrehung[i][0], k.y - vorDrehung[i][1]));
+  check(
+    'Ein gedrehter Fingerknochen des importierten Modells nimmt die folgenden Handpunkte mit; die anderen Finger bleiben',
+    abw < 0.75 && bewegt[5] < 0.01 && bewegt[6] > 2 && bewegt[8] > bewegt[6] && [0, 1, 2, 3, 4, 9, 12, 16, 20].every((i) => bewegt[i] < 0.01),
+    `Zeigefinger: Gelenke ${bewegt.slice(5, 9).map((v) => v.toFixed(1)).join(' / ')} px bewegt, Abweichung ${abw.toFixed(3)} px`,
+  );
+}
+
 const ABSCHNITTE = [
   { titel: 'Importierte Skelette posieren, Gelenke von Hand zuordnen', lauf: rigs },
   { titel: 'Kurveneditor: Wertverlauf bearbeiten, Übergänge formen', lauf: kurven },
@@ -3124,6 +3900,7 @@ const ABSCHNITTE = [
   { titel: 'Konturen, Lineart und Canny exportieren', lauf: linien },
   { titel: 'Direkte Übertragung an ComfyUI (Bridge-Node)', lauf: bridge },
   { titel: 'Mehrere Kameras in einem Exportlauf', lauf: kameras },
+  { titel: 'Finger- und Gesichtssteuerung, Hand- und Gesichtspunkte im Pose-Export', lauf: haende },
 ].filter((a) => !process.env.PREVIS_NUR || a.titel.includes(process.env.PREVIS_NUR));
 
 async function main() {

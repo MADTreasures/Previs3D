@@ -21,7 +21,7 @@ import {
   type PreviewImage,
 } from '../../state/exportFlow';
 import { currentFrame, discardPending, keyPending, setDialog, setFrame, toast, useStore } from '../../state/store';
-import { Button, Dialog, IconButton, Menu, NumberField, PendingBadge, Row, Segmented, Select, Slider, TextField, Toggle, cx, type MenuItem } from '../components/controls';
+import { Button, Dialog, IconButton, Menu, NumberField, Row, Segmented, Select, Slider, TextField, Toggle, cx, type MenuItem } from '../components/controls';
 import { OutputSection } from '../panels/inspector/SceneSettings';
 import { BridgeTarget } from './BridgeTarget';
 
@@ -929,7 +929,7 @@ export function ExportDialog() {
               title="Pose (OpenPose BODY_18)"
               on={settings.passes.pose}
               onToggle={(v) => set((s) => void (s.passes.pose = v))}
-              description="Skelettbild mit 18 Punkten je Figur auf schwarzem Grund, berechnet aus den 3D-Gelenken und der Ausgabekamera."
+              description="Skelettbild mit 18 Körperpunkten je Figur auf schwarzem Grund, auf Wunsch mit Hand- und Gesichtspunkten – berechnet aus den 3D-Gelenken und der Ausgabekamera."
             >
               <Row label="Linienstärke">
                 <Slider value={settings.pose.lineScale} min={0.25} max={3} step={0.05} precision={2} onChange={(v) => set((s) => void (s.pose.lineScale = v))} />
@@ -951,9 +951,32 @@ export function ExportDialog() {
                 label="Importierte Figuren mit erkanntem Skelett einbeziehen"
                 onChange={(v) => set((s) => void (s.pose.includeMappedAssets = v))}
               />
+              <Toggle
+                checked={settings.pose.hands}
+                label="Hände: 21 Punkte je Hand"
+                title="Handgelenk, Fingergelenke und Fingerspitzen mit farbigen Verbindungen, wie OpenPose und DWPose sie zeichnen"
+                testId="pose-hands"
+                onChange={(v) => set((s) => void (s.pose.hands = v))}
+              />
+              <Toggle
+                checked={settings.pose.face}
+                label="Gesicht: 68 Punkte"
+                title="Kontur, Brauen, Nase, Augen und Lippen als weiße Punkte; sie folgen dem Gesichtsausdruck der Figur"
+                testId="pose-face"
+                onChange={(v) => set((s) => void (s.pose.face = v))}
+              />
+              <Toggle
+                checked={settings.pose.pupils}
+                disabled={!settings.pose.face}
+                label="Pupillen: 2 weitere Gesichtspunkte"
+                title="Mit Pupillen sind es die 70 Gesichtspunkte von OpenPose, ohne die 68 von DWPose"
+                testId="pose-pupils"
+                onChange={(v) => set((s) => void (s.pose.pupils = v))}
+              />
               <Toggle checked={settings.pose.writeJson} label="Punkte zusätzlich als JSON speichern (Ordner pose_keypoints)" testId="pose-json" onChange={(v) => set((s) => void (s.pose.writeJson = v))} />
               <div className="note">
-                Punkte außerhalb des Bildes oder hinter der Kamera werden nicht gezeichnet. Hand- und Gesichtskonturen: <PendingBadge />
+                Punkte außerhalb des Bildes oder hinter der Kamera werden nicht gezeichnet. Hand- und Gesichtspunkte liefert die Standardfigur; importierte Figuren liefern Handpunkte, wenn ihre
+                Fingerknochen zugeordnet sind.
               </div>
             </PassCard>
 

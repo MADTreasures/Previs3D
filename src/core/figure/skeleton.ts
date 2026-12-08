@@ -1,9 +1,11 @@
 import { Matrix4, Object3D, Quaternion, Vector3 } from 'three';
-import type { FigureProportions, JointId, Pose, Quat, Vec3 } from '../types';
-import { JOINT_IDS } from '../types';
+import type { FacePose, FigureProportions, FingerId, JointId, Pose, Quat, Vec3 } from '../types';
+import { FINGER_IDS, JOINT_IDS } from '../types';
 import { DEG, RAD, clamp } from '../math';
 import { CONTACT_SPHERES, JOINT_PARENT, LIMBS, computeRigMetrics, type LimbId, type RigMetrics } from './rig';
 import { clampJointRotation, swingTwistDecompose, twistAngleDeg } from './limits';
+import { FINGER_BONE_IDS, FINGER_DEFS, FINGER_SEGMENTS, HAND_SIDES, fingerBoneId, fingerRotationsFor, sided, type FingerBoneId, type HandSide } from './hands';
+import { keepHandsAndFace } from './pose';
 
 const _v1 = new Vector3();
 const _v2 = new Vector3();
@@ -46,7 +48,12 @@ export class FigureSkeleton {
   /** Wurzel des Rigs; trägt die einheitliche Skalierung auf die Körpergröße. */
   readonly rigRoot = new Object3D();
   readonly bones = {} as Record<JointId, Object3D>;
+  /** Fingerglieder: je Hand fünf Finger mit drei Gliedern, das erste hängt am Handgelenk. */
+  readonly fingerBones = {} as Record<FingerBoneId, Object3D>;
   metrics: RigMetrics;
+  /** Zuletzt angewendete Haltung der Hände und Gesichtsausdruck (Teil der Pose, kein Gelenk). */
+  private hands: Pose['hands'];
+  private face: Pose['face'];
 
   private readonly rigPos = {} as Record<JointId, Vector3>;
   private readonly rigQuat = {} as Record<JointId, Quaternion>;
@@ -65,6 +72,21 @@ export class FigureSkeleton {
     for (const id of JOINT_IDS) {
       const parent = JOINT_PARENT[id];
       (parent ? this.bones[parent] : this.rigRoot).add(this.bones[id]);
+    }
+    for (const id of FINGER_BONE_IDS) {
+      const bone = new Object3D();
+      bone.name = id;
+      this.fingerBones[id] = bone;
+    }
+    for (const side of HAND_SIDES) {
+      for (const finger of FINGER_IDS) {
+        let parent = this.bones[`hand_${side}`];
+        for (const segment of FINGER_SEGMENTS) {
+          const bone = this.fingerBones[fingerBoneId(finger, segment, side)];
+          parent.add(bone);
+          parent = bone;
+        }
+      }
     }
     this.metrics = computeRigMetrics(proportions);
     this.applyMetrics();
@@ -91,6 +113,40 @@ export class FigureSkeleton {
       const o = this.metrics.offsets[id];
       this.bones[id].position.set(o[0], o[1], o[2]);
     }
+    const k = this.metrics.handScale;
+    for (const side of HAND_SIDES) {
+      for (const finger of FINGER_IDS) {
+        const def = FINGER_DEFS[finger];
+        const origin = sided(side, def.origin);
+        this.fingerBones[fingerBoneId(finger, 1, side)].position.set(origin[0] * k, origin[1] * k, origin[2] * k);
+        const sign = side === 'l' ? 1 : -1;
+        this.fingerBones[fingerBoneId(finger, 2, side)].position.set(sign * def.lengths[0] * k, 0, 0);
+        this.fingerBones[fingerBoneId(finger, 3, side)].position.set(sign * def.lengths[1] * k, 0, 0);
+      }
+    }
+    this.applyHands();
+  }
+
+  private applyHands(): void {
+    for (const side of HAND_SIDES) {
+      for (const finger of FINGER_IDS) {
+        const rotations = fingerRotationsFor(side, finger, this.hands?.[side]);
+        for (const segment of FINGER_SEGMENTS) {
+          const q = rotations[segment - 1];
+          this.fingerBones[fingerBoneId(finger, segment, side)].quaternion.set(q[0], q[1], q[2], q[3]);
+        }
+      }
+    }
+  }
+
+  /** Fingerspitze im lokalen System des dritten Fingerglieds (Rig-Einheiten). */
+  fingerTip(finger: FingerId, side: HandSide, out = new Vector3()): Vector3 {
+    return out.set((side === 'l' ? 1 : -1) * FINGER_DEFS[finger].lengths[2] * this.metrics.handScale, 0, 0);
+  }
+
+  /** Gesichtsausdruck der zuletzt angewendeten Pose. */
+  get facePose(): FacePose | undefined {
+    return this.face;
   }
 
   private getRootOffset(): Vec3 {
@@ -111,6 +167,9 @@ export class FigureSkeleton {
       else this.bones[id].quaternion.identity();
     }
     this.setRootOffset(pose.rootOffset);
+    this.hands = pose.hands;
+    this.face = pose.face;
+    this.applyHands();
     this.updateRigSpace();
   }
 
@@ -123,7 +182,7 @@ export class FigureSkeleton {
         joints[id] = [q.x, q.y, q.z, q.w];
       }
     }
-    return { joints, rootOffset: this.getRootOffset() };
+    return keepHandsAndFace({ joints, rootOffset: this.getRootOffset() }, { joints: {}, rootOffset: [0, 0, 0], hands: this.hands, face: this.face });
   }
 
   /**

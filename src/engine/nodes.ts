@@ -237,7 +237,7 @@ export class FigureObject extends NodeObject<FigureNode> {
       mesh.receiveShadow = true;
       if (part.material === 'joint') mesh.userData.clayRole = 'joint';
       mesh.userData.lineRegion = figureLineRegion(part.joint);
-      this.skeleton.bones[part.joint].add(mesh);
+      (part.finger ? this.skeleton.fingerBones[part.finger] : this.skeleton.bones[part.joint]).add(mesh);
       this.meshes.push(mesh);
     }
   }

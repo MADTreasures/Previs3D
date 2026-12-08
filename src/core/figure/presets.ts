@@ -1,9 +1,10 @@
 import { Quaternion, Vector3 } from 'three';
-import type { FigureProportions, JointId, Pose, Quat, Vec3 } from '../types';
+import type { FigureProportions, HandPose, JointId, Pose, Quat, Vec3 } from '../types';
 import { mirrorQuatX, quatFromAxisAngleDeg, quatFromUnitVectors, quatMultiply } from '../math';
 import { FigureSkeleton } from './skeleton';
 import { MIRROR_JOINT, jointSide, type LimbId } from './rig';
-import { clonePose } from './pose';
+import { clonePose, withHand } from './pose';
+import { cloneHand, handPreset } from './hands';
 
 /**
  * Grundposen der Standardfigur.
@@ -12,6 +13,9 @@ import { clonePose } from './pose';
  * Beine, Beugewinkel für Ellbogen und Knie, optional Zielpunkte für Hände (per IK).
  * Beim Anwenden wird die Pose für die Proportionen der jeweiligen Figur auf den
  * Boden gestellt, damit z. B. die Füße nach "Sitzen" wirklich aufsetzen.
+ *
+ * Jede Vorlage bringt auch eine Handhaltung mit: ohne Angabe locker entspannte Hände,
+ * sonst eine Hand-Vorlage oder eigene Werte. Das Gesicht gehört nicht zur Vorlage.
  */
 
 const X: Vec3 = [1, 0, 0];
@@ -96,6 +100,15 @@ class PoseBuilder {
   }
 }
 
+/** Handhaltung einer Vorlage: Kennung einer Hand-Vorlage oder eigene Werte. */
+export type HandSpec = string | HandPose;
+
+/** Hand-Vorlage, die gilt, wenn eine Körperpose nichts anderes angibt. */
+export const DEFAULT_HAND_ID = 'relaxed';
+
+/** Offene Hand mit leicht gespreizten Fingern – zum Winken oder Hochreißen der Arme. */
+const OPEN_HAND: HandPose = { base: [0.1, 0, 0, 0, 0], curl: [0.05, 0.04, 0.04, 0.05, 0.06], spread: 0.45 };
+
 export interface PosePreset {
   id: string;
   label: string;
@@ -103,6 +116,8 @@ export interface PosePreset {
   hint?: string;
   /** Nach dem Anwenden auf den Boden stellen (Standard: ja). */
   ground?: boolean;
+  /** Haltung beider Hände oder je Seite; nicht genannte Hände sind locker entspannt. */
+  hands?: HandSpec | { l?: HandSpec; r?: HandSpec };
   build: (b: PoseBuilder) => void;
 }
 
@@ -132,12 +147,14 @@ export const POSE_PRESETS: PosePreset[] = [
     label: 'Arme ausgestreckt (T-Pose)',
     group: 'Grundposen',
     hint: 'Ruhepose des Rigs',
+    hands: 'flat',
     build: () => {},
   },
   {
     id: 'apose',
     label: 'A-Pose',
     group: 'Grundposen',
+    hands: 'flat',
     build: (b) => {
       b.both('upperarm_l', armL([1, -1, 0]));
       b.both('thigh_l', legL([0.08, -1, 0], 4));
@@ -322,6 +339,7 @@ export const POSE_PRESETS: PosePreset[] = [
     id: 'fight',
     label: 'Kampfhaltung',
     group: 'Bewegung',
+    hands: 'fist',
     build: (b) => {
       b.set('pelvis', bend(6, -28));
       b.set('spine', bend(6, 8));
@@ -346,6 +364,7 @@ export const POSE_PRESETS: PosePreset[] = [
     label: 'Winken',
     group: 'Gesten',
     hint: 'Rechter Arm erhoben',
+    hands: { r: OPEN_HAND },
     build: (b) => {
       relaxedLegs(b);
       b.set('upperarm_l', armL([0.13, -1, 0.02], 10));
@@ -360,6 +379,7 @@ export const POSE_PRESETS: PosePreset[] = [
     id: 'armsUp',
     label: 'Arme hoch',
     group: 'Gesten',
+    hands: OPEN_HAND,
     build: (b) => {
       relaxedLegs(b);
       b.set('chest', bend(-6));
@@ -373,6 +393,7 @@ export const POSE_PRESETS: PosePreset[] = [
     id: 'armsFront',
     label: 'Arme nach vorn',
     group: 'Gesten',
+    hands: 'flat',
     build: (b) => {
       relaxedLegs(b);
       b.both('upperarm_l', armL([0.06, -0.06, 1], 0));
@@ -394,6 +415,7 @@ export const POSE_PRESETS: PosePreset[] = [
     label: 'Zeigen',
     group: 'Gesten',
     hint: 'Rechter Arm zeigt nach vorn',
+    hands: { r: 'point' },
     build: (b) => {
       relaxedLegs(b);
       b.set('upperarm_l', armL([0.13, -1, 0.02], 10));
@@ -428,9 +450,18 @@ export function getPresetPose(id: string): Pose {
   if (!preset) throw new Error(`Unbekannte Pose-Vorlage: ${id}`);
   const builder = new PoseBuilder();
   preset.build(builder);
-  const pose = builder.build();
+  const spec = preset.hands;
+  const sides = typeof spec === 'string' || (spec !== undefined && 'curl' in spec) ? { l: spec, r: spec } : (spec ?? {});
+  let pose = builder.build();
+  pose = withHand(pose, 'l', resolveHand(sides.l));
+  pose = withHand(pose, 'r', resolveHand(sides.r));
   presetCache.set(id, pose);
   return clonePose(pose);
+}
+
+function resolveHand(spec: HandSpec | undefined): HandPose {
+  if (spec === undefined) return handPreset(DEFAULT_HAND_ID);
+  return typeof spec === 'string' ? handPreset(spec) : cloneHand(spec);
 }
 
 /**

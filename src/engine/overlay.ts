@@ -20,7 +20,9 @@ import {
   Vector3,
 } from 'three';
 import type { JointId, ProjectDoc } from '../core/types';
-import { JOINT_IDS } from '../core/types';
+import { FINGER_IDS, JOINT_IDS } from '../core/types';
+import { FACE_CONTOURS, faceLandmarks } from '../core/figure/face';
+import { FINGER_SEGMENTS, HAND_SIDES, fingerBoneId } from '../core/figure/hands';
 import { JOINT_PARENT, REF, limbOfEndJoint } from '../core/figure/rig';
 import { DEG } from '../core/math';
 import { isEffectivelyVisible } from '../core/document';
@@ -206,12 +208,23 @@ export function worldPerPixel(camera: Camera, position: Vector3, viewportHeight:
 
 const SKELETON_EXTRA: { joint: JointId; offset: [number, number, number]; head?: boolean }[] = [
   { joint: 'head', offset: [0, REF.headTop, 0], head: true },
-  { joint: 'hand_l', offset: [REF.hand, 0, 0] },
-  { joint: 'hand_r', offset: [-REF.hand, 0, 0] },
   { joint: 'foot_l', offset: [0, -0.06, 0.19] },
   { joint: 'foot_r', offset: [0, -0.06, 0.19] },
 ];
-const SKELETON_SEGMENTS = JOINT_IDS.filter((j) => JOINT_PARENT[j]).length + SKELETON_EXTRA.length;
+/** Je Finger vier Strecken: Handgelenk → erstes Glied → zweites → drittes → Fingerspitze. */
+const FINGER_LINE_SEGMENTS = HAND_SIDES.length * FINGER_IDS.length * (FINGER_SEGMENTS.length + 1);
+/** Gesichtslinien als Punktpaare (Indizes der Gesichtspunkte). */
+const FACE_LINE_PAIRS: [number, number][] = FACE_CONTOURS.flatMap((contour) => {
+  const pairs: [number, number][] = [];
+  for (let i = 0; i + 1 < contour.points.length; i++) pairs.push([contour.points[i], contour.points[i + 1]]);
+  if (contour.closed) pairs.push([contour.points[contour.points.length - 1], contour.points[0]]);
+  return pairs;
+});
+/** Pupillen als kleine Kreuze: zwei Strecken je Auge. */
+const PUPIL_INDICES = [68, 69];
+const PUPIL_CROSS = 0.0028;
+const FACE_LINE_SEGMENTS = FACE_LINE_PAIRS.length + PUPIL_INDICES.length * 2;
+const SKELETON_SEGMENTS = JOINT_IDS.filter((j) => JOINT_PARENT[j]).length + SKELETON_EXTRA.length + FINGER_LINE_SEGMENTS + FACE_LINE_SEGMENTS;
 
 export class Overlay {
   readonly scene = new Scene();
@@ -329,7 +342,7 @@ export class Overlay {
       if (!seen.has(id)) this.removeHelper(id);
     }
 
-    this.updateSkeletons(sync, state);
+    this.updateSkeletons(sync, state, camera);
     this.updateHandles(sync, state, camera, viewportHeight);
   }
 
@@ -387,7 +400,7 @@ export class Overlay {
     this.helpers.delete(id);
   }
 
-  private updateSkeletons(sync: SceneSync, state: OverlayState): void {
+  private updateSkeletons(sync: SceneSync, state: OverlayState, camera: Camera): void {
     const seen = new Set<string>();
     for (const [id, object] of sync.objects) {
       if (!(object instanceof FigureObject)) continue;
@@ -418,6 +431,54 @@ export class Overlay {
         _v3.set(extra.offset[0] * k, extra.offset[1] * k, extra.offset[2] * k).applyMatrix4(bone.matrixWorld);
         pos.setXYZ(i++, _v1.x, _v1.y, _v1.z);
         pos.setXYZ(i++, _v3.x, _v3.y, _v3.z);
+      }
+      // Finger: vom Handgelenk durch die drei Glieder bis zur Fingerspitze.
+      for (const side of HAND_SIDES) {
+        const hand = object.skeleton.bones[side === 'l' ? 'hand_l' : 'hand_r'];
+        for (const finger of FINGER_IDS) {
+          _v1.setFromMatrixPosition(hand.matrixWorld);
+          let last: Object3D = hand;
+          for (const segment of FINGER_SEGMENTS) {
+            last = object.skeleton.fingerBones[fingerBoneId(finger, segment, side)];
+            _v3.setFromMatrixPosition(last.matrixWorld);
+            pos.setXYZ(i++, _v1.x, _v1.y, _v1.z);
+            pos.setXYZ(i++, _v3.x, _v3.y, _v3.z);
+            _v1.copy(_v3);
+          }
+          object.skeleton.fingerTip(finger, side, _v3).applyMatrix4(last.matrixWorld);
+          pos.setXYZ(i++, _v1.x, _v1.y, _v1.z);
+          pos.setXYZ(i++, _v3.x, _v3.y, _v3.z);
+        }
+      }
+      // Gesicht: Linienzüge durch die Gesichtspunkte, Pupillen als Kreuze. Blickt der Kopf von der
+      // Kamera weg, entfallen sie – die Linien liegen sonst spiegelverkehrt auf dem Hinterkopf.
+      const head = object.skeleton.bones.head;
+      const e = head.matrixWorld.elements;
+      _v1.setFromMatrixPosition(head.matrixWorld);
+      if ((camera as OrthographicCamera).isOrthographicCamera) camera.getWorldDirection(_v2).negate();
+      else _v2.setFromMatrixPosition(camera.matrixWorld).sub(_v1).normalize();
+      const forwardLength = Math.hypot(e[8], e[9], e[10]) || 1;
+      const facing = (e[8] * _v2.x + e[9] * _v2.y + e[10] * _v2.z) / forwardLength > -0.2;
+      if (facing) {
+        const k = object.skeleton.metrics.proportions.headSize;
+        const points = faceLandmarks(object.skeleton.facePose);
+        const put = (x: number, y: number, z: number): void => {
+          _v3.set(x * k, y * k, z * k).applyMatrix4(head.matrixWorld);
+          pos.setXYZ(i++, _v3.x, _v3.y, _v3.z);
+        };
+        for (const [a, b] of FACE_LINE_PAIRS) {
+          put(points[a][0], points[a][1], points[a][2]);
+          put(points[b][0], points[b][1], points[b][2]);
+        }
+        for (const index of PUPIL_INDICES) {
+          const [x, y, z] = points[index];
+          put(x - PUPIL_CROSS, y, z);
+          put(x + PUPIL_CROSS, y, z);
+          put(x, y - PUPIL_CROSS, z);
+          put(x, y + PUPIL_CROSS, z);
+        }
+      } else {
+        for (let n = 0; n < FACE_LINE_SEGMENTS * 2; n++) pos.setXYZ(i++, _v1.x, _v1.y, _v1.z);
       }
       pos.needsUpdate = true;
     }

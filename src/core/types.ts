@@ -58,12 +58,54 @@ export const JOINT_IDS = [
 
 export type JointId = (typeof JOINT_IDS)[number];
 
+export const FINGER_IDS = ['thumb', 'index', 'middle', 'ring', 'pinky'] as const;
+export type FingerId = (typeof FINGER_IDS)[number];
+
+/**
+ * Haltung einer Hand der Standardfigur. Alle Werte 0 = flache Hand mit geschlossenen Fingern.
+ * Die Felder `base` und `curl` haben je einen Wert pro Finger in der Reihenfolge von `FINGER_IDS`.
+ */
+export interface HandPose {
+  /**
+   * Beugung im Grundgelenk, 0 … 1 (1 = 90°). Beim Daumen: Opposition – wie weit er vor die
+   * Handfläche schwenkt.
+   */
+  base: number[];
+  /** Krümmung der Mittel- und Endgelenke, 0 … 1 (1 = ganz eingerollt). */
+  curl: number[];
+  /** Spreizung der Finger, 0 = geschlossen … 1 = weit gespreizt. */
+  spread: number;
+}
+
+/** Gesichtsausdruck der Standardfigur. Alle Werte 0 = neutral, Blick geradeaus. */
+export interface FacePose {
+  /** Mund öffnen (Unterkiefer), 0 … 1. */
+  mouthOpen: number;
+  /** Mundwinkel: −1 = nach unten, 1 = Lächeln. */
+  smile: number;
+  /** Lippen spitzen (schmaler, nach vorn), 0 … 1. */
+  pucker: number;
+  /** Augenbrauen: −1 = zusammengezogen und gesenkt, 1 = gehoben. */
+  browL: number;
+  browR: number;
+  /** Augen schließen, 0 = offen … 1 = geschlossen. */
+  eyeL: number;
+  eyeR: number;
+  /** Blickrichtung: gazeX > 0 zur linken Körperseite, gazeY > 0 nach oben; je −1 … 1. */
+  gazeX: number;
+  gazeY: number;
+}
+
 /** Vollständige Pose einer Standardfigur. */
 export interface Pose {
   /** Lokale Gelenkrotation relativ zur Ruhepose (T-Pose). Fehlende Gelenke = Identität. */
   joints: Partial<Record<JointId, Quat>>;
   /** Verschiebung des Beckens gegenüber der Ruheposition, in Rig-Einheiten (Meter bei 1,75 m Referenzgröße). */
   rootOffset: Vec3;
+  /** Haltung der Finger je Hand; fehlend = flache Hand. */
+  hands?: { l?: HandPose; r?: HandPose };
+  /** Gesichtsausdruck; fehlend = neutral. */
+  face?: FacePose;
 }
 
 export interface FigureProportions {
@@ -263,8 +305,16 @@ export interface AssetFileRef {
  */
 export type RigClass = 'none' | 'unmapped' | 'humanoid';
 
-/** Humanoid-Gelenke, denen ein Knochen eines fremden Rigs zugeordnet werden kann. */
-export const HUMANOID_SLOTS = [
+/** Fingerglied: Finger, Glied (1 = am Handteller, 3 = an der Spitze) und Körperseite, z. B. `index2_l`. */
+export type FingerSlot = `${FingerId}${1 | 2 | 3}_${'l' | 'r'}`;
+
+/** Alle Fingerglieder: je Seite, je Finger, vom Handteller zur Spitze. */
+export const FINGER_SLOTS: readonly FingerSlot[] = (['l', 'r'] as const).flatMap((side) =>
+  FINGER_IDS.flatMap((finger) => ([1, 2, 3] as const).map((segment): FingerSlot => `${finger}${segment}_${side}`)),
+);
+
+/** Körpergelenke, denen ein Knochen eines fremden Rigs zugeordnet werden kann. */
+export const HUMANOID_BODY_SLOTS = [
   'hips',
   'spine',
   'chest',
@@ -287,7 +337,10 @@ export const HUMANOID_SLOTS = [
   'eye_l',
   'eye_r',
 ] as const;
-export type HumanoidSlot = (typeof HUMANOID_SLOTS)[number];
+export type HumanoidBodySlot = (typeof HUMANOID_BODY_SLOTS)[number];
+/** Humanoid-Gelenke eines fremden Rigs: Körpergelenke und – optional – die Fingerglieder. */
+export type HumanoidSlot = HumanoidBodySlot | FingerSlot;
+export const HUMANOID_SLOTS: readonly HumanoidSlot[] = [...HUMANOID_BODY_SLOTS, ...FINGER_SLOTS];
 
 export interface AssetClipInfo {
   name: string;
@@ -474,6 +527,12 @@ export interface ExportSettings {
     /** Importierte Figuren mit vollständiger Humanoid-Zuordnung mit ausgeben. */
     includeMappedAssets: boolean;
     writeJson: boolean;
+    /** Hände mit je 21 Punkten ausgeben (Handgelenk und vier Punkte je Finger). */
+    hands: boolean;
+    /** Gesicht mit 68 Punkten ausgeben (Kontur, Brauen, Nase, Augen, Lippen). */
+    face: boolean;
+    /** Zusätzlich die beiden Pupillen (Punkte 69 und 70 von OpenPose); nur mit `face`. */
+    pupils: boolean;
   };
   mask: {
     layers: MaskLayer[];

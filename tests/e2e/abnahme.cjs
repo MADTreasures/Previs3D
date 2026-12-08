@@ -1095,11 +1095,13 @@ async function k8(c) {
   let tiefeMax = 0;
   let poseMax = 0;
   const laeuferFarbe = farbe.get(c.ids.laeufer);
-  const farben = meta.passes.pose.keypoints.map((k) => k.color);
-  const radius = meta.passes.pose.drawing.stickHalfWidthPx;
+  const handRegel = meta.passes.pose.hands;
+  const gesichtRegel = meta.passes.pose.face;
   let punkteGeprueft = 0;
   let punkteFarbe = 0;
   let punkteEigene = 0;
+  const jeArt = { körper: [0, 0], hand: [0, 0], gesicht: [0, 0], linie: [0, 0] };
+  const falscheFarben = [];
   for (let f = 0; f < FRAMES; f++) {
     const kamera = meta.camera.frames[f];
     const [x, y, z] = H.projiziere(kamera, W, Hh, laeuferBecken(c, f));
@@ -1130,32 +1132,20 @@ async function k8(c) {
       if (d < 10 && json.previs.frame === f && Math.abs(json.previs.time - f / FPS) < 1e-6) zaehler.pose++;
     }
     if (f % 10 === 0) {
-      // Zeichenregel aus metadata.json: Punkte als Kreise mit dokumentiertem Radius, in der Reihenfolge
-      // der Personenliste und des Index; spätere überdecken frühere. Geprüft wird jeder Punkt aller
-      // Personen, dessen Bildpunkt eindeutig (vollständig) von einem Kreis bedeckt ist.
-      const pose = bildVon(o.pose, f).data;
-      const alle = [];
-      for (const p of json.previs.people) p.keypoints.forEach((k, n) => k.state === 'visible' && alle.push({ n, x: k.x, y: k.y }));
-      for (const k of alle) {
-        const kx = Math.round(k.x - 0.5);
-        const ky = Math.round(k.y - 0.5);
-        if (kx < 1 || ky < 1 || kx >= W - 1 || ky >= Hh - 1) continue;
-        let oben = null;
-        let unklar = false;
-        for (const anderer of alle) {
-          const abstand = Math.hypot(anderer.x - (kx + 0.5), anderer.y - (ky + 0.5));
-          if (abstand <= radius - 0.75) {
-            oben = anderer;
-            unklar = false;
-          } else if (abstand < radius + 0.75) unklar = true;
-        }
-        if (!oben || unklar) continue;
-        punkteGeprueft++;
-        if (oben.n === k.n) punkteEigene++;
-        const j = (ky * W + kx) * 4;
-        const soll = farben[oben.n];
-        if (Math.abs(pose[j] - soll[0]) + Math.abs(pose[j + 1] - soll[1]) + Math.abs(pose[j + 2] - soll[2]) <= 6) punkteFarbe++;
+      // Zeichenregel aus metadata.json: Punkte als Kreise mit dokumentiertem Radius. Zuerst die Körperpunkte
+      // aller Personen (Reihenfolge der Personenliste, je Person nach Index), darüber je Person linke Hand,
+      // rechte Hand (erst die Linien, dann die Punkte) und das Gesicht; spätere überdecken frühere. Geprüft
+      // wird jeder Punkt aller Personen, dessen Bildpunkt eindeutig (vollständig) von einem Kreis bedeckt ist
+      // und über dem keine später gezeichnete Handlinie liegt.
+      const e = H.pruefePoseBild(bildVon(o.pose, f), json, meta.passes.pose);
+      punkteGeprueft += e.geprueft - e.linie[0];
+      punkteFarbe += e.richtig - e.linie[1];
+      punkteEigene += e.eigene;
+      for (const art of Object.keys(jeArt)) {
+        jeArt[art][0] += e[art][0];
+        jeArt[art][1] += e[art][1];
       }
+      falscheFarben.push(...e.falsch.map((text) => `Frame ${f}: ${text}`));
     }
   }
   b.pruefe('Der berechnete Beckenpunkt des Läufers liegt in allen 120 Frames im Bild', zaehler.bild === FRAMES, `${zaehler.bild} Frames`);
@@ -1165,9 +1155,14 @@ async function k8(c) {
   b.pruefe('Depth: In allen 120 Frames entspricht der Grauwert dort der berechneten Entfernung zur Kamera', zaehler.depth === FRAMES, `größte Abweichung ${tiefeMax.toFixed(3)} m (Körperdicke und 8-Bit-Stufen: ${((depth.far - depth.near) / 255).toFixed(3)} m)`);
   b.pruefe('Pose: In allen 120 Frames liegen die Hüftpunkte des Läufers am berechneten Becken, Frame und Zeit stimmen', zaehler.pose === FRAMES, `größter Abstand ${poseMax.toFixed(1)} Pixel`);
   b.pruefe(
-    'Pose-Bild und Pose-JSON passen zusammen: An jedem eindeutig bedeckten Punkt aller Personen steht die dokumentierte Farbe (nach der dokumentierten Zeichenreihenfolge)',
-    punkteGeprueft > 1000 && punkteFarbe === punkteGeprueft && punkteEigene > punkteGeprueft * 0.7,
-    `${punkteFarbe} von ${punkteGeprueft} Punkten in 12 Frames; ${punkteEigene} davon zeigen ihre eigene Farbe, die übrigen sind von einem später gezeichneten Nachbarpunkt überdeckt (Gesichtspunkte liegen bei dieser Auflösung enger als der Punktradius von ${radius} Pixel)`,
+    'Pose-Bild und Pose-JSON passen zusammen: An jedem eindeutig bedeckten Körper-, Hand- und Gesichtspunkt aller Personen steht die dokumentierte Farbe (nach der dokumentierten Zeichenreihenfolge)',
+    punkteGeprueft > 3000 && punkteFarbe === punkteGeprueft && jeArt.körper[0] > 700 && jeArt.hand[0] > 1000 && jeArt.gesicht[0] > 1200,
+    `${punkteFarbe} von ${punkteGeprueft} Punkten in 12 Frames (Körper ${jeArt.körper[1]} von ${jeArt.körper[0]}, Hände ${jeArt.hand[1]} von ${jeArt.hand[0]}, Gesicht ${jeArt.gesicht[1]} von ${jeArt.gesicht[0]}); ${punkteEigene} davon liegen selbst zuoberst, die übrigen sind von einem später gezeichneten Nachbarpunkt überdeckt (Hand- und Gesichtspunkte liegen bei dieser Auflösung enger als ihr Radius von ${handRegel?.pointRadiusPx} bzw. ${gesichtRegel?.pointRadiusPx} Pixel)${falscheFarben.length ? ' · ' + falscheFarben.slice(0, 3).join(' · ') : ''}`,
+  );
+  b.pruefe(
+    'metadata.json beschreibt Hand- und Gesichtspunkte: HAND_21 mit 20 farbigen Verbindungen, FACE_70 mit Pupillen',
+    handRegel?.topology === 'OpenPose HAND_21' && handRegel.pointsPerHand === 21 && handRegel.edges.length === 20 && gesichtRegel?.topology === 'OpenPose FACE_70' && gesichtRegel.points === 70 && gesichtRegel.pupils === true,
+    `Hände: ${handRegel?.topology}, Linienbreite ${handRegel?.lineWidthPx} Pixel · Gesicht: ${gesichtRegel?.topology}, Punktradius ${gesichtRegel?.pointRadiusPx} Pixel`,
   );
   const k0 = meta.camera.frames[0];
   const k1 = meta.camera.frames[FRAMES - 1];
@@ -1376,7 +1371,13 @@ async function k10(c) {
   await page.waitForSelector('[data-testid="export-dialog"]');
   const exportMarken = await tid(page, 'export-dialog').locator('.badge-pending').evaluateAll((els) => els.map((el) => (el.parentElement?.textContent ?? '').replace(/\s+/g, ' ').trim()));
   const alleTexte = exportMarken.join(' | ');
-  b.pruefe('Exportdialog: Hand- und Gesichtspunkte sind als ausstehend markiert', ['Hand- und Gesichtskonturen'].every((t) => alleTexte.includes(t)), `${exportMarken.length} Marken`);
+  // Hand- und Gesichtspunkte waren früher ein ausstehender Hinweis – jetzt sind es Schalter der Pose-Karte.
+  const poseWarAn = await tid(page, 'pass-pose').isChecked();
+  await schalter(page, 'pass-pose', true);
+  const handSchalter = [];
+  for (const id of ['pose-hands', 'pose-face', 'pose-pupils']) handSchalter.push((await tid(page, id).count()) === 1 && (await tid(page, id).isEnabled()) && (await tid(page, id).isChecked()));
+  b.pruefe('Exportdialog: Hand- und Gesichtspunkte sind nicht mehr ausstehend – Hände, Gesicht und Pupillen lassen sich in der Pose-Karte schalten und sind eingeschaltet', exportMarken.length === 0 && handSchalter.length === 3 && handSchalter.every(Boolean), `Schalter: ${handSchalter.map((an) => (an ? 'an' : 'fehlt oder aus')).join(', ')} · ${exportMarken.length} Marken „ausstehend“ im Dialog`);
+  if (!poseWarAn) await schalter(page, 'pass-pose', false);
   // Der Export mit mehreren Kameras war früher ein ausstehender Hinweis – jetzt lässt er sich im Dialog einschalten.
   const mehrKameras = tid(page, 'export-camera-mode-multi');
   b.pruefe('Exportdialog: Der Export mit mehreren Kameras ist nicht mehr ausstehend – „Mehrere Kameras“ lässt sich wählen', !alleTexte.includes('Mehrere Kameras') && (await mehrKameras.count()) === 1 && (await mehrKameras.isEnabled()), `Kameramodus: ${(await tid(page, 'export-camera-mode').locator('button').allTextContents()).join(' · ')}`);

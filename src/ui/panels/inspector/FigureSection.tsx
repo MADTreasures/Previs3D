@@ -5,7 +5,7 @@ import { JOINT_IDS } from '../../../core/types';
 import { DEFAULT_PROPORTIONS, JOINT_LABELS, PROPORTION_LIMITS } from '../../../core/figure/rig';
 import { FigureSkeleton } from '../../../core/figure/skeleton';
 import { clampJointRotation } from '../../../core/figure/limits';
-import { clonePose, getJointRotation, isPose, mirrorPose, symmetrizePose, withJointRotation, withRootOffset } from '../../../core/figure/pose';
+import { clonePose, getJointRotation, isPose, mirrorPose, symmetrizePose, withFace, withJointRotation, withRootOffset } from '../../../core/figure/pose';
 import { POSE_PRESETS, groundPoseFor, resolvePreset } from '../../../core/figure/presets';
 import { ID_PREFIX, newId } from '../../../core/ids';
 import { downloadBlob } from '../../../state/project';
@@ -13,6 +13,7 @@ import { commit, setPoseMode, setSub, toast, updateDoc, updateNode, useStore, wr
 import { Button, ColorField, IconButton, Row, Section, Select, Slider, TextField, Toggle, Vec3Field, cx } from '../../components/controls';
 import { pickFiles } from '../../files';
 import { ChannelRow, MaterialFields, useChannelTone, useStableEuler } from './common';
+import { FaceSection, HandSection } from './HandFaceSections';
 
 const PROPORTION_LABELS: { key: keyof FigureProportions; label: string; hint: string }[] = [
   { key: 'legLength', label: 'Beinlänge', hint: 'Länge der Beine relativ zur Standardfigur' },
@@ -112,7 +113,7 @@ function JointEditor({ node }: { node: FigureNode }) {
           </Row>
         </>
       ) : (
-        <div className="note">Gelenk hier oder im Viewport anklicken, um es zu drehen. Hände, Füße und Becken lassen sich im Pose-Modus direkt ziehen (IK).</div>
+        <div className="note">Gelenk hier oder im Viewport anklicken, um es zu drehen. Hände, Füße und Becken lassen sich im Pose-Modus direkt ziehen (IK). Finger und Gesicht stehen in den Abschnitten „Hände“ und „Gesicht“.</div>
       )}
       <Row label="Becken" title="Verschiebung des Beckens gegenüber der Ruhelage (bezogen auf die 1,75-m-Referenzfigur)">
         <Vec3Field
@@ -254,7 +255,7 @@ export function FigureSection({ node }: { node: FigureNode }) {
                   className="pose-btn"
                   title={preset.hint ?? preset.label}
                   data-testid={`preset-${preset.id}`}
-                  onClick={() => applyPose(node, resolvePreset(preset.id, node.proportions), `Pose „${preset.label}“ anwenden`)}
+                  onClick={() => applyPose(node, withFace(resolvePreset(preset.id, node.proportions), node.pose.face ?? null), `Pose „${preset.label}“ anwenden`)}
                 >
                   {preset.label}
                 </button>
@@ -277,7 +278,7 @@ export function FigureSection({ node }: { node: FigureNode }) {
           <Button icon={<ArrowDownToLine size={14} />} onClick={() => applyPose(node, groundPoseFor(node.pose, node.proportions), 'Pose auf den Boden stellen')} title="Becken so verschieben, dass der tiefste Körperpunkt den Boden der Figur berührt">
             Bodenkontakt
           </Button>
-          <Button icon={<RotateCcw size={14} />} onClick={() => applyPose(node, resolvePreset('stand', node.proportions), 'Pose zurücksetzen')} title="Zurück zum entspannten Stand" testId="pose-reset">
+          <Button icon={<RotateCcw size={14} />} onClick={() => applyPose(node, resolvePreset('stand', node.proportions), 'Pose zurücksetzen')} title="Zurück zum entspannten Stand mit lockeren Händen und neutralem Gesicht" testId="pose-reset">
             Zurücksetzen
           </Button>
         </div>
@@ -320,13 +321,16 @@ export function FigureSection({ node }: { node: FigureNode }) {
           </Row>
         )}
 
-        <ChannelRow nodeId={node.id} channel="pose" label="Pose-Keyframe" title="Die gesamte Pose (alle Gelenke und Beckenlage) wird als ein Keyframe gespeichert.">
+        <ChannelRow nodeId={node.id} channel="pose" label="Pose-Keyframe" title="Die gesamte Pose (alle Gelenke, Beckenlage, Hände und Gesicht) wird als ein Keyframe gespeichert.">
           <span className="note">gesamte Pose</span>
         </ChannelRow>
 
         <JointEditor node={node} />
         <PoseLibrary node={node} />
       </Section>
+
+      <HandSection node={node} />
+      <FaceSection node={node} />
 
       <Section title="Körper" id="figure-body" defaultOpen={false}>
         <Row label="Körpergröße">

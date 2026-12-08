@@ -216,6 +216,53 @@ Tabelle mit 60 % Helligkeit:
 `1–2`, `1–5`, `2–3`, `3–4`, `5–6`, `6–7`, `1–8`, `8–9`, `9–10`, `1–11`, `11–12`, `12–13`, `1–0`,
 `0–14`, `14–16`, `0–15`, `15–17`
 
+### Hände (HAND_21)
+
+Je Hand **21 Punkte** in der Reihenfolge von OpenPose und DWPose (abschaltbar, Vorgabe: ein):
+
+| Index | Name | Bedeutung |
+| --- | --- | --- |
+| 0 | `wrist` | Handgelenk – derselbe Ort wie der Körperpunkt 4 bzw. 7 |
+| 1–4 | `thumb_cmc`, `thumb_mcp`, `thumb_ip`, `thumb_tip` | Daumen: Sattelgelenk, Grundgelenk, Endgelenk, Spitze |
+| 5–8 | `index_mcp`, `index_pip`, `index_dip`, `index_tip` | Zeigefinger: Grund-, Mittel-, Endgelenk, Spitze |
+| 9–12 | `middle_mcp` … `middle_tip` | Mittelfinger |
+| 13–16 | `ring_mcp` … `ring_tip` | Ringfinger |
+| 17–20 | `pinky_mcp` … `pinky_tip` | Kleiner Finger |
+
+**20 Verbindungen**, je Finger vier vom Handgelenk zur Spitze. Verbindung *i* trägt den Farbton
+*i* / 20 des Farbkreises bei voller Sättigung und Helligkeit – ein Verlauf von Rot am Daumen bis
+Magenta am kleinen Finger:
+
+| Finger | Verbindungen (Farbe RGB) |
+| --- | --- |
+| Daumen | `0–1` (255, 0, 0) · `1–2` (255, 77, 0) · `2–3` (255, 153, 0) · `3–4` (255, 229, 0) |
+| Zeigefinger | `0–5` (204, 255, 0) · `5–6` (128, 255, 0) · `6–7` (51, 255, 0) · `7–8` (0, 255, 25) |
+| Mittelfinger | `0–9` (0, 255, 102) · `9–10` (0, 255, 179) · `10–11` (0, 255, 255) · `11–12` (0, 178, 255) |
+| Ringfinger | `0–13` (0, 102, 255) · `13–14` (0, 25, 255) · `14–15` (51, 0, 255) · `15–16` (128, 0, 255) |
+| Kleiner Finger | `0–17` (204, 0, 255) · `17–18` (255, 0, 230) · `18–19` (255, 0, 153) · `19–20` (255, 0, 77) |
+
+Die Punkte selbst sind blau (0, 0, 255).
+
+### Gesicht (FACE_70 / FACE_68)
+
+**70 Punkte** in der Reihenfolge von OpenPose (abschaltbar, Vorgabe: ein). Ohne **Pupillen** sind
+es die 68 Punkte, die DWPose liefert. „Rechts“ und „links“ meinen wieder die Seite der Figur.
+
+| Index | Gruppe (`metadata.json`) | Bedeutung |
+| --- | --- | --- |
+| 0–16 | `contour` | Gesichtskontur vom rechten Ohr über das Kinn (8) zum linken Ohr |
+| 17–21 | `browRight` | rechte Braue, von außen nach innen |
+| 22–26 | `browLeft` | linke Braue, von innen nach außen |
+| 27–30 | `noseBridge` | Nasenrücken bis zur Nasenspitze (30) |
+| 31–35 | `noseBase` | Nasenunterkante |
+| 36–41 | `eyeRight` | rechtes Auge: äußerer Winkel, Oberlid, innerer Winkel, Unterlid |
+| 42–47 | `eyeLeft` | linkes Auge: innerer Winkel, Oberlid, äußerer Winkel, Unterlid |
+| 48–59 | `lipsOuter` | äußerer Lippenrand; 48 und 54 sind die Mundwinkel |
+| 60–67 | `lipsInner` | innerer Lippenrand; 62 und 66 liegen in der Mitte oben und unten |
+| 68, 69 | `pupilRight`, `pupilLeft` | Pupillen (nur mit eingeschalteten Pupillen) |
+
+Gesichtspunkte sind weiß (255, 255, 255) und haben keine Verbindungen.
+
 ### Herkunft der Punkte
 
 - **Eingebaute Figur:** Schultern, Ellbogen, Handgelenke, Hüften, Knie und Fußgelenke sind die
@@ -225,8 +272,16 @@ Tabelle mit 60 % Helligkeit:
   Die Körperpunkte stammen aus ihren Knochen. Nase, Augen und Ohren besitzen solche Skelette in
   der Regel nicht; sie werden aus dem Kopfknochen und den Körpermaßen **geschätzt**
   (`faceEstimated: true` in `metadata.json`).
-- **Hand- und Gesichtspunkte** (Finger, Gesichtskontur) werden nicht ausgegeben – die Figuren
-  besitzen dafür keine Gelenke. Die entsprechenden Felder im JSON sind leer.
+- **Handpunkte:** Bei der eingebauten Figur sind es die Gelenke ihrer Finger und die
+  Fingerspitzen; sie folgen der Handhaltung (Abschnitt **Hände** im Editor). Importierte Modelle
+  liefern Handpunkte, soweit ihre Fingerknochen zugeordnet sind – je Finger drei Glieder; die
+  Spitze ist das Ende des dritten Glieds (sein Kindknochen oder, wo keiner da ist, seine
+  Verlängerung). Fehlt ein Glied in der Zuordnung, haben seine Punkte den Zustand `missing`. Ohne
+  einen zugeordneten Fingerknochen bleibt das Feld der Hand leer.
+- **Gesichtspunkte** liefert nur die eingebaute Figur. Sie liegen auf der Oberfläche ihres Kopfes
+  und folgen dem Gesichtsausdruck (Abschnitt **Gesicht** im Editor): Mund, Brauen, Lider und
+  Blick. Der Kopf der Gliederpuppe ist länglicher als ein menschliches Gesicht; die Punkte bleiben
+  bewusst auf dieser Oberfläche, damit Pose, Farbbild und Tiefe dieselbe Figur zeigen.
 
 ### Bild (`pose/`)
 
@@ -235,10 +290,19 @@ Tabelle mit 60 % Helligkeit:
   Farbhelligkeit.
 - Halbe Linienbreite und Punktradius: `4 px · (kurze Bildseite / 512) · Linienstärke`, mindestens
   1 px. Der tatsächliche Wert steht in `metadata.json`.
-- Zeichenreihenfolge: zuerst alle Verbindungen aller Personen, danach alle Punkte – Personen in
-  der Reihenfolge der Liste `people`, je Person nach Index. Später gezeichnete Punkte überdecken
-  frühere, wenn sie enger als der Punktradius beieinanderliegen (bei kleinen Figuren z. B. die
-  Gesichtspunkte).
+- **Hände:** Verbindungen als Linien mit runden Enden, Breite = die halbe Linienbreite des
+  Körpers (mindestens 1 px); Punkte als Kreise mit dem Punktradius des Körpers.
+- **Gesicht:** Kreise mit 75 % des Punktradius.
+- Zeichenreihenfolge: zuerst alle Verbindungen des Körpers aller Personen, danach alle
+  Körperpunkte – Personen in der Reihenfolge der Liste `people`, je Person nach Index. Darüber je
+  Person die linke Hand, die rechte Hand (jeweils erst die Verbindungen, dann die Punkte) und das
+  Gesicht. Später Gezeichnetes überdeckt früheres: Der blaue Punkt 0 der Hand liegt auf dem
+  Handgelenk des Körpers, und bei kleinen Figuren überdecken sich die Punkte von Hand und Gesicht
+  gegenseitig.
+
+Größen und Reihenfolge entsprechen dem, was die Vorverarbeitungen „OpenPose“ und „DWPose“ für
+ControlNet zeichnen (bei 512 px kurzer Bildseite: Körper 4 px, Handlinien 2 px, Handpunkte 4 px,
+Gesichtspunkte 3 px).
 
 ### Koordinaten und Zustände
 
@@ -255,14 +319,19 @@ die Mitte des ersten Bildpunkts liegt bei (0,5 | 0,5). Jeder Punkt hat einen Zus
 
 **Verdeckungsregel** (einstellbar; in Klammern der Wert in `metadata.json`):
 
-- **Verdeckte Gesichtspunkte weglassen** (`face`, Vorgabe): Nur Nase, Augen und Ohren werden auf
-  Verdeckung geprüft. So zeigt das Bild die Blickrichtung – von hinten fehlt das Gesicht.
-  Körperpunkte werden immer gezeichnet, auch wenn sie hinter einem Gegenstand liegen.
+- **Verdeckte Gesichtspunkte weglassen** (`face`, Vorgabe): Nase, Augen und Ohren des Körpers und
+  die Gesichtspunkte werden auf Verdeckung geprüft. So zeigt das Bild die Blickrichtung – von
+  hinten fehlt das Gesicht. Körper- und Handpunkte werden immer gezeichnet, auch wenn sie hinter
+  einem Gegenstand liegen.
 - **Alle Punkte zeichnen, auch verdeckte** (`none`): kein Verdeckungstest.
-- **Alle verdeckten Punkte weglassen** (`all`): Alle Punkte werden geprüft.
+- **Alle verdeckten Punkte weglassen** (`all`): Alle Punkte werden geprüft, auch die der Hände –
+  Finger, die hinter anderen Fingern oder hinter dem Körper liegen, entfallen.
 
 Ein Punkt gilt als verdeckt, wenn die vorderste Oberfläche an seinem Bildpunkt um mehr als seine
-Toleranz (sein Abstand zur Körperoberfläche) näher an der Kamera liegt.
+Toleranz (sein Abstand zur Körperoberfläche) näher an der Kamera liegt. Bei `face` und `all`
+entfallen außerdem **alle Gesichtspunkte einer Figur, deren Gesicht von der Kamera abgewandt ist**
+(Winkel zwischen der Blickrichtung des Kopfes und der Richtung zur Kamera über etwa 101°) – auch
+Randpunkte, die am Kopfumriss noch frei lägen. Im Profil bleibt die zugewandte Gesichtshälfte.
 
 ### JSON (`pose_keypoints/`)
 
@@ -276,13 +345,15 @@ Eine Datei je Frame im OpenPose-Ausgabeformat, ergänzt um den Block `previs`:
   "people": [
     {
       "pose_keypoints_2d": [640.5, 212.25, 1, 641.0, 250.5, 1, 0, 0, 0],
-      "face_keypoints_2d": [],
-      "hand_left_keypoints_2d": [],
-      "hand_right_keypoints_2d": []
+      "face_keypoints_2d": [612.31, 198.4, 1, 613.02, 207.77, 1],
+      "hand_left_keypoints_2d": [731.5, 402.25, 1, 738.2, 409.61, 1],
+      "hand_right_keypoints_2d": [548.75, 401.9, 1, 0, 0, 0]
     }
   ],
   "previs": {
     "topology": "BODY_18",
+    "hands": "HAND_21",
+    "face": "FACE_70",
     "frame": 31,
     "time": 1.291667,
     "people": [
@@ -291,6 +362,15 @@ Eine Datei je Frame im OpenPose-Ausgabeformat, ergänzt um den Block `previs`:
         "name": "Figur 1",
         "keypoints": [
           { "name": "nose", "x": 640.5, "y": 212.25, "depth": 6.4312, "state": "visible" }
+        ],
+        "handLeft": [
+          { "name": "wrist", "x": 731.5, "y": 402.25, "depth": 6.3908, "state": "visible" }
+        ],
+        "handRight": [
+          { "name": "wrist", "x": 548.75, "y": 401.9, "depth": 6.3911, "state": "visible" }
+        ],
+        "face": [
+          { "x": 612.31, "y": 198.4, "depth": 6.3312, "state": "visible" }
         ]
       }
     ]
@@ -300,8 +380,15 @@ Eine Datei je Frame im OpenPose-Ausgabeformat, ergänzt um den Block `previs`:
 
 - `pose_keypoints_2d` enthält je Person 18 Tripel `x, y, c` in Pixeln (im Beispiel gekürzt).
   `c = 1` für sichtbare Punkte; für alle anderen Zustände steht `0, 0, 0`.
+- `hand_left_keypoints_2d` und `hand_right_keypoints_2d` enthalten je 21 Tripel,
+  `face_keypoints_2d` 70 Tripel (ohne Pupillen 68) – in derselben Schreibweise. Liefert eine
+  Person den Teil nicht oder ist er abgeschaltet, ist die Liste leer (`[]`).
+- `previs.hands` ist `"HAND_21"` oder `null` (Hände abgeschaltet), `previs.face` ist `"FACE_70"`,
+  `"FACE_68"` oder `null`.
 - `previs.people[].keypoints` enthält **alle** 18 Punkte mit Koordinaten (auch außerhalb des
-  Bildes), Tiefe entlang der Kameraachse in Metern und Zustand. `id` ist die stabile Kennung der
+  Bildes), Tiefe entlang der Kameraachse in Metern und Zustand. `handLeft`, `handRight` (mit
+  Namen) und `face` (ohne Namen, Reihenfolge wie oben) führen die Punkte von Händen und Gesicht
+  genauso; sie fehlen, wenn die Person den Teil nicht liefert. `id` ist die stabile Kennung der
   Figur im Projekt; sie bleibt über alle Frames gleich.
 - Die Reihenfolge der Personen ist in beiden Listen gleich und über die Sequenz konstant.
 
@@ -435,7 +522,8 @@ Die Datei beschreibt den Export vollständig. Wichtigste Felder:
 | `camera` | Name, Projektion, Sichtfeld, Brennweite, Nah-/Fernebene und unter `frames` Position, Ausrichtung (Quaternion) und Sichtfeld **für jeden Frame** |
 | `passes` | je Durchlauf Ordner, Dateimuster, Kanäle, Bittiefe und die Kodierung wie oben beschrieben |
 | `passes.depth` | `near`, `far`, `curve`, `nearIs`/`farIs`, `valueAtNear`/`valueAtFar`, `backgroundValue`, `formula`, `ground` |
-| `passes.pose` | Topologie, Punkte mit Farben, Verbindungen, Zeichenregeln, Verdeckungsregel, Zustände, Liste der Personen |
+| `passes.pose` | Topologie, Punkte mit Farben, Verbindungen, Zeichenregeln, Verdeckungsregel, Zustände, Liste der Personen (je Person, ob sie Hände und Gesicht liefert) |
+| `passes.pose.hands`, `passes.pose.face` | `null`, wenn abgeschaltet; sonst Topologie, Punktnamen bzw. Gruppen, Verbindungen der Hand mit Farben, Punktfarbe, Linienbreite und Punktradius in Pixeln |
 | `passes.mask.layers` | je Ebene Name, Ordner und die enthaltenen Objekte |
 | `passes.objectId.objects` | Kennung, Name, Typ und Farbe jedes Objekts |
 | `passes.contour`, `passes.lineart` | Darstellung (`lineValue`, `backgroundValue`), Linienstärke in Pixeln (`lineWidthPx`) samt Regel, Inhalt (`content`), `innerContours` bzw. `creaseAngle`, Herkunft |
@@ -469,7 +557,10 @@ ihrer lokalen −Z-Achse. Die Brennweite bezieht sich auf 24 mm Sensorhöhe:
 
 ## 13. Was nicht exportiert wird
 
-Die folgenden Ausgaben sind geplant, aber noch nicht enthalten und in der Anwendung als
-„ausstehend“ gekennzeichnet:
-
-- Hand- und Gesichtspunkte im Pose-Durchlauf
+- **Editorhilfen** – Raster, Achsen, Gizmos, Auswahlkonturen, Gelenkpunkte, Skelettansicht und
+  Symbole für Licht und Kamera – erscheinen in keinem Durchlauf.
+- **Gesichtspunkte importierter Modelle:** Sie liefern die Körperpunkte und, mit zugeordneten
+  Fingerknochen, die Handpunkte – aber kein Gesicht.
+- **Der Gesichtsausdruck im Farbbild:** Der Kopf der Gliederpuppe bleibt glatt. Der Ausdruck steht
+  nur im Pose-Durchlauf (Bild und JSON).
+- **Schärfentiefe und andere Bildeffekte:** Alle Bilder sind durchgehend scharf.

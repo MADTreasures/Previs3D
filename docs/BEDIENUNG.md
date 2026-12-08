@@ -89,9 +89,11 @@ Gelenke als Punkte.
 - **Gelenkgrenzen** verhindern unnatürliche Stellungen; sie lassen sich rechts abschalten.
 - **Grundposen:** 20 Vorlagen – Stehen, T-Pose, A-Pose, Sitzen, Sitzen am Boden, Knien,
   Halbkniestand, Hocken, Liegen (Rücken/Bauch), Gehen, Laufen, Sprung, Kampfhaltung, Winken, Arme
-  hoch, Arme nach vorn, Hände in die Hüften, Zeigen, Nachdenken.
+  hoch, Arme nach vorn, Hände in die Hüften, Zeigen, Nachdenken. Jede Grundpose bringt die
+  passende Handhaltung mit (lockere Hände, bei der Kampfhaltung Fäuste, beim Zeigen den
+  gestreckten Zeigefinger); den Gesichtsausdruck lässt sie stehen.
 - **Werkzeuge:** Spiegeln, eine Körperseite auf die andere übertragen, Zurücksetzen, Pose auf eine
-  andere Figur übertragen.
+  andere Figur übertragen. Hände und Gesicht gehören zur Pose und wandern mit.
 - **Eigene Posen:** Die aktuelle Pose unter einem Namen speichern und später auf jede Figur
   anwenden. Eigene Posen werden im Projekt gespeichert.
 - **Körper:** Körpergröße und Proportionen (Beinlänge, Rumpflänge, Armlänge, Schulterbreite,
@@ -100,7 +102,41 @@ Gelenke als Punkte.
 
 Jede Figur hat ihre eigene Pose; beliebig viele Figuren lassen sich unabhängig posieren und
 animieren. Die **Skelettansicht** (Knochen-Symbol im Viewport) zeigt Gelenke und Knochen aller
-Figuren.
+Figuren – auch die Fingerknochen und die Linien des Gesichts.
+
+### Hände
+
+Der Abschnitt **Hände** (rechts, unter **Pose**) stellt die Finger der gewählten Figur.
+
+- **Hand:** *Links*, *Rechts* oder *Beide* – darauf wirken Vorlagen und Regler. Links und rechts
+  meinen die Körperseite der Figur.
+- **Vorlagen:** Flach, Entspannt, Gespreizt, Faust, Zeigen, Greifen, Fassen, Daumen hoch, Victory,
+  Kralle.
+- **Schließen** bewegt alle Finger gemeinsam von der flachen Hand zur Faust.
+- **Je Finger zwei Regler:** *Grundgelenk* beugt den Finger am Handteller, *Krümmung* rollt die
+  beiden äußeren Gelenke ein. Beim Daumen schwenkt der erste Regler ihn vor die Handfläche.
+- **Spreizung** fächert die Finger auf.
+- **L → R** und **R → L** übertragen die Haltung einer Hand auf die andere; **Zurücksetzen** führt
+  zur flachen Hand zurück.
+
+Eine neue Figur steht mit lockeren Händen da.
+
+### Gesicht
+
+Der Abschnitt **Gesicht** stellt den Ausdruck. Eine kleine Vorschau zeigt das Gesicht von vorn.
+
+- **Vorlagen:** Neutral, Lächeln, Lachen, Überrascht, Ärgerlich, Traurig, Sprechen, Staunen, Augen
+  zu, Zwinkern.
+- **Regler:** Mund öffnen, Mundwinkel (nach links: nach unten, nach rechts: Lächeln), Lippen
+  spitzen, Braue links und rechts, Lid links und rechts, Blick seitlich und Blick auf/ab.
+- **Spiegeln** tauscht die Gesichtshälften, **Zurücksetzen** führt zum neutralen Ausdruck.
+
+Der Kopf der Gliederpuppe bleibt dabei glatt: Der Ausdruck zeigt sich in der Skelettansicht und im
+Pose-Modus als Linien auf dem Gesicht und vor allem im **Pose-Export** als Gesichtspunkte
+(Abschnitt 9). Im Farbbild, in Depth und in den Masken ändert er nichts.
+
+Hände und Gesicht sind Teil der Pose: Ein **Pose-Keyframe** hält sie fest, zwischen zwei Keyframes
+blenden sie über – eine Hand schließt sich, ein Mund öffnet sich über die Zeit.
 
 ## 5. Eigene 3D-Modelle
 
@@ -176,7 +212,11 @@ Texturen).
   markiert, der gewählte Knochen wird im Viewport hervorgehoben. **Automatisch erkennen** schlägt
   die Zuordnung anhand der Knochennamen vor. Sind alle Pflichtgelenke zugeordnet, gilt das Modell
   als Humanoid und erscheint im Pose-Export; die Zuordnung gilt für alle Instanzen und wird im
-  Projekt gespeichert.
+  Projekt gespeichert. Darunter stehen, zugeklappt, die **Finger der linken und rechten Hand**:
+  je Finger drei Glieder vom Handteller zur Spitze. Sie sind freiwillig und werden bei üblicher
+  Benennung (Mixamo, Unity/VRM, Rigify, Unreal) von selbst erkannt. Sind Fingerknochen
+  zugeordnet, liefert das Modell im Pose-Export auch Handpunkte; die Finger selbst bewegt man
+  wie jeden anderen Knochen.
 
 Zum Ausprobieren liegen eigene Modelle im Ordner `beispiel-assets/`: `blockfigur.glb` (Figur mit
 Skelett, Textur und zwei Clips) und dieselbe Figur als `blockfigur.fbx`, `fahne.glb` (nicht
@@ -297,7 +337,14 @@ nach ihrer eigenen Zeitsteuerung mit und lassen sich überblenden (Abschnitt 5).
    - **RGB / Beauty** – optional mit transparentem Hintergrund.
    - **Depth** – Tiefenbereich nah/fern (**An Szene anpassen** setzt ihn passend zu allen Frames),
      Verlauf, Helligkeit (nah = hell oder dunkel), 8 oder 16 Bit, Boden einbeziehen.
-   - **Pose** – OpenPose BODY_18 als Bild, auf Wunsch zusätzlich als JSON.
+   - **Pose** – OpenPose BODY_18 als Bild, auf Wunsch zusätzlich als JSON. Eingeschaltet sind
+     auch **Hände** (21 Punkte je Hand mit farbigen Verbindungen) und **Gesicht** (68 Punkte,
+     mit **Pupillen** 70) – so, wie OpenPose- und DWPose-Vorverarbeitungen sie zeichnen. Jeder
+     der drei Schalter lässt sich abschalten, etwa wenn ein ControlNet nur den Körper erwartet.
+     Hand- und Gesichtspunkte liefert die Standardfigur; importierte Figuren liefern Handpunkte,
+     wenn ihre Fingerknochen zugeordnet sind, und keine Gesichtspunkte. **Verdeckung** legt fest,
+     welche Punkte entfallen, wenn etwas davor steht: keine, nur die des Gesichts oder alle. Von
+     hinten wird kein Gesicht gezeichnet.
    - **Masken** – je Ebene ein Schwarz-Weiß-Bild; Ebenen aus der Auswahl oder aus allen Figuren
      anlegen.
    - **Normalen** und **Objekt-IDs**.

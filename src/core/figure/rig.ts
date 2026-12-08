@@ -157,6 +157,8 @@ export interface RigMetrics {
   offsets: Record<JointId, Vec3>;
   /** Höhe der Figur in Rig-Einheiten vor der einheitlichen Skalierung. */
   rawHeight: number;
+  /** Maßstab der Hände gegenüber der Referenzfigur (wächst mit der Armlänge). */
+  handScale: number;
   lengths: {
     thigh: number;
     shin: number;
@@ -172,7 +174,8 @@ export function computeRigMetrics(input: Partial<FigureProportions> | undefined)
   const shin = REF.shin * p.legLength;
   const upperArm = REF.upperArm * p.armLength;
   const forearm = REF.forearm * p.armLength;
-  const hand = REF.hand * (0.5 + 0.5 * p.armLength);
+  const handScale = 0.5 + 0.5 * p.armLength;
+  const hand = REF.hand * handScale;
   const spine = REF.spine * p.torsoLength;
   const chest = REF.chest * p.torsoLength;
   const neckBase = REF.neckBase * p.torsoLength;
@@ -211,6 +214,7 @@ export function computeRigMetrics(input: Partial<FigureProportions> | undefined)
     scale: p.height / rawHeight,
     offsets,
     rawHeight,
+    handScale,
     lengths: { thigh, shin, upperArm, forearm, hand },
   };
 }

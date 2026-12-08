@@ -145,6 +145,20 @@ function seitenVorbereitung() {
       for (const joint of Object.keys(bones)) out[joint] = position(bones[joint]);
       return out;
     },
+    /** Weltpunkte einer Hand der Standardfigur in der Reihenfolge HAND_21: Handgelenk, dann je Finger drei Gelenke und die Spitze. */
+    handWelt: (figureId, seite) => {
+      abgleichen();
+      const skeleton = P().controller.engine.sync.getFigure(figureId).skeleton;
+      const out = [position(skeleton.bones['hand_' + seite])];
+      for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+        for (const glied of [1, 2, 3]) out.push(position(skeleton.fingerBones[`${finger}${glied}_${seite}`]));
+        const letztes = skeleton.fingerBones[`${finger}3_${seite}`];
+        letztes.updateWorldMatrix(true, false);
+        const spitze = skeleton.fingerTip(finger, seite).clone().applyMatrix4(letztes.matrixWorld);
+        out.push([spitze.x, spitze.y, spitze.z]);
+      }
+      return out;
+    },
     knochenWelt: (nodeId, name) => {
       abgleichen();
       const bone = P().controller.engine.sync.getObject(nodeId).getBone(name);
@@ -365,6 +379,101 @@ function projiziere(cam, width, height, p) {
   return [width / 2 + (c[0] / -c[2]) * f, height / 2 - (c[1] / -c[2]) * f, -c[2]];
 }
 
+/** Abstand eines Punkts von der Strecke a–e (alle in Pixeln). */
+function abstandZurStrecke(px, py, a, e) {
+  const dx = e.x - a.x;
+  const dy = e.y - a.y;
+  const quadrat = dx * dx + dy * dy;
+  const t = quadrat > 0 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / quadrat)) : 0;
+  return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
+
+/**
+ * Vergleicht ein Pose-Bild mit den Punkten seiner JSON-Datei nach der in metadata.json dokumentierten
+ * Zeichenregel (regel = passes.pose): zuerst die Körperpunkte aller Personen (Reihenfolge der Liste, je
+ * Person nach Index), darüber je Person linke Hand, rechte Hand (erst die Linien, dann die Punkte) und
+ * das Gesicht; später Gezeichnetes überdeckt früheres.
+ *
+ * Geprüft wird jeder Punkt, dessen Bildpunkt eindeutig – also vollständig – von einem Kreis bedeckt ist
+ * und über dem keine später gezeichnete Handlinie liegt, außerdem jede Handlinie an einer Stelle, an der
+ * sie frei liegt. Liefert je Art [geprüft, richtig]; „eigene“ zählt die Punkte, die selbst zuoberst liegen.
+ */
+function pruefePoseBild(bild, json, regel, toleranz = 6) {
+  const W = bild.width;
+  const Hh = bild.height;
+  const farben = regel.keypoints.map((k) => k.color);
+  const radius = regel.drawing.stickHalfWidthPx;
+  const hand = regel.hands;
+  const gesicht = regel.face;
+  const zeichenbar = (k) => !!k && (k.state === 'visible' || k.state === 'outside');
+  const kreise = [];
+  const linien = [];
+  for (const p of json.previs.people) p.keypoints.forEach((k, n) => k.state === 'visible' && kreise.push({ art: 'körper', x: k.x, y: k.y, r: radius, farbe: farben[n] }));
+  for (const p of json.previs.people) {
+    for (const punkte of [p.handLeft, p.handRight]) {
+      if (!punkte || !hand) continue;
+      for (const kante of hand.edges) {
+        const a = punkte[kante.from];
+        const e = punkte[kante.to];
+        if (zeichenbar(a) && zeichenbar(e)) linien.push({ vor: kreise.length, a, e, halb: hand.lineWidthPx / 2, farbe: kante.color });
+      }
+      for (const k of punkte) if (k.state === 'visible') kreise.push({ art: 'hand', x: k.x, y: k.y, r: hand.pointRadiusPx, farbe: hand.pointColor });
+    }
+    if (p.face && gesicht) for (const k of p.face) if (k.state === 'visible') kreise.push({ art: 'gesicht', x: k.x, y: k.y, r: gesicht.pointRadiusPx, farbe: gesicht.pointColor });
+  }
+  const ergebnis = { körper: [0, 0], hand: [0, 0], gesicht: [0, 0], linie: [0, 0], eigene: 0, geprueft: 0, richtig: 0, falsch: [] };
+  const passt = (x, y, soll) => {
+    const j = (y * W + x) * 4;
+    return Math.abs(bild.data[j] - soll[0]) + Math.abs(bild.data[j + 1] - soll[1]) + Math.abs(bild.data[j + 2] - soll[2]) <= toleranz;
+  };
+  const zaehle = (art, x, y, soll) => {
+    ergebnis[art][0]++;
+    ergebnis.geprueft++;
+    if (passt(x, y, soll)) {
+      ergebnis[art][1]++;
+      ergebnis.richtig++;
+    } else if (ergebnis.falsch.length < 8) {
+      const j = (y * W + x) * 4;
+      ergebnis.falsch.push(`${art} bei ${x}/${y}: ${[bild.data[j], bild.data[j + 1], bild.data[j + 2]].join(',')} statt ${soll.join(',')}`);
+    }
+  };
+  kreise.forEach((k, eigener) => {
+    const kx = Math.round(k.x - 0.5);
+    const ky = Math.round(k.y - 0.5);
+    if (kx < 1 || ky < 1 || kx >= W - 1 || ky >= Hh - 1) return;
+    let oben = -1;
+    let unklar = false;
+    kreise.forEach((anderer, n) => {
+      const abstand = Math.hypot(anderer.x - (kx + 0.5), anderer.y - (ky + 0.5));
+      if (abstand <= anderer.r - 0.75) {
+        oben = n;
+        unklar = false;
+      } else if (abstand < anderer.r + 0.75) unklar = true;
+    });
+    if (oben < 0 || unklar) return;
+    // Eine Handlinie, die nach dem obersten Kreis gezeichnet wurde, darf den Bildpunkt nicht berühren.
+    if (linien.some((l) => l.vor > oben && abstandZurStrecke(kx + 0.5, ky + 0.5, l.a, l.e) < l.halb + 0.75)) return;
+    if (oben === eigener) ergebnis.eigene++;
+    zaehle(k.art, kx, ky, kreise[oben].farbe);
+  });
+  linien.forEach((l, nr) => {
+    // Entlang der Linie die Stelle suchen, deren Bildpunkt am dichtesten an der Achse und frei von später Gezeichnetem liegt.
+    let beste = null;
+    for (let t = 0.15; t <= 0.851; t += 0.01) {
+      const x = Math.round(l.a.x + (l.e.x - l.a.x) * t - 0.5);
+      const y = Math.round(l.a.y + (l.e.y - l.a.y) * t - 0.5);
+      if (x < 1 || y < 1 || x >= W - 1 || y >= Hh - 1) continue;
+      const mitte = abstandZurStrecke(x + 0.5, y + 0.5, l.a, l.e);
+      if (mitte + 0.75 > l.halb) continue;
+      if (kreise.some((k, n) => n >= l.vor && Math.hypot(k.x - (x + 0.5), k.y - (y + 0.5)) < k.r + 0.75)) continue;
+      if (linien.some((andere, m) => m > nr && abstandZurStrecke(x + 0.5, y + 0.5, andere.a, andere.e) < andere.halb + 0.75)) continue;
+      if (!beste || mitte < beste.mitte) beste = { x, y, mitte };
+    }
+    if (beste) zaehle('linie', beste.x, beste.y, l.farbe);
+  });
+  return ergebnis;
+}
+
 /** Drehwinkel um die Y-Achse in Grad aus einem Quaternion [x, y, z, w]. */
 function gierwinkel(q) {
   return (Math.atan2(2 * (q[3] * q[1] + q[0] * q[2]), 1 - 2 * (q[1] * q[1] + q[0] * q[0])) * 180) / Math.PI;
@@ -481,6 +590,8 @@ module.exports = {
   pruefsumme,
   abweichendeDateien,
   projiziere,
+  abstandZurStrecke,
+  pruefePoseBild,
   gierwinkel,
   vergleiche,
   Bericht,

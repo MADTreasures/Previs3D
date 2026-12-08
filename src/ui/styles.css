@@ -1218,6 +1218,71 @@ kbd {
   letter-spacing: 0.4px;
   margin-top: 4px;
 }
+.finger-grid {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+}
+.finger-head {
+  color: var(--text-faint);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.finger-name {
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-slider {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 22px;
+}
+.mini-slider input[type='range'] {
+  flex: 1;
+  min-width: 30px;
+  accent-color: var(--accent);
+  height: 4px;
+}
+.mini-slider span {
+  flex: none;
+  width: 22px;
+  text-align: right;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.face-preview {
+  display: block;
+  width: 108px;
+  height: 158px;
+  margin: 2px auto 4px;
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.face-preview .face-head {
+  fill: var(--bg3);
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.face-preview .face-line {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.face-preview .face-pupil {
+  fill: var(--accent);
+}
 .joint-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2373,6 +2438,22 @@ kbd {
 }
 .rigmap-row.is-invalid .select {
   border-color: var(--warn);
+}
+.rigmap-fingers summary {
+  margin: 8px 0 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.rigmap-fingers summary:hover {
+  color: var(--text);
+}
+.rigmap-fingers summary span {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-faint);
 }
 @media (max-width: 760px) {
   .rigmap-grid {
